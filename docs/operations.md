@@ -441,7 +441,7 @@ Agent 与 Gateway 的工具调用预算缺省为每主体每小时 10000 次、�
 
 `/control/drain` 只接受可信 `tag:admin` 控制请求。`keep` 拒绝新的 exec、PTY 与后端占用，已有资源按期限结束；`kill` 清理本机 PTY 与租约。`scope:mesh` 使收到消息的进程的 Agent 与 Gateway 进入 drain。用 `xmesh drain --scope mesh` 向所有在线设备逐台发送，`--scope device --device NAME` 只下线一台，`--mode kill` 同时终止 PTY 并释放租约；版本 2 由运行中的管理节点通过本机控制通道发送远程排空；在各目标设备的 xmesh 信任中为管理设备授予 `tag:admin`，网络控制面标签不授予该权限。其他节点的 Gateway 一旦在调用中看到 `mesh.draining` 就停止路由该设备。重启重置内存 drain 状态。
 
-`install` 使用持久位置的二进制与配置。macOS 使用 LaunchAgent，Linux 使用 systemd 用户服务。Windows 默认注册当前用户的登录计划任务，以 `InteractiveToken` 和 `LeastPrivilege` 配置运行，登录后启动；保持该用户登录以运行 GUI 后端。任务直接执行二进制，保留配置所在工作目录，持续运行并在失败后每分钟重试，最多 999 次。同一用户的同名任务已存在时安装失败，应在任务计划程序中检查后再更新。任务名会打印在安装结果中，可在任务计划程序中立即运行、停止和删除。
+`install` 使用持久位置的二进制与配置。macOS 使用 LaunchAgent，Linux 使用 systemd 用户服务（单元安装到 `default.target`，随用户管理器启动；要在没人登录时也开机启动，需执行 `loginctl enable-linger <用户>`，`install` 在未启用 linger 时会提示；旧版本装出的单元写的是 `multi-user.target`，不会自启，需卸载后重装）。Windows 默认注册当前用户的登录计划任务，以 `InteractiveToken` 和 `LeastPrivilege` 配置运行，登录后启动；保持该用户登录以运行 GUI 后端。任务直接执行二进制，保留配置所在工作目录，持续运行并在失败后每分钟重试，最多 999 次。同一用户的同名任务已存在时安装失败，应在任务计划程序中检查后再更新。任务名会打印在安装结果中，可在任务计划程序中立即运行、停止和删除。
 
 Windows 可用 `install --system` 选择管理员 SCM 服务，默认以 LocalSystem 身份运行于 Session 0，状态目录默认 `%ProgramData%\xmesh\<节点名>`（可用 `--state-dir` 覆盖）；配置、状态和工作目录须允许该账户访问。已有 SCM 安装迁移到用户任务时，先停止并卸载原服务，避免同一节点的两个进程同时占用状态与监听端口。用户任务运行于登录会话；SCM 适用于系统服务场景。
 
