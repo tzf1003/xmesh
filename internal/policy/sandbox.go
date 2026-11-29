@@ -58,6 +58,9 @@ func (e *Engine) sandbox(cmd string, args []string, cwd string, env []string, te
 	if runtime.GOOS == "darwin" {
 		return seatbelt(cmd, args, cwd, env)
 	}
+	if runtime.GOOS == "windows" {
+		return "", nil, nil, toolerr.New("policy_denied", "Windows L2 沙箱未启用", "rule", "sandbox.unavailable", "reason", "Windows L2 默认关闭，需在配置中显式设置 agent.policy.windows_appcontainer: true 并以管理员（提权）或 LocalSystem 服务运行")
+	}
 	if runtime.GOOS != "linux" {
 		return "", nil, nil, toolerr.New("policy_denied", "此平台尚未提供 L2 执行隔离", "rule", "sandbox.unavailable", "reason", "请使用支持 bubblewrap 的 Linux 节点")
 	}

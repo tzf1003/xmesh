@@ -25,7 +25,7 @@ Agent 侧，`exec` / `fs` / `pty` 共用同一策略引擎。
 - **执行隔离分级：**
   - L0：配置上可选，目前没有独立行为，运行时与 L1 完全相同（cwd 白名单与命令黑名单照常执行）。
   - L1：cwd 白名单 + 命令黑名单。默认级别。
-  - L2：Agent 管理的沙箱。Linux 用 bubblewrap，macOS 用 `sandbox-exec`，均已实现。Windows 的目标形态是 AppContainer，但生产启动链尚未接入：Windows 上配置 L2 时，exec 与 PTY 返回 `policy_denied`，规则 `sandbox.unavailable`。进展见[实现记录](../implementation-status.md)。
+  - L2：Agent 管理的沙箱。Linux 用 bubblewrap，macOS 用 `sandbox-exec`，均已实现。Windows 的目标形态是 AppContainer：生产启动链（`exec`、`delegate` 与 `ConPTY` 经托管 `winbox.Runner`、工作区 ACL 授权/按身份回收、USN 变更追踪、guard keeper + 内核写入围栏、持久 journal 恢复）已接入在配置开关 `agent.policy.windows_appcontainer` 之后；在 `#201` 真机标准用户验收通过前，**默认开关保持关闭（`false`）**。开关关闭或运行账户无法读取 NTFS 变更日志（非管理员/未提权）以及启动恢复失败时，Windows 上配置 L2 的 `exec` 与 PTY 返回 `policy_denied`、规则 `sandbox.unavailable`。进展见[实现记录](../implementation-status.md)。
 
 ## 自动策略拦截
 
