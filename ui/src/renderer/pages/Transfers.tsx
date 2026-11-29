@@ -41,7 +41,7 @@ function InstanceTransfers({ ctx }: { ctx: PageContext }): JSX.Element {
     if (!enabled) return;
     let valid = true;
     void getApi()
-      .playground({ op: "list", instance, device, pattern: "fs." })
+      .playground({ op: "list", instance, device, pattern: "fs_" })
       .then((r) => {
         if (!valid) return;
         if (r.ok) {
