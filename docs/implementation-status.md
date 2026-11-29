@@ -135,7 +135,7 @@ AppContainer helper 和存活后代用例已接入该追踪器，系统 console 
 | 项目 | 当前边界 |
 | --- | --- |
 | 入口 PTY 总预算 | 单入口跨设备及同机共享预算文件的多入口准入已实现；macOS、Ubuntu、Windows 原生多入口与文件锁通过；跨主机入口协调（`ingress.pty_budget_authority`）已实现并通过进程内两入口测试，真实多主机验收待执行 |
-| Windows L2 | 当前请求 L2 会拒绝执行；profile、启动属性、工作树继承授权与准确回收、凭证目录身份准入、按卷/ID 重开和跨进程 ACL 更新已验收；journal 存储、显式对象异常退出恢复及工作区持久快照/继承回收原语通过原生验收；私有状态目录绑定已通过原生验收；内部恢复调度、独立执行监督与持久退出回执原语已通过原生验收；完整新对象持久追踪、外部写入协调、生产执行协调器及 exec/ConPTY 接入继续实现 |
+| Windows L2 | 已通过配置开关 `agent.policy.windows_appcontainer`（默认关闭，改动需重启）接入生产启动链：`exec`、`delegate` 与 `ConPTY` 经托管 `winbox.Runner`、工作区授权/变更追踪、guard keeper + 内核写入围栏、持久 journal 恢复；`windows-native` CI 覆盖 `Test_WindowsL2Serve*`、`Test_WindowsManagedRunner*` 与 `WindowsAppContainer` 反例；**默认开关保持关闭，待 `#201` 真机标准用户验收通过后放开** |
 | 原生 Windows | Server 2025 的 ConPTY、进程清理、文件、PowerShell 5.1/7、HTTP MCP 及本机模式 SCM 生命周期已验证；用户任务的登录触发、目标会话与生产服务设备网络待验收，其他 Windows 版本待验证 |
 | 三设备互联 | 官方 Tailscale 与 Headscale 的双主机及隔离沙箱、DERP 路由已验证；三台物理设备互联待验收；Mac 与 Windows 两台物理机的 LAN mDNS 发现已在 `5ca58c9` 上双向通过（#50 一条） |
 | 云端连接器 | claude.ai 与 Codex 的 OAuth、实际工具可见性及调用待验收 |
@@ -463,7 +463,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 
 - **文档漂移与 CLI 输出（T8，#6）**：已修复差距清单中的第 1 至 6、8 至 11、13 至 16 项；第 7 项与第 12 项分别由 T4、T5 的实现收敛（`progress_unrouted` 审计事件与 CTR-CFG-02 小节标题），随各自 PR 一并处理。
 - **Agent 契约偏差（T6，#10）**：对等端离开后清理、早期饱和拒绝、grep 类型过滤、mDNS 行为、relay 提示信息、严格工具 schema；隔离级别 L0 与 L1 等价。
-- **Windows 外部写入者安全条件（T2，#5）**：四项安全条件（树内写入冻结、同用户 WRITE_DAC、后代 SECURITY_CHANGE、完整 census）的原生实现与验证已合入；仍未接入生产启动路径。
+- **Windows 外部写入者安全条件（T2，#5）**：四项安全条件（树内写入冻结、同用户 WRITE_DAC、后代 SECURITY_CHANGE、完整 census）的原生实现与验证已合入 `lifecycle_windows.go`，并随 T1（#7）接入 `agent.policy.windows_appcontainer` 生产启动链。
 - **OAuth、授权与配额（T5，#8）**：动态注册客户端 scope 默认只授予 `devices:read`；funnel 监听不信任 `X-Forwarded-For`，只有隧道监听在内核中处理单跳转发头；授权标签匹配使用 `path.Match`；调用配额进入配置。
 - **一致性检查与 CI 门禁（T7，#11）**：契约覆盖率检查脚本、门 2 固定场景、本机冒烟与 Headscale CI、发布门禁。
 - **跨主机入口 PTY 预算测试稳定性（#18）**：权威租约测试使用 4 秒租约，消除 1 秒租约在高负载 Windows runner 上的偶发失败，并避免该失败连带跳过 `windows-native` 后续步骤；生产有效期（30 秒，余量 5 秒）不变。
@@ -561,3 +561,11 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **验证**（2026-11-29，开发容器）：`cmd/xmesh/user_systemd_script_linux_test.go` 用假的 `systemctl` 走一遍库的真实 `Install`，断言单元落在 `default.target`、命令与工作目录不变、已 `enable --user`；该用例在库不选 systemd 的主机上跳过，GitHub Actions 的 ubuntu 运行器会执行。linger 提示的启用、未启用、`loginctl` 失败与非 Linux 四种情况有单测。
 - **已安装的旧单元不会被自动改写**：需卸载后重新 `install`，或手工把单元的 `WantedBy` 改为 `default.target` 后 `systemctl --user daemon-reload` 并重新 `enable`。
 - **未验证**：真机重启后的自启效果（需在设备上重装后重启）。
+
+## 2026-11-29 Windows 生产 L2（AppContainer）启动链补齐与文档同步（#207）
+
+- **现状核对**：`agent.policy.windows_appcontainer`（默认关闭 `false`，需重启生效）已在 T1（#7）、T2（#5）、T3（#4）、T9（#31）、T10（#30）中将 `winbox.Runner`、`NewWorkspaceCoordinator`（guard keeper + 内核写入围栏）、启动期 journal 恢复、非提权账户拒绝与 `exec.run` / `exec.RunStream` / `pty.open` 托管执行接入生产启动链；当前 PR 补齐以下细节与文档漂移：
+  - `internal/exec/managed.go`（`managed_windows.go` / `managed_other.go`）：在托管 L2 命令解析 `managedCommand` 中补上 Windows Store 应用执行别名检查（`winjob.IsAppExecLink` → `invalid_args` / `app_execution_alias`），与 L1 及 `pty.open` 保持一致（`Test_WindowsManagedExecRefusesAppExecAlias`）。
+  - `internal/policy/sandbox.go`：Windows 未安装托管运行器（例如默认关闭 `windows_appcontainer`）时，L2 拒绝仍返回 `policy_denied` / `sandbox.unavailable`，并将 `reason` 更正为明确的 Windows 启用说明，而非沿用 Linux `bubblewrap` 提示（`Test_WindowsL2SandboxUnavailableWithoutRunner`）。
+  - `cmd/xmesh/windows_l2_serve_windows_test.go`：新增 `Test_WindowsL2ServeDefaultOffRefusesL2`（默认开关关闭时 `exec.run` 与 `pty.open` 均返回 `sandbox.unavailable` 且不创建 `state/sandbox`）、`Test_WindowsL2ServeExecStdinEnvTimeout`（真实 `serve` 下的 stdin、环境变量传递与超时回收）、`Test_WindowsL2ServePTYDefaultShell`（省略 `shell` 时默认 `auto` shell 的 ConPTY、resize、工作区外拒绝与 `pty.close` 回收）。
+  - 文档同步：更新 [08-security.md](design/08-security.md)、本文件实现状态总表、[real-environment-runbook.md](validation/real-environment-runbook.md) 与 [recovery.md](agent/recovery.md)；**默认开关保持关闭，待 `#201` 真机验收通过后放开**。

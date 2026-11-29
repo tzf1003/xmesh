@@ -286,7 +286,7 @@ python3 scripts/oauth_client.py --base 127.0.0.1:9000 --issuer https://mcp.examp
 
 ## 不需要你提供的部分
 
-Windows 生产 L2 的原生验收只通过 GitHub 托管 runner 完成，不需要你的机器；但由于生产启动链路尚未接通，当前仍返回 `sandbox.unavailable`，所以 F 的预期是“被拒绝”。L2 接通并进入发布后，F 的第 3 步会改成验证成功路径。
+Windows 生产 L2 的原生验收只通过 GitHub 托管 runner 完成，不需要你的机器；由于默认开关 `agent.policy.windows_appcontainer` 在 `#201` 真机标准用户验收通过前保持关闭（且标准用户无法读取 NTFS 变更日志），当前 F 的第 3 步预期仍是返回 `sandbox.unavailable`（显式开启并提权/LocalSystem 的成功与拒绝验收见 [windows-l2-acceptance.md](windows-l2-acceptance.md)）。L2 默认开关放开后，F 的第 3 步会相应调整。
 
 ## H. LAN / Tailnet 共存与跨路径恢复
 

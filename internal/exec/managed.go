@@ -123,5 +123,8 @@ func managedCommand(cmd, cwd string) (string, error) {
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(cwd, resolved)
 	}
+	if err := checkManagedCommand(resolved); err != nil {
+		return "", err
+	}
 	return resolved, nil
 }

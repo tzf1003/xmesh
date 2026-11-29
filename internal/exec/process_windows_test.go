@@ -17,6 +17,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/cwd"
 	"github.com/tzf1003/xmesh/internal/policy"
+	"github.com/tzf1003/xmesh/internal/sandbox"
 	"github.com/tzf1003/xmesh/internal/toolerr"
 	"github.com/tzf1003/xmesh/internal/winjob"
 	"github.com/tzf1003/xmesh/internal/winjob/winjobtest"
@@ -481,4 +482,43 @@ func Test_WindowsExecRefusesAppExecAlias(t *testing.T) {
 // also prefers over a Store alias.
 func installedPwsh() (string, error) {
 	return osexec.LookPath(filepath.Join(os.Getenv("ProgramFiles"), "PowerShell", "7", "pwsh.exe"))
+}
+
+type refusingManagedRunner struct {
+	t *testing.T
+}
+
+func (r refusingManagedRunner) Start(context.Context, string, sandbox.Spec, sandbox.Streams) (sandbox.Process, error) {
+	r.t.Fatal("managed runner must not be invoked for an app execution alias")
+	return nil, nil
+}
+
+func (r refusingManagedRunner) StartTerminal(context.Context, string, sandbox.Spec, int, int) (sandbox.Terminal, error) {
+	r.t.Fatal("managed runner must not be invoked for an app execution alias")
+	return nil, nil
+}
+
+func Test_WindowsManagedExecRefusesAppExecAlias(t *testing.T) {
+	root := t.TempDir()
+	winjobtest.AppExecLink(t, filepath.Join(root, "alias.exe"))
+	r, err := cwd.New(root, nil, cwd.Policy{Allow: []string{root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.New(config.Policy{Isolation: "L2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.UseSandboxRunner(refusingManagedRunner{t: t})
+	m, err := New(config.Exec{MaxConcurrent: 1, ExclusiveSlots: 1, DefaultTimeout: "15s", IdempotencyCache: 10, InlineOutputBytes: "64KiB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	raw, _ := json.Marshal(Object{"cmd": filepath.Join(root, "alias.exe")})
+	_, err = m.Run(context.Background(), "test", r, p, raw)
+	failure, ok := err.(*toolerr.Error)
+	if !ok || failure.Code != "invalid_args" || failure.Fields["reason"] != "app_execution_alias" {
+		t.Fatalf("%#v", err)
+	}
 }
