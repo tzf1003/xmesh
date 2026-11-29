@@ -459,6 +459,17 @@ test("delegation: the view is the kernel's document, and cancelling a task calls
   assert.ok(Array.isArray(view.data.runners) && Array.isArray(view.data.sessions) && Array.isArray(view.data.tasks));
   assert.ok(last(k, "GET", "/v2/delegate"));
 
+  const listed = await service.delegateReply({ op: "list" });
+  assert.ok(listed.ok);
+  assert.equal(listed.data.replies.length, 1);
+  const id = listed.data.replies[0]!.reply_id;
+  const preview = await service.delegateReply({ op: "preview", reply_id: id });
+  assert.ok(preview.ok);
+  assert.ok(typeof preview.data.body === "string" && preview.data.body.length > 0);
+  const approved = await service.delegateReply({ op: "approve", reply_id: id, body_sha256: preview.data.body_sha256 });
+  assert.ok(approved.ok);
+  assert.equal(approved.data.state, "approved");
+
   const cancelled = await service.cancelDelegateTask("t-5e0a7c41b9d24f6e8a13c0d7f2e4b916");
   assert.deepEqual(cancelled, { ok: true, data: { task_id: "t-5e0a7c41b9d24f6e8a13c0d7f2e4b916", state: "cancelled" } });
   assert.ok(last(k, "POST", "/v2/delegate/tasks/t-5e0a7c41b9d24f6e8a13c0d7f2e4b916/cancel"));
@@ -477,6 +488,9 @@ test("delegation: a kernel that declares no delegate capability is refused local
   const cancelRefused = await service.cancelDelegateTask("t-5e0a7c41b9d24f6e8a13c0d7f2e4b916");
   assert.ok(!cancelRefused.ok);
   assert.equal(cancelRefused.error.code, "not_implemented");
+  const replyRefused = await service.delegateReply({ op: "list" });
+  assert.ok(!replyRefused.ok);
+  assert.equal(replyRefused.error.code, "not_implemented");
   assert.equal(k.requests.slice(before).filter((r) => r.path.startsWith("/v2/delegate")).length, 0);
 });
 

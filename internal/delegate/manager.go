@@ -32,6 +32,9 @@ type Request struct {
 	// Gen is the value of Manager.Generation read before Settings was read. A run whose switch went off in between
 	// registers nothing (CTR-DLG-06).
 	Gen uint64
+	// ReplyGen is the value of Manager.ReplyGeneration read before Settings was read. A send whose reply switch
+	// went off in between registers no reply thread (CTR-DLG-07).
+	ReplyGen uint64
 	// Delegated is true when the caller originates from inside an active delegated task.
 	Delegated bool
 }
@@ -70,27 +73,48 @@ const (
 	cancelWait = 10 * time.Second
 )
 
-// Manager holds the task table of one Agent: the running tasks, the finished ones kept for retention, and
-// the idempotency keys of both.
+// Manager holds the task table of one Agent: the running tasks, the finished ones kept for retention,
+// the idempotency keys of both, and any active or retained session reply threads.
 type Manager struct {
-	mu       sync.Mutex
-	tasks    map[string]*task
-	keys     map[string]map[string]*task
-	finished []*task
-	running  int
-	closed   bool
-	gen      uint64
-	base     context.Context
-	stop     context.CancelFunc
-	wg       sync.WaitGroup
-	onEnd    func(End)
-	guard    *delegateguard.Guard
+	mu              sync.Mutex
+	tasks           map[string]*task
+	keys            map[string]map[string]*task
+	finished        []*task
+	running         int
+	replyThreads    map[string]*replyThread
+	replyByMsg      map[string]*replyThread
+	replies         map[string]*sessionReply
+	finishedReplies []*replyThread
+	nowFn           func() time.Time
+	replyWindow     time.Duration
+	approvalTTL     time.Duration
+	closed          bool
+	gen             uint64
+	replyGen        uint64
+	base            context.Context
+	stop            context.CancelFunc
+	wg              sync.WaitGroup
+	onEnd           func(End)
+	guard           *delegateguard.Guard
 }
 
 // New returns an empty Manager. onEnd, when not nil, is called once for every task that ends.
 func New(onEnd func(End)) *Manager {
 	base, stop := context.WithCancel(context.Background())
-	return &Manager{tasks: map[string]*task{}, keys: map[string]map[string]*task{}, base: base, stop: stop, onEnd: onEnd, guard: delegateguard.New()}
+	return &Manager{
+		tasks:        map[string]*task{},
+		keys:         map[string]map[string]*task{},
+		replyThreads: map[string]*replyThread{},
+		replyByMsg:   map[string]*replyThread{},
+		replies:      map[string]*sessionReply{},
+		nowFn:        time.Now,
+		replyWindow:  defaultSessionReplyWindow,
+		approvalTTL:  defaultReplyApprovalTTL,
+		base:         base,
+		stop:         stop,
+		onEnd:        onEnd,
+		guard:        delegateguard.New(),
+	}
 }
 
 // Guard returns the process-tree guard tracking all active delegated tasks of this Manager.
@@ -124,7 +148,7 @@ func (m *Manager) Tool(ctx context.Context, r Request, tool string, raw json.Raw
 func (m *Manager) list(r Request) Object {
 	runners := runnerViews(r.Settings, r.Resolver.Default)
 	m.mu.Lock()
-	now := time.Now()
+	now := m.now()
 	m.pruneLocked(now)
 	tasks := []Object{}
 	for _, t := range m.tasks {
@@ -147,7 +171,7 @@ func (m *Manager) list(r Request) Object {
 // cannot tell a foreign task from a missing one. An expired finished task is pruned first, so it is
 // absent too (CTR-DLG-03). The caller holds m.mu.
 func (m *Manager) owned(caller, id string) *task {
-	m.pruneLocked(time.Now())
+	m.pruneLocked(m.now())
 	if t := m.tasks[id]; t != nil && t.caller == caller {
 		return t
 	}
@@ -167,6 +191,7 @@ func (m *Manager) CancelAll() {
 			cancels = append(cancels, t.cancelFn)
 		}
 	}
+	m.cancelAllRepliesLocked(m.now())
 	m.mu.Unlock()
 	for _, cancel := range cancels {
 		cancel()
@@ -179,6 +204,14 @@ func (m *Manager) Generation() uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.gen
+}
+
+// ReplyGeneration returns the session-reply generation, which CancelSessionReplies and CancelAll advance.
+// The Agent reads it before it reads the configuration of a call, and passes it in Request.ReplyGen (CTR-DLG-07).
+func (m *Manager) ReplyGeneration() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.replyGen
 }
 
 // disabledError is the refusal of every delegate tool while agent.delegate.enabled is off.
@@ -231,6 +264,7 @@ func (m *Manager) pruneLocked(now time.Time) {
 		m.evictLocked(m.finished[0])
 		m.finished = m.finished[1:]
 	}
+	m.pruneRepliesLocked(now)
 }
 
 // evictLocked removes a finished task, its output and its idempotency key. The caller holds m.mu.
@@ -245,7 +279,7 @@ func (m *Manager) evictLocked(t *task) {
 // concurrency slot is given back.
 func (m *Manager) finish(t *task, code int, timedOut bool, runErr error) {
 	m.mu.Lock()
-	now := time.Now()
+	now := m.now()
 	t.ended = now
 	t.exitCode = code
 	switch {

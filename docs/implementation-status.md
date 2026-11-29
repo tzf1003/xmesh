@@ -554,6 +554,18 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **残余边界（如实记录）**：`isolation: L1` 下同用户直连**远端**节点绕过本机入口需由 L2 隔离收口；macOS L1 下极快退出的 `double-fork + setsid` 孙进程存在超越 15ms 树采样的理论竞态窗口（Linux/Windows 不存在，全平台 L2 可封闭）。
 - **验证状态**：本机（Linux）完成三平台 `go vet ./...`（linux/windows/darwin）、改动相关的 12 个 Go 包 `go test -race`（760 passed）与 `conformance_check.py`（153/153）；`check_examples.py` 因本机缺少 `rfc3339-validator` 交由 CI 验证，Windows 与 macOS 原生运行时验证交由 GitHub Actions CI。
 
+## 2026-11-27 活会话显式回信与本机预览确认（#215，API 2.9）
+
+- **契约**：在 [delegate.md](contracts/delegate.md) 新增 CTR-DLG-07，同步 [config.md](contracts/config.md)、`schemas/config.schema.json`、`schemas/control-delegate.schema.json`、`schemas/control-routes.json`（API 2.9）、[control.md](contracts/control.md)、[05-tools.md](design/05-tools.md) 与 [符合性矩阵](conformance.md)。明确禁止被动读取本地会话记录；新增 `agent.delegate.allow_session_replies`（默认 `false`）、8 KiB（8192 字节）UTF-8 正文硬上限，以及未预览禁止批准（`preview_required`）、拒绝/超时/过期/热关断立即清空草稿正文与审计脱敏边界。
+- **实现**：
+  - `internal/config/delegate.go` 新增 `allow_session_replies`（`SessionRepliesAllowed()`）。
+  - `internal/delegate/reply.go` 与 `session.go`/`task.go`/`manager.go`/`overview.go` 实现 `delegate.send` 回信任务登记、显式回信草稿提交、待确认队列（上限 64 条）、逐条预览门禁、批准释放至 `delegate.output` 长轮询、拒绝/超时/过期/取消与开关热关断立即清空正文，以及跨调用方 `not_found` 隔离。
+  - `internal/control/delegate.go`、`internal/role/agent/control.go` 与 `api/control/v2/delegate.go` 新增 `/v2/delegate/replies` 列表、提交、逐条预览、批准与拒绝端点（API 2.9）。
+  - `cmd/xmesh/delegate.go` 与 `cmd/xmesh/control.go` 新增活会话显式回信适配器 `xmesh delegate reply` 与本机预览确认入口 `xmesh control delegate`。
+  - `ui/` 同步 TS 控制类型并在「Agent 委托」页新增待确认回信列表、逐条预览正文与批准/拒绝操作。
+- **未验证**：真实运行中的 Claude Code 会话通过 `xmesh delegate reply` 回信及 Windows / macOS 真机流程未在本机执行（待真机验证）。
+- **验证**（2026-11-27，开发容器）：待合入 `master` 后随 CI 与本地回归记录。
+
 ## 2026-11-29 Linux 用户服务开机自启（#235）
 
 - **问题**：`install` 经 `kardianos/service` 生成 systemd 用户单元，库内置模板写死 `WantedBy=multi-user.target`。用户级 systemd 没有该目标，`systemctl --user enable` 后开机或登录都不会拉起内核。

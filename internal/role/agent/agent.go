@@ -467,9 +467,10 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			if c, ok := a.Callers.Get(caller.ID); ok {
 				caller = c
 			}
-			// The generation is read before the configuration, so a switch that lands after this read refuses the
-			// task when it registers (CTR-DLG-06).
+			// The generations are read before the configuration, so a switch that lands after this read refuses the
+			// task or reply thread when it registers (CTR-DLG-06, CTR-DLG-07).
 			delegateGen := a.Delegate.Generation()
+			delegateReplyGen := a.Delegate.ReplyGeneration()
 			cfg := a.store.Get()
 			if strings.HasPrefix(name, "computer.") {
 				a.Computer.Configure(cfg.Agent.Computer)
@@ -535,7 +536,7 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			case name == "exec.output":
 				out, e = a.Exec.Output(caller.ID, raw)
 			case strings.HasPrefix(name, "delegate."):
-				out, e = a.Delegate.Tool(ctx, delegate.Request{Caller: caller.ID, Settings: cfg.Agent.Delegate, Resolver: resolver, Policy: engine, Gen: delegateGen, Delegated: caller.Delegated}, name, raw)
+				out, e = a.Delegate.Tool(ctx, delegate.Request{Caller: caller.ID, Settings: cfg.Agent.Delegate, Resolver: resolver, Policy: engine, Gen: delegateGen, ReplyGen: delegateReplyGen, Delegated: caller.Delegated}, name, raw)
 			case strings.HasPrefix(name, "pty."):
 				out, e = a.PTY.Call(ctx, caller, resolver, engine, name, raw)
 			case strings.HasPrefix(name, "backend."):
