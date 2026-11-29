@@ -6,7 +6,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 一期范围：推送式注入只支持 Claude Code（经它自己的收件 socket）；Codex 只走无界面执行与续聊。活会话回信默认关闭（`allow_session_replies: false`）；显式开启后采用「活会话显式回信草稿 + 本机逐条预览确认具体正文后发送」机制（见 [CTR-DLG-07](#ctr-dlg-07)）。
 
-本机控制通道的只读视图（`GET /v2/delegate`，API 2.7，见 [control.md](control.md) 的「Agent 委托视图」）是节点本机用户的视角：它列出各调用方的任务，但只有状态、耗时等元数据，不含提示词、输出和答复。
+本机控制通道的委托接口（`GET /v2/delegate`、`POST /v2/delegate/tasks/{task_id}/cancel` 与 `/v2/delegate/replies*`，API 2.7/2.8/2.9，见 [control.md](control.md) 的「Agent 委托」）是节点本机用户的视角：它列出并允许取消各调用方的任务、本机逐条预览并确认活会话回信，但只暴露状态、耗时等元数据，不含提示词、输出和未确认答复。
 
 ## CTR-DLG-01
 

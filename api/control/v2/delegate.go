@@ -1,6 +1,6 @@
 package v2
 
-// DelegateState is the node's delegation view behind GET /v2/delegate (API 2.7, 2.8, control.md). It is read-only: the switch
+// DelegateState is the node's delegation view behind GET /v2/delegate (API 2.7, 2.8, 2.9, control.md). It is read-only: the switch
 // and the limits come from the configuration in force, and the runners, live sessions and tasks come from the delegation
 // manager. It never carries a prompt, output or reply.
 type DelegateState struct {
@@ -58,7 +58,7 @@ const (
 	DelegateReplyCancelled DelegateReplyState = "cancelled"
 )
 
-// DelegateReplySummary is the metadata-only row of GET /v2/delegate/replies (API 2.8, CTR-DLG-07).
+// DelegateReplySummary is the metadata-only row of GET /v2/delegate/replies (API 2.9, CTR-DLG-07).
 // It never carries the reply body.
 type DelegateReplySummary struct {
 	ReplyID   string             `json:"reply_id"`
@@ -112,4 +112,10 @@ type DelegateReplyCreateRequest struct {
 // DelegateReplyApproveRequest is the optional body of POST /v2/delegate/replies/{reply_id}/approve.
 type DelegateReplyApproveRequest struct {
 	BodySHA256 string `json:"body_sha256,omitempty"`
+}
+
+// DelegateTaskCancelResponse is the answer of POST /v2/delegate/tasks/{task_id}/cancel (API 2.8).
+type DelegateTaskCancelResponse struct {
+	TaskID string `json:"task_id"`
+	State  string `json:"state"`
 }

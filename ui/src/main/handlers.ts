@@ -22,6 +22,7 @@ import {
   parseClientId,
   parseConfigPatch,
   parseConfigSave,
+  parseDelegateTaskId,
   parseDenyFileCreate,
   parseDenyFileSave,
   parseCopyKind,
@@ -262,6 +263,10 @@ export function createHandlers({ kernel, onboarding, transfers, playground, cont
   handle(CHANNELS.delegateReply, (request: unknown) => {
     const parsed = parseDelegateReplyRequest(request);
     return parsed === undefined ? bad("delegate reply request") : service.delegateReply(parsed);
+  });
+  handle(CHANNELS.cancelDelegateTask, (taskId: unknown) => {
+    const v = parseDelegateTaskId(taskId);
+    return v === undefined ? bad("delegate task id") : service.cancelDelegateTask(v);
   });
   handle(CHANNELS.preferredIp, (request: unknown) => {
     const parsed = parsePreferredIpRequest(request);

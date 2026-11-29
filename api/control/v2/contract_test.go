@@ -85,6 +85,7 @@ var typeFor = map[string]func() any{
 	"PreferredIPInspectRequest":  func() any { return new(v2.PreferredIPInspectRequest) },
 	"PreferredIPInspectResponse":  func() any { return new(v2.PreferredIPInspectResponse) },
 	"DelegateState":               func() any { return new(v2.DelegateState) },
+	"DelegateTaskCancelResponse":  func() any { return new(v2.DelegateTaskCancelResponse) },
 	"DelegateReplySummary":        func() any { return new(v2.DelegateReplySummary) },
 	"DelegateRepliesQuery":        func() any { return new(v2.DelegateRepliesQuery) },
 	"DelegateRepliesResponse":     func() any { return new(v2.DelegateRepliesResponse) },
@@ -363,8 +364,8 @@ func Test_CTRCTL02_ConstantsMatchSchemas(t *testing.T) {
 			t.Errorf("%s: schema says %d, Go says %d", code, doc.Status[string(code)], code.HTTPStatus())
 		}
 	}
-	if v2.APIVersion != "2.8" {
-		t.Errorf("APIVersion = %s; the schemas and route table are version 2.8", v2.APIVersion)
+	if v2.APIVersion != "2.9" {
+		t.Errorf("APIVersion = %s; the schemas and route table are version 2.9", v2.APIVersion)
 	}
 }
 

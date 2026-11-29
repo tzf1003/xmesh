@@ -1149,6 +1149,10 @@ export interface DelegateState {
    */
   tasks: DelegateTask[];
 }
+export interface DelegateTaskCancelResponse {
+  task_id: string;
+  state: "running" | "done" | "failed" | "timeout" | "cancelled";
+}
 export interface DrainState {
   draining: boolean;
   /**
@@ -2336,7 +2340,7 @@ export interface IngressInfo1 {
   tool_surface?: "unified" | "compact" | "full";
 }
 
-export const CONTROL_API_VERSION = "2.8" as const;
+export const CONTROL_API_VERSION = "2.9" as const;
 export const CONTROL_VERSION_HEADER = "X-Xmesh-Control-Version" as const;
 
 /** Every capability a kernel may advertise (control.json and status.control.capabilities). */
@@ -3267,11 +3271,28 @@ export const CONTROL_ROUTES: readonly ControlRouteInfo[] = [
     "errors": []
   },
   {
+    "id": "control.delegate.tasks.cancel",
+    "method": "POST",
+    "path": "/v2/delegate/tasks/{task_id}/cancel",
+    "capability": "delegate",
+    "since": "2.8",
+    "query": null,
+    "body": null,
+    "response": "DelegateTaskCancelResponse",
+    "success": 200,
+    "stream": false,
+    "if_match": "none",
+    "errors": [
+      "invalid_args",
+      "not_found"
+    ]
+  },
+  {
     "id": "control.delegate.replies.list",
     "method": "GET",
     "path": "/v2/delegate/replies",
     "capability": "delegate",
-    "since": "2.8",
+    "since": "2.9",
     "query": "DelegateRepliesQuery",
     "body": null,
     "response": "DelegateRepliesResponse",
@@ -3287,7 +3308,7 @@ export const CONTROL_ROUTES: readonly ControlRouteInfo[] = [
     "method": "POST",
     "path": "/v2/delegate/replies",
     "capability": "delegate",
-    "since": "2.8",
+    "since": "2.9",
     "query": null,
     "body": "DelegateReplyCreateRequest",
     "response": "DelegateReplySummary",
@@ -3307,7 +3328,7 @@ export const CONTROL_ROUTES: readonly ControlRouteInfo[] = [
     "method": "GET",
     "path": "/v2/delegate/replies/{reply_id}",
     "capability": "delegate",
-    "since": "2.8",
+    "since": "2.9",
     "query": null,
     "body": null,
     "response": "DelegateReplyDetail",
@@ -3323,7 +3344,7 @@ export const CONTROL_ROUTES: readonly ControlRouteInfo[] = [
     "method": "POST",
     "path": "/v2/delegate/replies/{reply_id}/approve",
     "capability": "delegate",
-    "since": "2.8",
+    "since": "2.9",
     "query": null,
     "body": "DelegateReplyApproveRequest",
     "response": "DelegateReplySummary",
@@ -3342,7 +3363,7 @@ export const CONTROL_ROUTES: readonly ControlRouteInfo[] = [
     "method": "POST",
     "path": "/v2/delegate/replies/{reply_id}/reject",
     "capability": "delegate",
-    "since": "2.8",
+    "since": "2.9",
     "query": null,
     "body": null,
     "response": "DelegateReplySummary",
@@ -3410,6 +3431,7 @@ export interface ControlRouteTypes {
   "control.preferredip.run": { query: undefined; body: PreferredIPRunRequest; response: PreferredIPState };
   "control.preferredip.inspect": { query: undefined; body: PreferredIPInspectRequest; response: PreferredIPInspectResponse };
   "control.delegate.get": { query: undefined; body: undefined; response: DelegateState };
+  "control.delegate.tasks.cancel": { query: undefined; body: undefined; response: DelegateTaskCancelResponse };
   "control.delegate.replies.list": { query: DelegateRepliesQuery; body: undefined; response: DelegateRepliesResponse };
   "control.delegate.replies.create": { query: undefined; body: DelegateReplyCreateRequest; response: DelegateReplySummary };
   "control.delegate.replies.get": { query: undefined; body: undefined; response: DelegateReplyDetail };

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -126,6 +127,10 @@ func (f *cliFakeDelegate) RejectDelegateReply(replyID string) (v2.DelegateReplyS
 		Caller: d.Caller, State: d.State, Bytes: d.Bytes, Previewed: d.Previewed,
 		CreatedAt: d.CreatedAt, ExpiresAt: d.ExpiresAt, DecidedAt: d.DecidedAt,
 	}, nil
+}
+
+func (f *cliFakeDelegate) CancelDelegateTask(context.Context, string) (v2.DelegateTaskCancelResponse, bool) {
+	return v2.DelegateTaskCancelResponse{}, false
 }
 
 // conformance: CTR-DLG-07

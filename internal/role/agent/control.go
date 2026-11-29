@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -251,6 +252,15 @@ func (a *Agent) RejectDelegateReply(replyID string) (v2.DelegateReplySummary, er
 		return v2.DelegateReplySummary{}, err
 	}
 	return replySummaryToV2(item), nil
+}
+
+// CancelDelegateTask cancels any caller's delegate task by id (control API 2.8) and returns its resulting state.
+func (a *Agent) CancelDelegateTask(ctx context.Context, taskID string) (v2.DelegateTaskCancelResponse, bool) {
+	state, ok := a.Delegate.CancelTask(ctx, taskID)
+	if !ok {
+		return v2.DelegateTaskCancelResponse{}, false
+	}
+	return v2.DelegateTaskCancelResponse{TaskID: taskID, State: state}, true
 }
 
 // backendLeases are the leases the control view shows: backend ownership only.

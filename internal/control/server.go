@@ -327,6 +327,7 @@ func (s *Server) table() map[string]handler {
 		"control.computer.pause":      s.pauseComputer,
 		"control.computer.revoke":     s.revokeComputer,
 		"control.delegate.get":             s.getDelegate,
+		"control.delegate.tasks.cancel":    s.cancelDelegateTask,
 		"control.delegate.replies.list":    s.listDelegateReplies,
 		"control.delegate.replies.create":  s.createDelegateReply,
 		"control.delegate.replies.get":     s.getDelegateReply,
