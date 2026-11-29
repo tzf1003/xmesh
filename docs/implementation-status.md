@@ -553,3 +553,11 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
   - 接入 `internal/identity`、`internal/exec`、`internal/pty`（含 `pty.transfer` 防跨委托边界移交）、`internal/delegate`、`internal/role/agent`、`internal/role/gateway`（本地 `exec:*` PAT、OAuth 与 `tools.search`/`tools.call` 均拒 `delegate.*`）、`internal/control`（委托进程树访问 `/v2/*` 返回 HTTP 403 `forbidden`）与 `internal/app`。
 - **残余边界（如实记录）**：`isolation: L1` 下同用户直连**远端**节点绕过本机入口需由 L2 隔离收口；macOS L1 下极快退出的 `double-fork + setsid` 孙进程存在超越 15ms 树采样的理论竞态窗口（Linux/Windows 不存在，全平台 L2 可封闭）。
 - **验证状态**：本机（Linux）完成三平台 `go vet ./...`（linux/windows/darwin）、改动相关的 12 个 Go 包 `go test -race`（760 passed）与 `conformance_check.py`（153/153）；`check_examples.py` 因本机缺少 `rfc3339-validator` 交由 CI 验证，Windows 与 macOS 原生运行时验证交由 GitHub Actions CI。
+
+## 2026-11-29 Linux 用户服务开机自启（#235）
+
+- **问题**：`install` 经 `kardianos/service` 生成 systemd 用户单元，库内置模板写死 `WantedBy=multi-user.target`。用户级 systemd 没有该目标，`systemctl --user enable` 后开机或登录都不会拉起内核。
+- **实现**：`cmd/xmesh/user_systemd_script.go` 提供自定义单元模板，除安装目标改为 `default.target` 外与库模板一致；`install` 在 Linux 上通过 `SystemdScript` 选项使用它。安装成功且启用自启时，若 `loginctl show-user` 报告未启用 linger，则提示 `loginctl enable-linger <用户>`：没有 linger 时，用户管理器要等用户登录才存在，退出登录后服务也会停止。桌面服务 `xmesh-computer` 仍用自己的模板（`graphical-session.target`），不受影响。
+- **验证**（2026-11-29，开发容器）：`cmd/xmesh/user_systemd_script_linux_test.go` 用假的 `systemctl` 走一遍库的真实 `Install`，断言单元落在 `default.target`、命令与工作目录不变、已 `enable --user`；该用例在库不选 systemd 的主机上跳过，GitHub Actions 的 ubuntu 运行器会执行。linger 提示的启用、未启用、`loginctl` 失败与非 Linux 四种情况有单测。
+- **已安装的旧单元不会被自动改写**：需卸载后重新 `install`，或手工把单元的 `WantedBy` 改为 `default.target` 后 `systemctl --user daemon-reload` 并重新 `enable`。
+- **未验证**：真机重启后的自启效果（需在设备上重装后重启）。

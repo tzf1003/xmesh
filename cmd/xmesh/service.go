@@ -164,6 +164,7 @@ func install(args []string) error {
 	if runtime.GOOS == "windows" && !*system {
 		return installUserService(serviceConfig)
 	}
+	useUserSystemdScript(serviceConfig, runtime.GOOS)
 	s, e := service.New(&program{}, serviceConfig)
 	if e != nil {
 		return e
@@ -177,6 +178,9 @@ func install(args []string) error {
 		}
 	}
 	fmt.Println("已安装服务:", serviceConfig.Name)
+	if *autostart {
+		printLingerHint(os.Stdout, runtime.GOOS, showLinger)
+	}
 	return nil
 }
 
