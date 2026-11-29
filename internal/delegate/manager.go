@@ -31,6 +31,9 @@ type Request struct {
 	// Gen is the value of Manager.Generation read before Settings was read. A run whose switch went off in between
 	// registers nothing (CTR-DLG-06).
 	Gen uint64
+	// ReplyGen is the value of Manager.ReplyGeneration read before Settings was read. A send whose reply switch
+	// went off in between registers no reply thread (CTR-DLG-07).
+	ReplyGen uint64
 }
 
 // End describes a task that has finished, for the audit log (CTR-DLG-06). It never carries the prompt, the
@@ -84,6 +87,7 @@ type Manager struct {
 	approvalTTL     time.Duration
 	closed          bool
 	gen             uint64
+	replyGen        uint64
 	base            context.Context
 	stop            context.CancelFunc
 	wg              sync.WaitGroup
@@ -189,6 +193,14 @@ func (m *Manager) Generation() uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.gen
+}
+
+// ReplyGeneration returns the session-reply generation, which CancelSessionReplies and CancelAll advance.
+// The Agent reads it before it reads the configuration of a call, and passes it in Request.ReplyGen (CTR-DLG-07).
+func (m *Manager) ReplyGeneration() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.replyGen
 }
 
 // disabledError is the refusal of every delegate tool while agent.delegate.enabled is off.

@@ -572,6 +572,8 @@ func weakensSecurity(c v2.ConfigChange, before, after map[string]any) bool {
 		return string(c.After) == "true"
 	case c.Pointer == "/agent/delegate/allow_sessions":
 		return string(c.After) == "true"
+	case c.Pointer == "/agent/delegate/allow_session_replies":
+		return string(c.After) == "true"
 	case hasPrefix(c.Pointer, "/agent/cwd_policy/allow"):
 		return changed
 	case hasPrefix(c.Pointer, "/agent/cwd_policy/deny_file"):

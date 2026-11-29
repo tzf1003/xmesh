@@ -169,6 +169,7 @@ func (m *Manager) now() time.Time {
 }
 
 // CancelSessionReplies cancels every active reply thread and wipes all pending reply drafts.
+// It also advances replyGen so an in-flight delegate.send whose switch went off in between registers no thread.
 // It is called when allow_sessions or allow_session_replies is turned off via hot reload (CTR-DLG-07).
 func (m *Manager) CancelSessionReplies() {
 	m.mu.Lock()
@@ -195,6 +196,9 @@ func (m *Manager) checkReplyCapacity(r Request) error {
 	if m.gen != r.Gen {
 		return disabledError()
 	}
+	if m.replyGen != r.ReplyGen {
+		return sessionRepliesDisabledError()
+	}
 	m.pruneLocked(m.now())
 	if active := m.activeReplyCountLocked(); active >= maxPendingReplies {
 		return toolerr.New("delegate_saturated", "等待回信的注入任务已达上限", "in_use", active, "limit", maxPendingReplies)
@@ -205,7 +209,7 @@ func (m *Manager) checkReplyCapacity(r Request) error {
 func (m *Manager) registerReplyThread(r Request, sessionID, resolvedCWD, messageID string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || m.gen != r.Gen {
+	if m.closed || m.gen != r.Gen || m.replyGen != r.ReplyGen {
 		return "", false
 	}
 	now := m.now()
@@ -297,6 +301,7 @@ func (t *replyThread) outputLocked(cursor int64, page []event) Object {
 }
 
 func (m *Manager) cancelAllRepliesLocked(now time.Time) {
+	m.replyGen++
 	for _, t := range m.replyThreads {
 		if t.finished {
 			continue

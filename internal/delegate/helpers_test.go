@@ -95,7 +95,7 @@ func (h *harness) request(caller string) Request {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return Request{Caller: caller, Settings: h.settings, Resolver: resolver, Policy: engine, Gen: h.m.Generation()}
+	return Request{Caller: caller, Settings: h.settings, Resolver: resolver, Policy: engine, Gen: h.m.Generation(), ReplyGen: h.m.ReplyGeneration()}
 }
 
 // call runs one tool as caller and returns its reply or its error.

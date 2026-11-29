@@ -255,7 +255,7 @@ UI MCP `protocol_version: 1` 的 `.run`、`.script` 返回已知状态与 `run_i
 `diff` 的每项是 `{pointer, op, before, after, restart_required, weakens_security}`，`pointer` 是对 `parsed` 的 RFC 6901 JSON Pointer。`weakens_security` 由内核按下列规则计算，仅供 UI 弹确认对话框：
 
 - `agent.allow_dangerous` 变为 `true`。
-- `agent.delegate.allow_write` 或 `agent.delegate.allow_sessions` 变为 `true`。
+- `agent.delegate.allow_write`、`agent.delegate.allow_sessions` 或 `agent.delegate.allow_session_replies` 变为 `true`。
 - `agent.cwd_policy.allow` 增加条目，或 `deny` 减少条目。
 - `agent.authz` 放宽（增加 tag 的工具授权或后端授权）。
 - `gateway.pats` 里某个 PAT 的 `scopes` 变宽，或 PAT 被整体删除后 `gateway.pats` 为空（认证关闭）。

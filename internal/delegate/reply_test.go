@@ -1,6 +1,7 @@
 package delegate
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -430,4 +431,68 @@ func Test_CTRDLG07_ConcurrentReplyLifecycleIsRaceFree(t *testing.T) {
 		}(i, it)
 	}
 	wg.Wait()
+}
+
+// conformance: CTR-DLG-07
+func Test_CTRDLG07_SendThatRacedReplySwitchRegistersNoThread(t *testing.T) {
+	h := newHarness(t, replyTestSettings(true))
+	sessions := claudeHome(t)
+	socket, got := receiver(t)
+	liveSession(t, sessions, "sess-race", h.dir, socket)
+
+	// Case 1: CancelSessionReplies lands before checkReplyCapacity; send refuses and delivers nothing.
+	req := h.request(callerA)
+	h.m.CancelSessionReplies()
+	raw, err := json.Marshal(map[string]any{"session_id": "sess-race", "message": "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.m.Tool(context.Background(), req, "delegate.send", raw)
+	h.wantCode(err, "policy_denied")
+	if rule := fieldOf(err, "rule"); rule != "delegate.session_replies_disabled" {
+		t.Fatalf("rule = %v, want delegate.session_replies_disabled", rule)
+	}
+	select {
+	case line := <-got:
+		t.Fatalf("unexpected socket delivery after reply switch turned off: %q", line)
+	default:
+	}
+
+	// Case 2: CancelSessionReplies lands after delivery; registerReplyThread registers nothing.
+	req2 := h.request(callerA)
+	h.m.CancelSessionReplies()
+	if id, ok := h.m.registerReplyThread(req2, "sess-race", h.dir, newID("")); ok || id != "" {
+		t.Fatalf("registerReplyThread succeeded after CancelSessionReplies: id=%q ok=%v", id, ok)
+	}
+	h.m.mu.Lock()
+	threads := len(h.m.replyThreads) + len(h.m.replyByMsg)
+	h.m.mu.Unlock()
+	if threads != 0 {
+		t.Fatalf("reply threads registered after CancelSessionReplies: %d", threads)
+	}
+
+	// Case 3: Concurrent delegate.send and CancelSessionReplies never leaves an uncancelled active thread.
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			r := h.request(callerA)
+			b, _ := json.Marshal(map[string]any{"session_id": "sess-race", "message": fmt.Sprintf("msg-%d", idx)})
+			_, _ = h.m.Tool(context.Background(), r, "delegate.send", b)
+		}(i)
+		go func() {
+			defer wg.Done()
+			h.m.CancelSessionReplies()
+		}()
+	}
+	wg.Wait()
+	h.m.CancelSessionReplies()
+
+	h.m.mu.Lock()
+	active := h.m.activeReplyCountLocked()
+	h.m.mu.Unlock()
+	if active != 0 {
+		t.Fatalf("active reply threads remained after final CancelSessionReplies: %d", active)
+	}
 }
