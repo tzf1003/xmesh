@@ -12,7 +12,7 @@ import type { PairDocument } from "../../../shared/control";
  * The pairing-document flow, kept for the cases a password cannot cover and for the command line. The
  * password flow above is the normal path.
  */
-export function PairDocuments({ ctx, expanded }: { ctx: PageContext; expanded?: boolean }): JSX.Element {
+export function PairDocuments({ ctx, expanded, onImported }: { ctx: PageContext; expanded?: boolean; onImported?: () => void }): JSX.Element {
   const t = useT();
   const [mine, setMine] = useState<PairDocument | undefined>();
   const [mineErr, setMineErr] = useState<ActionError | undefined>();
@@ -46,6 +46,7 @@ export function PairDocuments({ ctx, expanded }: { ctx: PageContext; expanded?: 
       ctx.applied({ restart: r.data.restart_required, paths: [], applyErrors: [] });
       setText("");
       setTyped("");
+      onImported?.();
       ctx.toast(t("pair.imported", { name: r.data.name }));
     } else setErr(r.error);
   };

@@ -194,12 +194,26 @@ test("authz: create a PAT, see its secret once, rotate and delete it", async () 
   expect(h.kernel.requests.some((r) => r.method === "DELETE" && r.path === "/v2/pats/ci")).toBe(true);
 });
 
-test("ingress: revoke a client and rotate the password", async () => {
+test("ingress: disabled node shows role_disabled branch and sends no ingress requests", async () => {
+  const page = await open({ kernel: { status: { roles: ["agent", "gateway"] } } }, "ingress");
+  await expect(page.getByTestId("ingress-disabled")).toBeVisible();
+  await expect(page.getByTestId("ingress-to-settings")).toBeVisible();
+  await expect(page.getByTestId("clients")).toHaveCount(0);
+  expect(h.kernel.requests.some((r) => r.path.startsWith("/v2/ingress"))).toBe(false);
+});
+
+test("ingress: tool surface, revoke a client, rotate the password, and surface role_disabled", async () => {
   const page = await open(
     { kernel: { status: { roles: ["agent", "gateway", "ingress"], ingress: { listen: "tunnel", issuer: "https://win-dev-01.tail1234.ts.net" } } } },
     "ingress",
   );
+  await expect(page.getByTestId("ingress-disabled")).toHaveCount(0);
   await expect(page.getByTestId("issuer")).toContainText("tail1234");
+  await expect(page.getByTestId("tool-surface-unified")).toBeChecked();
+  await page.getByTestId("tool-surface-compact").check();
+  await expect(page.getByTestId("tool-surface-compact")).toBeChecked();
+  await expect.poll(() => h.kernel.panel.toolSurface).toBe("compact");
+  await expect(page.getByTestId("apply-restart-needed")).toHaveCount(0);
   await expect(page.getByTestId("client-c_7f1a")).toBeVisible();
 
   await page.getByTestId("client-c_7f1a").getByRole("button").click();
@@ -221,6 +235,10 @@ test("ingress: revoke a client and rotate the password", async () => {
   await expect.poll(() => h.kernel.panel.passwordRotations).toBe(1);
   // Write-only: the field is cleared afterwards.
   await expect(page.getByTestId("pw-new")).toHaveValue("");
+
+  h.kernel.panel.hasIngress = false;
+  await page.getByTestId("tool-surface-full").click();
+  await expect(page.getByTestId("tool-surface-error")).toContainText("本机没有启用这个角色");
 });
 
 test("config: review shows the diff and the weakening warning, then saves with the etag", async () => {
