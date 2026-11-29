@@ -22,7 +22,7 @@ func TestUserServiceUnitWantedByDefaultTarget(t *testing.T) {
 	home := t.TempDir()
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	fake := "#!/bin/sh\necho \"$@\" >> " + calls + "\n"
+	fake := "#!/bin/sh\necho \"$@\" >> \"$SYSTEMCTL_CALLS\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +30,7 @@ func TestUserServiceUnitWantedByDefaultTarget(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("SYSTEMCTL_CALLS", calls)
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -48,10 +49,12 @@ func TestUserServiceUnitWantedByDefaultTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := string(raw)
+	// The library renders spaces in paths as \x20.
+	escape := func(p string) string { return strings.ReplaceAll(p, " ", `\x20`) }
 	if !strings.Contains(unit, "\n[Install]\nWantedBy=default.target\n") || strings.Contains(unit, "multi-user.target") {
 		t.Fatalf("unit does not install into default.target:\n%s", unit)
 	}
-	if !strings.Contains(unit, `ExecStart=`+exe+` "serve" "--service" "--config" "/etc/x.yaml"`+"\n") || !strings.Contains(unit, "WorkingDirectory="+bin+"\n") {
+	if !strings.Contains(unit, `ExecStart=`+escape(exe)+` "serve" "--service" "--config" "/etc/x.yaml"`+"\n") || !strings.Contains(unit, "WorkingDirectory="+escape(bin)+"\n") {
 		t.Fatalf("unit lost its command or working directory:\n%s", unit)
 	}
 	log, _ := os.ReadFile(calls)
