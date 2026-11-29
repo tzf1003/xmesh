@@ -3,17 +3,24 @@
 package delegateguard
 
 import (
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"tailscale.com/net/netstat"
+)
+
+const (
+	tcpTableOwnerPIDAll = 5
+	maxTCPTableSize     = 10 << 20
 )
 
 var (
-	modKernel32    = windows.NewLazySystemDLL("kernel32.dll")
-	isProcessInJob = modKernel32.NewProc("IsProcessInJob")
+	modKernel32         = windows.NewLazySystemDLL("kernel32.dll")
+	isProcessInJob      = modKernel32.NewProc("IsProcessInJob")
+	modIphlpapi         = windows.NewLazySystemDLL("iphlpapi.dll")
+	getExtendedTCPTable = modIphlpapi.NewProc("GetExtendedTcpTable")
 )
 
 func supportsTreeSampling() bool { return false }
@@ -104,20 +111,110 @@ func isDescendantSnapshotWindows(pid, selfPID int, roots map[int]bool) bool {
 	return false
 }
 
+type mibTCPRowOwnerPID struct {
+	state      uint32
+	localAddr  [4]byte
+	localPort  [4]byte
+	remoteAddr [4]byte
+	remotePort [4]byte
+	pid        uint32
+}
+
+type mibTCP6RowOwnerPID struct {
+	localAddr   [16]byte
+	localScope  uint32
+	localPort   [4]byte
+	remoteAddr  [16]byte
+	remoteScope uint32
+	remotePort  [4]byte
+	state       uint32
+	pid         uint32
+}
+
+func getExtendedTCPTableBuf(family uint32) ([]byte, error) {
+	var size uint32
+	var buf []byte
+	for {
+		var ptr unsafe.Pointer
+		if len(buf) > 0 {
+			ptr = unsafe.Pointer(&buf[0])
+		}
+		ret, _, _ := getExtendedTCPTable.Call(
+			uintptr(ptr),
+			uintptr(unsafe.Pointer(&size)),
+			0,
+			uintptr(family),
+			tcpTableOwnerPIDAll,
+			0,
+		)
+		if ret == 0 {
+			if int(size) > len(buf) || size < 4 {
+				return nil, windows.ERROR_INSUFFICIENT_BUFFER
+			}
+			return buf[:size], nil
+		}
+		if ret != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
+			return nil, windows.Errno(ret)
+		}
+		if size > maxTCPTableSize || size < 4 {
+			return nil, windows.ERROR_INSUFFICIENT_BUFFER
+		}
+		buf = make([]byte, size)
+	}
+}
+
+func matchTCPTableRows[T any](buf []byte, match func(*T) bool) bool {
+	if len(buf) < 4 {
+		return false
+	}
+	numEntries := binary.LittleEndian.Uint32(buf[:4])
+	if numEntries == 0 {
+		return false
+	}
+	var zero T
+	rowSize := unsafe.Sizeof(zero)
+	avail := (len(buf) - 4) / int(rowSize)
+	if int(numEntries) > avail {
+		return false
+	}
+	rows := unsafe.Slice((*T)(unsafe.Pointer(&buf[4])), int(numEntries))
+	for i := range rows {
+		if match(&rows[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func tcpRowEndpoints4(row *mibTCPRowOwnerPID) (local, remote netip.AddrPort) {
+	return netip.AddrPortFrom(netip.AddrFrom4(row.localAddr), binary.BigEndian.Uint16(row.localPort[:2])),
+		netip.AddrPortFrom(netip.AddrFrom4(row.remoteAddr), binary.BigEndian.Uint16(row.remotePort[:2]))
+}
+
+func tcpRowEndpoints6(row *mibTCP6RowOwnerPID) (local, remote netip.AddrPort) {
+	return netip.AddrPortFrom(netip.AddrFrom16(row.localAddr).Unmap(), binary.BigEndian.Uint16(row.localPort[:2])),
+		netip.AddrPortFrom(netip.AddrFrom16(row.remoteAddr).Unmap(), binary.BigEndian.Uint16(row.remotePort[:2]))
+}
+
 func (g *Guard) isDelegatedTCP(localAddr, remoteAddr string) bool {
 	server, client, ok := parseTCPPair(localAddr, remoteAddr)
 	if !ok {
 		return false
 	}
-	table, err := netstat.Get()
-	if err != nil {
-		return false
+	if buf, err := getExtendedTCPTableBuf(windows.AF_INET); err == nil {
+		if matchTCPTableRows(buf, func(row *mibTCPRowOwnerPID) bool {
+			l, r := tcpRowEndpoints4(row)
+			return l == client && r == server && g.isDelegatedPID(int(row.pid))
+		}) {
+			return true
+		}
 	}
-	for _, entry := range table.Entries {
-		l := netip.AddrPortFrom(entry.Local.Addr().Unmap(), entry.Local.Port())
-		r := netip.AddrPortFrom(entry.Remote.Addr().Unmap(), entry.Remote.Port())
-		if l == client && r == server {
-			return g.isDelegatedPID(entry.Pid)
+	if buf, err := getExtendedTCPTableBuf(windows.AF_INET6); err == nil {
+		if matchTCPTableRows(buf, func(row *mibTCP6RowOwnerPID) bool {
+			l, r := tcpRowEndpoints6(row)
+			return l == client && r == server && g.isDelegatedPID(int(row.pid))
+		}) {
+			return true
 		}
 	}
 	return false

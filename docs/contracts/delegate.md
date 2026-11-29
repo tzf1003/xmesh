@@ -287,7 +287,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 被委托任务（`delegate.run` 启动的进程树及其经由本机 `exec.run`、`pty.open` 派生的后代进程）内禁止再次发起或操作委托，且该限制不依赖子进程可自行 `unset` 的 `XMESH_DELEGATE` 环境变量：
 
-1. **服务端进程树归属**：节点运行期通过进程身份表（`delegateguard.Guard`）记录全部活跃委托任务的根 PID（Windows 同时记录其 Job Object 句柄），在本地回环 TCP（Linux 查 `/proc/net/tcp{,6}` 与活跃委托进程的 `/proc/<pid>/fd`；macOS 查 `lsof`；Windows 查 `netstat`）、Unix 域套接字内核对端凭据（Linux `SO_PEERCRED`、macOS `LOCAL_PEERPID`）与 Windows 命名管道（`GetNamedPipeClientProcessId`）上识别发起方 PID，并沿父进程/进程组/会话链（Windows 另有 `IsProcessInJob` 与快照父链）回溯判断是否源自活跃委托任务。
+1. **服务端进程树归属**：节点运行期通过进程身份表（`delegateguard.Guard`）记录全部活跃委托任务的根 PID（Windows 同时记录其 Job Object 句柄），在本地回环 TCP（Linux 查 `/proc/net/tcp{,6}` 与活跃委托进程的 `/proc/<pid>/fd`；macOS 查 `lsof`；Windows 查 `iphlpapi.dll` `GetExtendedTcpTable`）、Unix 域套接字内核对端凭据（Linux `SO_PEERCRED`、macOS `LOCAL_PEERPID`）与 Windows 命名管道（`GetNamedPipeClientProcessId`）上识别发起方 PID，并沿父进程/进程组/会话链（Windows 另有 `IsProcessInJob` 与快照父链）回溯判断是否源自活跃委托任务。
 2. **多跳分离防逃逸**：
    - Linux 在非 L2 启动路径通过内嵌 `PR_SET_CHILD_SUBREAPER` 包装入口（`__delegate-reaper`）接管 `double-fork + setsid` 孤儿后代，配合死亡管道在任务结束或被取消时清理整棵后代树。
    - Windows 将委托进程树绑定到作业对象（Job Object），后代即使脱离控制台或原父进程退出仍留在同一作业内并随关闭终止。
