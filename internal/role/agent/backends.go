@@ -48,7 +48,7 @@ func (a *Agent) upstream(caller string) *mcp.ServerSession {
 func backendToolAllowed(cfg *config.Config, caller identity.Caller, name string) bool {
 	for _, g := range grantsFor(cfg, caller) {
 		for _, p := range g.Tools {
-			if p == "*" || p == name+".*" || p == name+"." {
+			if p == "*" || p == name+".*" || p == name+"." || p == name+"_*" || p == name+"_" {
 				return true
 			}
 		}
@@ -56,14 +56,15 @@ func backendToolAllowed(cfg *config.Config, caller identity.Caller, name string)
 	return false
 }
 func (a *Agent) toolAllowed(cfg *config.Config, caller identity.Caller, name string) bool {
-	prefix, _, _ := strings.Cut(name, ".")
+	norm := mcpmux.CanonicalToolBase(name)
+	prefix, _, _ := strings.Cut(norm, "_")
 	if caller.Delegated && prefix == "delegate" {
 		return false
 	}
-	if _, builtin := builtinSpecs()[name]; builtin {
+	if _, builtin := builtinSpecs()[norm]; builtin {
 		// The delegate tools stay registered while the switch is off, so a call is refused with delegate.disabled.
 		// They are hidden from tools/list until the switch is on.
-		return Allowed(cfg, caller, name, "") && (prefix != "delegate" || cfg.Agent.Delegate.Enabled)
+		return Allowed(cfg, caller, norm, "") && (prefix != "delegate" || cfg.Agent.Delegate.Enabled)
 	}
 	return Allowed(cfg, caller, name, "") && Allowed(cfg, caller, name, prefix)
 }
@@ -100,10 +101,10 @@ func (a *Agent) installBackends(server *mcp.Server, p Principal) {
 			if e != nil {
 				return Result(nil, e), nil
 			}
-			backendName, _, _ := strings.Cut(name, ".")
+			backendName, _, _ := strings.Cut(name, "_")
 			audit.SetResultPollAuthorization(ctx, func() bool {
 				current, exists := a.Callers.Get(caller.ID)
-				return exists && a.toolAllowed(a.store.Get(), current, backendName+".result")
+				return exists && a.toolAllowed(a.store.Get(), current, backendName+"_result")
 			})
 			return out, nil
 		})

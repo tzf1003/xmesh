@@ -80,8 +80,8 @@
 | [错误](contracts/errors.md) | 结构化错误信封与错误码 |
 | [调用方身份](contracts/identity.md) | `caller_id` 的构成与生命周期 |
 | [路径](contracts/cwd.md) | `cwd.Resolver` |
-| [sys](contracts/sys.md) | `sys.info` |
-| [exec](contracts/exec.md) | `exec.run` / `exec.output` |
+| [sys](contracts/sys.md) | `sys_info` |
+| [exec](contracts/exec.md) | `exec_run` / `exec_output` |
 | [pty](contracts/pty.md) | 会话池与八个工具 |
 | [fs](contracts/fs.md) | 文件工具 |
 | [后端与租约](contracts/backend-lease.md) | 透传、acquire、fencing |

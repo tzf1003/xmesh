@@ -21,6 +21,7 @@ import (
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/control"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/privdir"
 )
 
@@ -290,9 +291,9 @@ func (s *Store) CreateJob(planID string) (*Job, error) {
 		return nil, problem("plan_stale", "配置已变化，请重新预览", "plan")
 	}
 	j := &Job{SchemaVersion: 1, ID: newID(), PlanID: p.ID, NodeName: p.Input.NodeName, Purpose: p.Input.Purpose, ControlURL: p.Input.Network.ControlURL, Status: "pending", Steps: append([]Step{}, p.Steps...), CreatedAt: time.Now().UTC()}
-	j.VerificationTool = "local/fs.stat"
+	j.VerificationTool = "local__fs_stat"
 	if j.Purpose == "cloud" {
-		j.VerificationTool = j.NodeName + "/fs.stat"
+		j.VerificationTool = mcpmux.FormatExposedName(j.NodeName, "__", "fs_stat", mcpmux.MaxExposedToolNameLen)
 	}
 	j.VerificationPath = filepath.Join(p.Input.Workspace, ".xmesh-connection-check-"+j.ID)
 	if e = s.SaveJob(j); e != nil {

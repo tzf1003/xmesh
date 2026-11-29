@@ -46,7 +46,7 @@ func TestListsRefusesAnyOtherCommand(t *testing.T) {
 
 // Both tools appear only when the engine reports engine:agent-desktop.
 func TestListingToolsRequireTheAgentDesktopEngine(t *testing.T) {
-	for _, tool := range []string{"computer.list_apps", "computer.list_windows"} {
+	for _, tool := range []string{"computer_list_apps", "computer_list_windows"} {
 		if got := adCatalogTable.requires(tool); !slices.Equal(got, []string{"engine:agent-desktop"}) {
 			t.Fatalf("%s requires %v", tool, got)
 		}

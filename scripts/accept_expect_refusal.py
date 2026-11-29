@@ -33,8 +33,8 @@ def main(argv=None):
     token = options.pat_file.read_text().strip() if options.pat_file else None
     client = MCP(options.gateway, token)
     try:
-        checks = [refusal(client, "local/exec.run", powershell("[Console]::Out.Write('SHOULD_NOT_RUN')")),
-                  refusal(client, "local/pty.open", {"cols": 80, "rows": 24})]
+        checks = [refusal(client, "local__exec_run", powershell("[Console]::Out.Write('SHOULD_NOT_RUN')")),
+                  refusal(client, "local__pty_open", {"cols": 80, "rows": 24})]
     finally:
         client.close()
     good = all(check["refused"] and check["error"] == "policy_denied" and check["rule"] == options.rule for check in checks)

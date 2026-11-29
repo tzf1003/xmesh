@@ -384,9 +384,9 @@ func (m *Manager) Open(ctx context.Context, caller string, r OpenRequest) (Sessi
 	if err = m.availableLocked(); err != nil {
 		return Session{}, err
 	}
-	tool := "computer.observe"
+	tool := "computer_observe"
 	if r.Mode == "control" {
-		tool = "computer.act"
+		tool = "computer_act"
 	}
 	if err = m.authorizedLocked(caller, tool, ""); err != nil {
 		return Session{}, err
@@ -448,7 +448,7 @@ func (m *Manager) observationLocked(caller string, r SessionRequest) (*ownedSess
 	if err != nil {
 		return nil, err
 	}
-	if err = m.authorizedLocked(caller, "computer.observe", s.ID); err != nil {
+	if err = m.authorizedLocked(caller, "computer_observe", s.ID); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -470,7 +470,7 @@ func (m *Manager) sessionLocked(caller string, r SessionRequest, control bool) (
 		return nil, toolerr.New("conflict", "桌面会话代次已变化", "reason", "desktop_epoch")
 	}
 	if control {
-		if err := m.authorizedLocked(caller, "computer.act", s.ID); err != nil {
+		if err := m.authorizedLocked(caller, "computer_act", s.ID); err != nil {
 			return nil, err
 		}
 		if m.paused {
@@ -493,9 +493,9 @@ func (m *Manager) Renew(caller string, r RenewRequest) (Session, error) {
 	if s.Mode == "control" && r.Token != s.Token {
 		return Session{}, toolerr.New("lease_required", "控制租约已失效")
 	}
-	tool := "computer.observe"
+	tool := "computer_observe"
 	if s.Mode == "control" {
-		tool = "computer.act"
+		tool = "computer_act"
 	}
 	if err := m.authorizedLocked(caller, tool, s.ID); err != nil {
 		return Session{}, err
@@ -1027,7 +1027,7 @@ func (m *Manager) Snapshot(ctx context.Context, caller string, r SnapshotRequest
 	m.mu.Lock()
 	s, err := m.observationLocked(caller, r.SessionRequest)
 	if err == nil {
-		err = m.authorizedLocked(caller, "computer.snapshot", s.ID)
+		err = m.authorizedLocked(caller, "computer_snapshot", s.ID)
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -1075,7 +1075,7 @@ func (m *Manager) Snapshot(ctx context.Context, caller string, r SnapshotRequest
 	if _, err = m.observationLocked(caller, r.SessionRequest); err != nil {
 		return Snapshot{}, err
 	}
-	if err = m.authorizedLocked(caller, "computer.snapshot", s.ID); err != nil {
+	if err = m.authorizedLocked(caller, "computer_snapshot", s.ID); err != nil {
 		return Snapshot{}, err
 	}
 	// A re-obtained ID (for example a root drill-down) becomes the most recent.
@@ -1230,7 +1230,7 @@ func (m *Manager) RefRead(ctx context.Context, caller string, r RefReadRequest) 
 	m.mu.Lock()
 	s, err := m.observationLocked(caller, r.SessionRequest)
 	if err == nil {
-		err = m.authorizedLocked(caller, "computer.ref_read", s.ID)
+		err = m.authorizedLocked(caller, "computer_ref_read", s.ID)
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -1270,21 +1270,21 @@ func (m *Manager) RefRead(ctx context.Context, caller string, r RefReadRequest) 
 	if _, err = m.observationLocked(caller, r.SessionRequest); err != nil {
 		return RefReadResult{}, err
 	}
-	if err = m.authorizedLocked(caller, "computer.ref_read", s.ID); err != nil {
+	if err = m.authorizedLocked(caller, "computer_ref_read", s.ID); err != nil {
 		return RefReadResult{}, err
 	}
 	return res, nil
 }
 
 // refSessionLocked is the control-session check plus the independently
-// configurable computer.ref_act authorization, so revoking that tool also stops
+// configurable computer_ref_act authorization, so revoking that tool also stops
 // actions that were already accepted and queued.
 func (m *Manager) refSessionLocked(caller string, r SessionRequest) (*ownedSession, error) {
 	s, err := m.sessionLocked(caller, r, true)
 	if err != nil {
 		return nil, err
 	}
-	if err = m.authorizedLocked(caller, "computer.ref_act", s.ID); err != nil {
+	if err = m.authorizedLocked(caller, "computer_ref_act", s.ID); err != nil {
 		return nil, err
 	}
 	return s, nil

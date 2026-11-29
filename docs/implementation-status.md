@@ -545,6 +545,12 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
   - UI 与端到端：`npm --prefix ui run check-types`、`npm --prefix ui run typecheck` 通过；`npm --prefix ui test`（隔离 `HOME` 与短 `TMPDIR`）669 通过、7 跳过（Windows 专属）、0 失败；`build-web.mjs` 通过；Electron Playwright 端到端 `panel-delegate.spec.ts` 3 个用例通过。
   - **未验证**：Windows 命名管道与 macOS 平台上的端到端运行留待 GitHub Actions CI（`ui` 矩阵及 `go.yml`）验证。
 
+## 2026-11-27 规范化 MCP 工具名去除点号并满足 64 字符限制（#226）
+
+- **目标**：全部暴露给 MCP 客户端的工具名统一满足 `^[a-zA-Z0-9_-]{1,64}$`（`.` 改为 `_`，Gateway `full` 模式设备分隔 `/` 改为 `__`，并限制暴露长度 `<= 48` 字符以预留至少 16 字符的客户端前缀如 `mcp_xmesh_`，超长时带 8 位确定性哈希截断），避免 Antigravity 等客户端整 server 拒绝加载。
+- **兼容性**：`tools/list` 仅暴露合法新名称；`tools/call`、`tools_call`、`tools_search`、`agent.authz`、`agent.disabled_tools`、`gateway.pinned_tools` 与 `config.Parse` 对旧点号名称与 `/` 设备前缀保留调用侧/配置侧向后兼容（注意混合新旧节点时建议两端协同升级，或经新 Gateway 聚合与兼容重写）。
+- **验证状态**：待本次收尾全量检查与 CI 确认；Antigravity / Orca 真机 OAuth MCP 联调与 Windows/macOS 原生 CI 表现待 PR CI 与联调确认，标为「未验证」。
+
 ## 2026-11-27 委托禁止再委托硬性保证（#214）
 
 - **契约与符合性**：更新 [delegate.md](contracts/delegate.md)（`policy_denied` 新增 `delegate.redelegate_denied`，补齐硬性机制说明、防绕过威胁模型及 L1 残余边界，移除「一期不做」中的遗留条目）与 [conformance.md](conformance.md) 的 `CTR-DLG-06`。

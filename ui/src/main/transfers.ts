@@ -139,7 +139,7 @@ export class TransferService {
     const id = randomUUID();
     job.active = id;
     try {
-      const out = await this.playground.call(req.instance, id, `${req.device}/${tool}`, args, 120_000);
+      const out = await this.playground.call(req.instance, id, `${req.device}__${tool}`, args, 120_000);
       job.abort.signal.throwIfAborted();
       this.check(req.instance);
       const r = out.result;
@@ -166,11 +166,13 @@ export class TransferService {
       op: "list",
       instance: req.instance,
       device: req.device,
-      pattern: `fs.${req.direction}`,
+      pattern: `fs_${req.direction}`,
     });
     if (!listed.ok) throw new Error(listed.error.message);
-    const descriptor = listed.data.tools.find((t) => t.name === `${req.device}/fs.${req.direction}`);
-    if (!descriptor) throw new Error(`fs.${req.direction} is unavailable on ${req.device}`);
+    const descriptor = listed.data.tools.find(
+      (t) => t.name === `${req.device}__fs_${req.direction}` || t.name === `${req.device}/fs.${req.direction}`,
+    );
+    if (!descriptor) throw new Error(`fs_${req.direction} is unavailable on ${req.device}`);
     const props = descriptor.inputSchema.properties as Record<string, unknown> | undefined;
     const chunked = !!props?.transfer_id && !!props.byte_offset;
     const args = { path: req.path, ...(req.cwd && { cwd: req.cwd }) };
@@ -214,7 +216,7 @@ export class TransferService {
             const current = await handle.stat();
             if (current.size !== before.size || current.mtimeMs !== before.mtimeMs) throw new Error("Source changed during upload");
           }
-          const body = await this.remote(job, req, "fs.upload", {
+          const body = await this.remote(job, req, "fs_upload", {
             ...args,
             data: data.toString("base64"),
             sha256: sum,
@@ -246,7 +248,7 @@ export class TransferService {
       const temp = path.join(path.dirname(file), `.xmesh-download-${randomUUID()}.tmp`);
       let handle: fs.promises.FileHandle | undefined;
       try {
-        const stat = await this.remote(job, req, "fs.stat", args);
+        const stat = await this.remote(job, req, "fs_stat", args);
         if (
           stat.exists !== true ||
           stat.type !== "file" ||
@@ -263,7 +265,7 @@ export class TransferService {
         let offset = 0,
           transfer: string | undefined;
         do {
-          const body = await this.remote(job, req, "fs.download", {
+          const body = await this.remote(job, req, "fs_download", {
             ...args,
             ...(chunked && { byte_offset: offset, chunk_size: CHUNK, ...(transfer && { transfer_id: transfer }) }),
           });

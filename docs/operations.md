@@ -185,10 +185,10 @@ python3 scripts/smoke_local.py --binary bin/xmesh
 ```bash
 bin/xmesh serve --local --config xmesh.local.yaml
 bin/xmesh status --json
-bin/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool local/sys.info --json
+bin/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool local__sys_info --json
 ```
 
-开发 Agent 默认 `127.0.0.1:7433/mcp`（可用 `--listen` 改，必须在 `127.0.0.1` 上）；Gateway 默认 `127.0.0.1:8080/mcp`（`gateway.listen`），经它调用本机工具时工具名带 `local/` 前缀，所以 `status` 打 Gateway 要加 `--tool local/sys.info`。客户端使用带会话的 Streamable HTTP MCP，协议版本 `2025-11-25` 或 `2025-06-18`。PTY owner 与租约属于对应 MCP 会话。
+开发 Agent 默认 `127.0.0.1:7433/mcp`（可用 `--listen` 改，必须在 `127.0.0.1` 上）；Gateway 默认 `127.0.0.1:8080/mcp`（`gateway.listen`），经它调用本机工具时工具名带 `local__` 前缀，所以 `status` 打 Gateway 要加 `--tool local__sys_info`（调用侧仍兼容旧 `local/sys.info`）。客户端使用带会话的 Streamable HTTP MCP，协议版本 `2025-11-25` 或 `2025-06-18`。PTY owner 与租约属于对应 MCP 会话。
 
 配置文件顶层的 `node`、`mesh`、`agent` 三段对所有角色都必填：只启用 `gateway` 或 `ingress` 的节点也要写 `agent` 段，且 `agent.cwd_policy.allow` 必须存在（可以是空列表，表示除 `deny` 外全部目录可访问）；未启用 `agent` 角色时这一段不会被使用。
 
@@ -230,12 +230,12 @@ agent:
 
 ```bash
 bin/xmesh serve --config /secure/xmesh.yaml --state-dir /secure/xmesh-state
-bin/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool devices.list --json
+bin/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool devices_list --json
 ```
 
-远端工具名为 `<node.name>/exec.run` 等；本机 Gateway 上为 `local/exec.run`。`sys.info` 返回实际网络身份、角色、重载失败及待重启提示。
+远端工具名为 `<node.name>__exec_run` 等；本机 Gateway 上为 `local__exec_run`（调用侧仍兼容旧 `/` 和 `.` 写法）。`sys_info` 返回实际网络身份、角色、重载失败及待重启提示。
 
-设备能力表独立后台刷新，已连接设备通过缓存提供工具。远端首次就绪后会通知客户端更新工具列表；不可达设备的连接尝试具有独立超时和重试间隔。`devices.list` 中的 `stale` 表示元数据仍待刷新，针对某设备的首次工具调用会等待该设备的能力查询。
+设备能力表独立后台刷新，已连接设备通过缓存提供工具。远端首次就绪后会通知客户端更新工具列表；不可达设备的连接尝试具有独立超时和重试间隔。`devices_list` 中的 `stale` 表示元数据仍待刷新，针对某设备的首次工具调用会等待该设备的能力查询。
 
 两端运行后，可在各自 Gateway 验证对端：
 
@@ -295,7 +295,7 @@ gateway:
 使用密码学随机源生成至少 32 字符的 token，文件最多 4096 字节，仅包含 token 和可选首尾空白。Unix 文件权限须为 `0600` 或更严格；Windows 部署须通过文件 ACL 限制读取者。客户端向本机 Gateway 发送 `Authorization: Bearer <token>`。配置任意 PAT 后，每个请求均须认证；空 PAT 配置保留本机完整访问。携带无效 Bearer 的请求会被拒绝。
 
 ```bash
-bin/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool devices.list --pat-file /secure/xmesh-reader.pat --json
+bin/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool devices_list --pat-file /secure/xmesh-reader.pat --json
 python3 scripts/smoke_local.py --binary bin/xmesh --pat
 ```
 
@@ -333,7 +333,7 @@ bin/xmesh pair --config xmesh.yaml --state-dir /secure/state --import /tmp/peer-
 
 ## 后端与入口
 
-后端启动命令、工作目录和策略配置在 `agent.backends`。exclusive 后端先 `backend.acquire`，后续请求以 `_lease_token` 携带返回的 fencing token；Agent 转发业务参数前剥离此字段。普通业务 `token` 字段照常转发。续期必须显式调用 `backend.renew`。只改策略时有效后端进程和租约保留，后端配置变更或故障会使旧租约失效。
+后端启动命令、工作目录和策略配置在 `agent.backends`。exclusive 后端先 `backend_acquire`，后续请求以 `_lease_token` 携带返回的 fencing token；Agent 转发业务参数前剥离此字段。普通业务 `token` 字段照常转发。续期必须显式调用 `backend_renew`。只改策略时有效后端进程和租约保留，后端配置变更或故障会使旧租约失效。
 
 公网入口节点需要控制面授予 `tag:ingress`，并配置对应 Agent 权限。登录口令来自 `--oauth-password-file`，默认状态目录内的 `oauth-password`，建议权限 `0600`。`ingress.oauth.issuer` 必须匹配客户端访问的 HTTPS 外部地址。Funnel 需要官方控制面；反向隧道监听回环地址，缺省 `127.0.0.1:8443`，端口被占用时用 `ingress.tunnel_listen`（如 `127.0.0.1:8444`）或 `--tunnel-listen` 更换，命令行优先，外层隧道把 HTTPS 指向它并负责证书；public:443 使用证书文件或 ACME。
 
@@ -364,7 +364,7 @@ Linux 与 macOS 均拒绝把凭证目录或其祖先用作 L2 工作目录，检
 
 ## Windows L2
 
-默认情况下 Windows exec 与 PTY 的 L2 请求返回 `sandbox.unavailable`。设置 `agent.policy.windows_appcontainer: true`（实验性，改动后需重启）后，`xmesh serve` 在状态目录的 `sandbox` 子目录建立 AppContainer 运行器，`isolation: L2` 的 exec 与 PTY 经它在独立 profile、工作目录授权和变更日志下执行。运行器使用守护 keeper 加内核写入围栏，并在启动时先回收上一次异常退出遗留的日志、授权与 profile：keeper 仍在时由它接管，keeper 已不存在（重启、注销或被终止）时用新围栏冻结工作目录后再回收。运行器创建或恢复失败时节点照常启动，L2 继续返回 `sandbox.unavailable`，`sys.info` 的 `warnings` 给出提示，原因写入节点日志。运行器失败的单次调用返回 `policy_denied`，规则名 `sandbox.runner_failed` 或 `sandbox.cleanup_pending`。stdio 后端的 L2 不经过托管运行器，仍然失败关闭。停止服务时先排空工具调用，再最多等待两分钟回收沙箱，服务停止等待相应延长。
+默认情况下 Windows exec 与 PTY 的 L2 请求返回 `sandbox.unavailable`。设置 `agent.policy.windows_appcontainer: true`（实验性，改动后需重启）后，`xmesh serve` 在状态目录的 `sandbox` 子目录建立 AppContainer 运行器，`isolation: L2` 的 exec 与 PTY 经它在独立 profile、工作目录授权和变更日志下执行。运行器使用守护 keeper 加内核写入围栏，并在启动时先回收上一次异常退出遗留的日志、授权与 profile：keeper 仍在时由它接管，keeper 已不存在（重启、注销或被终止）时用新围栏冻结工作目录后再回收。运行器创建或恢复失败时节点照常启动，L2 继续返回 `sandbox.unavailable`，`sys_info` 的 `warnings` 给出提示，原因写入节点日志。运行器失败的单次调用返回 `policy_denied`，规则名 `sandbox.runner_failed` 或 `sandbox.cleanup_pending`。stdio 后端的 L2 不经过托管运行器，仍然失败关闭。停止服务时先排空工具调用，再最多等待两分钟回收沙箱，服务停止等待相应延长。
 
 该开关不代表安全条件已经满足：工作目录树内写入冻结、同用户 WRITE_DAC 阻断、后代安全描述符变更纳入围栏与完整对象普查仍在 [实现状态](implementation-status.md) 列出，普通账户和真实环境验收也尚未完成。
 
@@ -429,13 +429,13 @@ AppContainer 启动环境通过 `winbox.Environment` 从 Windows Known Folder �
 
 exec 与 PTY 只继承程序搜索路径、用户目录、系统目录及语言设置，并过滤凭证名称和 `.ssh`、`gcloud`、`.azure`、`.aws` 路径。Windows 还保留运行时所需的 `WINDIR`、`SYSTEMDRIVE`、`COMSPEC`、`PATHEXT`、`TEMP`、`TMP`、`APPDATA`、`LOCALAPPDATA` 和 `ProgramFiles`，同样经过路径过滤。Windows 保留 `PSModulePath` 中经过拒绝规则的模块目录；缺少该值且 SystemRoot 可用时传入空值，由所启动的 PowerShell 运行时初始化模块目录；拒绝变量名的策略仍然生效。继承的 `PATH` 和 Windows `PSModulePath` 按平台分隔符逐项过滤，保留其余搜索目录；调用方显式传入的搜索路径包含拒绝目录时返回策略错误。调用方的 `env` 经过同一过滤器。Windows 按大小写不敏感的变量名覆盖继承值，调用方同时提供 `Path` 和 `PATH` 等重复键时返回参数错误；Unix 保持大小写敏感。
 
-Agent 与 Gateway 的工具调用预算缺省为每主体每小时 10000 次、并发 64、单次最长 10 分钟，可分别用 `agent.quota`、`gateway.quota` 的 `calls_per_hour`、`max_concurrent`、`max_call_duration` 调整（`agent.quota` 热加载）。`exec.run` 的 `timeout` 超过 `max_call_duration` 时被拒绝（`invalid_args`），需要长命令时调高该值。Agent 的 `sys.info` 免计数。Agent 主体优先采用可信 OAuth client，其余按节点 ID 计数，多个 MCP 会话共享预算。PTY 的设备与 caller 限额之外，同一主体还共享 `max_per_caller` 的 active/orphaned 额度；转移计入接收方额度。
+Agent 与 Gateway 的工具调用预算缺省为每主体每小时 10000 次、并发 64、单次最长 10 分钟，可分别用 `agent.quota`、`gateway.quota` 的 `calls_per_hour`、`max_concurrent`、`max_call_duration` 调整（`agent.quota` 热加载）。`exec_run` 的 `timeout` 超过 `max_call_duration` 时被拒绝（`invalid_args`），需要长命令时调高该值。Agent 的 `sys_info` 免计数。Agent 主体优先采用可信 OAuth client，其余按节点 ID 计数，多个 MCP 会话共享预算。PTY 的设备与 caller 限额之外，同一主体还共享 `max_per_caller` 的 active/orphaned 额度；转移计入接收方额度。
 
 入口按 `ingress.max_pty_per_client`（默认 8）聚合各设备的终端占用，串行准入 open/transfer。所有发现设备须支持并授权入口读取 PTY 控制资源；资源不可确认时返回 `quota.unavailable`。保留状态目录中的 `ingress-pty.json`，入口重启后会据此核对仍有资源的设备。设备离线时恢复连接；调用结果丢失且留下待完成标志时，重启对应 Agent 后重新确认。关闭现有终端仍可执行。多入口进程的协调边界见 [CTR-GW-06](contracts/gateway.md#ctr-gw-06)。
 
 同一主机运行多个入口时，各入口可设置相同的 `ingress.pty_budget_file` 绝对路径，例如 `/var/lib/xmesh/ingress-pty.json`。使用独立的入口状态目录、相同的 `max_pty_per_client`、同一 OAuth client 身份域和支持文件锁的版本；预算目录须仅允许受信任的入口进程写入，并位于本地文件系统。运行期间保留该文件及相邻的 `.lock` 文件。升级多个入口时先全部停止，升级完成后再启动。等待预算锁可随请求取消；退出进程自动释放锁，预算记录继续参与恢复核对。
 
-多台主机各运行入口时，在每台入口的配置里设置相同的 `ingress.pty_budget_authority`，值为一台长期在线、所有入口都能连到的 Agent 的设备名（例如 `"pty_budget_authority": "home-server"`）。该 Agent 无需额外配置；入口须是 `tag:ingress` 并获得 `pty.open`/`pty.transfer` 授权。各入口仍须使用相同的 `max_pty_per_client` 和同一 OAuth client 身份域。权威 Agent 离线时所有入口的新增与转移返回 `quota.unavailable`；重启权威 Agent 前先确认没有结果不确定的终端调用，重启后约 30 秒内不会发放租约。续见 [CTR-GW-06](contracts/gateway.md#ctr-gw-06)。
+多台主机各运行入口时，在每台入口的配置里设置相同的 `ingress.pty_budget_authority`，值为一台长期在线、所有入口都能连到的 Agent 的设备名（例如 `"pty_budget_authority": "home-server"`）。该 Agent 无需额外配置；入口须是 `tag:ingress` 并获得 `pty_open`/`pty_transfer` 授权。各入口仍须使用相同的 `max_pty_per_client` 和同一 OAuth client 身份域。权威 Agent 离线时所有入口的新增与转移返回 `quota.unavailable`；重启权威 Agent 前先确认没有结果不确定的终端调用，重启后约 30 秒内不会发放租约。续见 [CTR-GW-06](contracts/gateway.md#ctr-gw-06)。
 
 审计写入状态目录的 `audit`，默认保留 720 小时；记录工具、路径、状态、耗时等元数据。PTY 读操作按分钟汇总字节量，审计编码器限制可写字段。
 
@@ -469,9 +469,9 @@ go test -race ./cmd/xmesh -run WindowsSystemService -v -timeout=180s
 
 用例通过 CLI 安装带独立名称的临时 SCM 服务，读回安装参数与账户配置，再以显式本机模式启动实际二进制。验证 LocalSystem SID、Session 0、MCP 文件读写、正常停止与进程/监听退出，最后卸载服务并确认注册项删除。该用例验证本机服务生命周期；生产设备网络连接与用户登录任务仍按对应场景验收。
 
-Windows 普通命令与 ConPTY 进程通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 在创建时加入专属 Job Object；shell 自行退出、TERM 宽限结束和 KILL 均清理其后代进程。普通命令只继承显式标准输入、输出和错误句柄，主进程退出后先关闭 Job 再等待输入复制结束。创建期 Job 属性需要 Windows 10 / Server 2016 或更新系统。Microsoft Store 的应用执行别名（`WindowsApps` 下的 `pwsh.exe` 等）会拒绝该属性（`ERROR_ACCESS_DENIED`）；此时改为换一个从未被引用过的新 Job，不带该属性挂起创建，在恢复主线程之前加入 Job 并核对成员关系，核对失败则终止仍挂起的进程，不会在 Job 之外运行任何指令（沿用失败创建中引用过的 Job 会让之后每次加入都被拒绝）。Store 包激活会把进程的后代放进该包自己的 Job，关闭 exec 或终端时无法结束它们，所以应用执行别名（重解析点标记 `IO_REPARSE_TAG_APPEXECLINK`）不作为命令启动：`exec.run` 的 `cmd` 和显式指定的 `default_shell` 指向别名时返回 `invalid_args`，`reason` 为 `app_execution_alias`，并带 `path`；改用 `%ProgramFiles%\PowerShell\7\pwsh.exe` 这类真实安装路径。`default_shell: auto` 跳过别名形式的 `pwsh`，依次试 PATH 上的真实 `pwsh`、`%ProgramFiles%\PowerShell\7\pwsh.exe`、`powershell`；选中的 `pwsh` 无法启动时仍退回 `powershell`，显式指定的 shell 不替换。后代逃出 Job 的现象依赖真实的 Store 包，CI 无法安装，需在装有 Store 版 pwsh 的机器上人工验证：以别名路径调用应被拒绝，以真实路径启动的 pwsh 在关闭后其 `Start-Process` 子进程应一并结束。exec 与 PTY 的 `internal` 错误带 `win32_error` 与 `reason`。
+Windows 普通命令与 ConPTY 进程通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 在创建时加入专属 Job Object；shell 自行退出、TERM 宽限结束和 KILL 均清理其后代进程。普通命令只继承显式标准输入、输出和错误句柄，主进程退出后先关闭 Job 再等待输入复制结束。创建期 Job 属性需要 Windows 10 / Server 2016 或更新系统。Microsoft Store 的应用执行别名（`WindowsApps` 下的 `pwsh.exe` 等）会拒绝该属性（`ERROR_ACCESS_DENIED`）；此时改为换一个从未被引用过的新 Job，不带该属性挂起创建，在恢复主线程之前加入 Job 并核对成员关系，核对失败则终止仍挂起的进程，不会在 Job 之外运行任何指令（沿用失败创建中引用过的 Job 会让之后每次加入都被拒绝）。Store 包激活会把进程的后代放进该包自己的 Job，关闭 exec 或终端时无法结束它们，所以应用执行别名（重解析点标记 `IO_REPARSE_TAG_APPEXECLINK`）不作为命令启动：`exec_run` 的 `cmd` 和显式指定的 `default_shell` 指向别名时返回 `invalid_args`，`reason` 为 `app_execution_alias`，并带 `path`；改用 `%ProgramFiles%\PowerShell\7\pwsh.exe` 这类真实安装路径。`default_shell: auto` 跳过别名形式的 `pwsh`，依次试 PATH 上的真实 `pwsh`、`%ProgramFiles%\PowerShell\7\pwsh.exe`、`powershell`；选中的 `pwsh` 无法启动时仍退回 `powershell`，显式指定的 shell 不替换。后代逃出 Job 的现象依赖真实的 Store 包，CI 无法安装，需在装有 Store 版 pwsh 的机器上人工验证：以别名路径调用应被拒绝，以真实路径启动的 pwsh 在关闭后其 `Start-Process` 子进程应一并结束。exec 与 PTY 的 `internal` 错误带 `win32_error` 与 `reason`。
 
-Windows 上 exec 的 stdout/stderr 不是合法 UTF-8 时（简体中文系统的 cmd.exe、Windows PowerShell 5.1 默认写 GBK），内联结果和 `exec.output` 分页按系统 OEM 代码页转成 UTF-8；用 `python -X utf8` 等写 UTF-8 的程序不受影响。原始字节仍在输出文件里。程序实际写的是 ANSI 而非 OEM 代码页且两者不同（例如西欧系统上的部分 Python 程序）时，字符可能转错，需要程序自己输出 UTF-8。INT 通过终端输入 Ctrl-C，应用的原始输入模式可能改变其行为。Windows 10 1809 或更新系统上的原生验收：
+Windows 上 exec 的 stdout/stderr 不是合法 UTF-8 时（简体中文系统的 cmd.exe、Windows PowerShell 5.1 默认写 GBK），内联结果和 `exec_output` 分页按系统 OEM 代码页转成 UTF-8；用 `python -X utf8` 等写 UTF-8 的程序不受影响。原始字节仍在输出文件里。程序实际写的是 ANSI 而非 OEM 代码页且两者不同（例如西欧系统上的部分 Python 程序）时，字符可能转错，需要程序自己输出 UTF-8。INT 通过终端输入 Ctrl-C，应用的原始输入模式可能改变其行为。Windows 10 1809 或更新系统上的原生验收：
 
 ```powershell
 $env:XMESH_TEST_WINDOWS_PTY = "1"
@@ -504,7 +504,7 @@ go test ./internal/exec -run WindowsExec -v -timeout=120s
 
 用例检查准入前暂停、恢复后执行、正常退出和超时清理，以及大输入被后代持有时执行调用的结束。
 
-Windows 的 `fs.write` 和 `fs.edit` 使用 `FileRenameInfoEx` 的 POSIX 替换语义。Agent 文件读取句柄允许删除共享：已有读取句柄继续读取旧内容，之后打开的句柄读取完整新内容。其他应用以禁止删除共享的句柄占用目标、文件系统或系统版本不支持该操作时，写入返回错误，保留目标并清理临时文件。
+Windows 的 `fs_write` 和 `fs_edit` 使用 `FileRenameInfoEx` 的 POSIX 替换语义。Agent 文件读取句柄允许删除共享：已有读取句柄继续读取旧内容，之后打开的句柄读取完整新内容。其他应用以禁止删除共享的句柄占用目标、文件系统或系统版本不支持该操作时，写入返回错误，保留目标并清理临时文件。
 
 现有快照对象可组合授权：按选择顺序准入，取消或某对象失败时按逆序回滚。集合释放会继续清理其他对象，保留失败对象的句柄供重试，并保持 profile 的活动授权计数；命名空间 guard 由快照独立持有。该组合仍只覆盖所选已有对象，新对象继承、执行期工作树寿命与异常退出恢复仍需完成。
 
@@ -591,7 +591,7 @@ L2 保护：L2 工作目录若包含控制套接字（例如把节点状态目�
 
 内核声明并实现的能力：`status`、`events`、`peers`、`sessions`、`drain`、`pair`、`ingress`、`audit`，以及有配置文件时的 `config.read`、`config.write`、`pats`、`gateway`。
 
-- `GET /v2/status`：`sys.info` 的超集，不按调用方 tag 过滤，另含 `control`、`lifecycle`、`drain`、`paths`、`gateway`、`peers`。`warnings` 是 `{code, severity, message}`。
+- `GET /v2/status`：`sys_info` 的超集，不按调用方 tag 过滤，另含 `control`、`lifecycle`、`drain`、`paths`、`gateway`、`peers`。`warnings` 是 `{code, severity, message}`。
 - `GET /v2/events`：SSE，首条 `hello`；`Last-Event-ID`（`<boot_id>.<seq>`）续传，保留最近 1024 条，id 属于上一次启动或已滚出缓存时先发 `reset`。事件由每秒一次的状态采样推导，短于一个采样周期的 exec 可能不会出现，`call` 事件来自审计记录，不受此限。字段是白名单，带 stdout 等内容的事件被拒绝（INV-10）。
 - `GET /v2/sessions`：PTY、排队和运行中的 exec（只有可执行文件基名）、后端租约（`token` 是 fencing 序号）。
 - `POST /v2/drain`、`POST /v2/resume`：`keep` 重复是 no-op，`keep` 可升级为 `kill`，`kill` 降级返回 `conflict`（`drain_downgrade`）。恢复只让本节点重新接受新调用，`kill` 已结束的终端和租约不会回来；同一进程里的 Gateway 一并恢复，其他节点上的 Gateway 自己的排空标记不由这里清除。
@@ -720,13 +720,13 @@ xmesh mesh derp sync --profile home --admission-url http://127.0.0.1:8480 --admi
 
 macOS 的 computer 控制默认绑定应用窗口并在后台执行；Windows 与 Linux 当前使用目标设备的活跃用户桌面，鼠标和键盘焦点与目标设备用户共享。Agent 的输入发生在被控制的设备。具体能力与平台验收见[设计与验收记录](design/19-computer.md#macos-应用后台执行)。
 
-macOS 后台后端已接入窗口列表、单窗口采集及固定版本的开源输入实现。Agent 先调用 `computer.info`，从 `targets` 选择窗口，再用 `computer.open` 的 `mode: control`、`interaction: background`、`target_id` 建立会话；后续 observe / act 沿用同一目标。macOS 控制的默认 interaction 为 background，缺少目标时报错。显式 foreground 会使用共享桌面输入。单击优先使用目标控件的 AXPress / AXShowMenu，事件路径支持左键单击 / 双击。文本优先使用目标字段的辅助功能接口；其余输入复用固定版本的上游 SkyLight 配方。本机 AppKit 与 Electron 临时窗口已通过完整输入和指针 / 前台应用监测，其他应用兼容性按验收记录确认。
+macOS 后台后端已接入窗口列表、单窗口采集及固定版本的开源输入实现。Agent 先调用 `computer_info`，从 `targets` 选择窗口，再用 `computer_open` 的 `mode: control`、`interaction: background`、`target_id` 建立会话；后续 observe / act 沿用同一目标。macOS 控制的默认 interaction 为 background，缺少目标时报错。显式 foreground 会使用共享桌面输入。单击优先使用目标控件的 AXPress / AXShowMenu，事件路径支持左键单击 / 双击。文本优先使用目标字段的辅助功能接口；其余输入复用固定版本的上游 SkyLight 配方。本机 AppKit 与 Electron 临时窗口已通过完整输入和指针 / 前台应用监测，其他应用兼容性按验收记录确认。
 
 在目标设备的图形用户会话中打开面板“桌面控制”，开启桌面能力，再点击“安装桌面服务并授权”。系统会请求屏幕录制与输入控制权限。桌面 host 独立于面板运行，用户注销后按平台会话规则退出。
 
 CLI 对应步骤：`xmesh computer setup` 安装并启动当前用户的桌面服务并请求系统授权；`xmesh computer info` 查询执行器状态；`xmesh computer stop|start|restart|uninstall` 管理用户服务。需要前台诊断时运行 `xmesh computer host --authorize`。这些命令要求发行包中同时存在 `xmesh` 与原生桌面执行器；macOS 原生执行器位于同目录的 `xmesh-computer.app`。
 
-在节点配置中设置 `agent.computer.enabled: true`，并按用途向节点 tag 授予 `computer.info`、`computer.open`、`computer.observe`、`computer.sessions`、`computer.renew`、`computer.close`；控制还需要 `computer.act` 和 `computer.action_status`；agent-desktop 引擎的元素 ref 另需 `computer.snapshot`（观察）、`computer.ref_read`（观察，只读取属性）与 `computer.ref_act`（控制）。Gateway PAT / Ingress OAuth 使用 `computer:observe:<设备名>` 或 `computer:control:<设备名>`。
+在节点配置中设置 `agent.computer.enabled: true`，并按用途向节点 tag 授予 `computer_info`、`computer_open`、`computer_observe`、`computer_sessions`、`computer_renew`、`computer_close`；控制还需要 `computer_act` 和 `computer_action_status`；agent-desktop 引擎的元素 ref 另需 `computer_snapshot`（观察）、`computer_ref_read`（观察，只读取属性）与 `computer_ref_act`（控制）。Gateway PAT / Ingress OAuth 使用 `computer:observe:<设备名>` 或 `computer:control:<设备名>`。
 
 面板预览须显式选择具有目标设备观察权限的凭据。默认 Gateway PAT 未包含桌面 scope 时，到“授权”页创建观察凭据，再回到桌面页选择它。页面只接触凭据名称，令牌由主进程读取；控制 scope 也可观察，剪贴板 scope 不授予预览权限。
 

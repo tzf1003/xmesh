@@ -16,7 +16,7 @@ const SEED = {
       docs: { transport: "http", url: "http://localhost:9000/mcp", policy: "shared" },
     },
     authz: {
-      "tag:dev": { tools: ["exec.run"], backends: ["fetch"] },
+      "tag:dev": { tools: ["exec_run"], backends: ["fetch"] },
       "tag:ops": { tools: [], backends: ["fetch*"] },
     },
   },
@@ -56,11 +56,11 @@ async function openAuthz(caps: Capability[] = ALL, content: string = JSON.string
 
 test("tool access: switching a built-in tool off writes disabled_tools, and on again removes the key", async () => {
   const page = await openAuthz();
-  const sw = page.getByTestId("tool-exec.run");
+  const sw = page.getByTestId("tool-exec_run");
   await expect(sw).toBeChecked();
 
   await sw.click();
-  await expect.poll(() => doc().agent?.disabled_tools).toEqual(["exec.run"]);
+  await expect.poll(() => doc().agent?.disabled_tools).toEqual(["exec_run"]);
   await expect(sw).not.toBeChecked();
   // The kernel took the write at once; the page says so in the same place as every other page.
   await expect(page.getByTestId("apply-applied")).toContainText("已应用");
@@ -222,7 +222,7 @@ test("env form: a refused config save takes back the variables written for a new
   await page.getByTestId("mcp-env-value-0").fill("sk-rollback");
 
   // The file changes under the page, so the config write is refused with a stale etag.
-  h.kernel.panel.setContent(JSON.stringify({ ...SEED, agent: { ...SEED.agent, disabled_tools: ["exec.run"] } }, null, 2));
+  h.kernel.panel.setContent(JSON.stringify({ ...SEED, agent: { ...SEED.agent, disabled_tools: ["exec_run"] } }, null, 2));
   await page.getByTestId("mcp-save").click();
 
   await expect.poll(() => h.kernel.requests.some((r) => r.method === "DELETE" && r.path === "/v2/backends/git-tools/env")).toBe(true);
@@ -237,16 +237,16 @@ test("tag grants: editing a tag's built-in tools writes that tag's list and no o
   await page.getByTestId("authz-edit-tag:dev").click();
   const dialog = page.getByTestId("authz-dialog");
   await expect(dialog).toBeVisible();
-  await expect(page.getByTestId("authz-tool-exec.run")).toBeChecked();
+  await expect(page.getByTestId("authz-tool-exec_run")).toBeChecked();
   await expect(page.getByTestId("authz-backend-fetch")).toBeChecked();
 
-  await page.getByTestId("authz-tool-fs.read").check();
-  await page.getByTestId("authz-tool-exec.run").uncheck();
+  await page.getByTestId("authz-tool-fs_read").check();
+  await page.getByTestId("authz-tool-exec_run").uncheck();
   await page.getByTestId("authz-save").click();
 
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId("authz-tag:dev")).toContainText("fs.read");
-  expect(doc().agent?.authz?.["tag:dev"]).toEqual({ tools: ["fs.read"], backends: ["fetch"] });
+  await expect(page.getByTestId("authz-tag:dev")).toContainText("fs_read");
+  expect(doc().agent?.authz?.["tag:dev"]).toEqual({ tools: ["fs_read"], backends: ["fetch"] });
   expect(doc().agent?.authz?.["tag:ops"]).toEqual({ tools: [], backends: ["fetch*"] });
 });
 
@@ -259,21 +259,21 @@ test("deleting a backend removes its exact grants in the same write and leaves p
   await expect(page.getByTestId("backend-fetch")).toHaveCount(0);
   expect(doc().agent?.backends?.fetch).toBeUndefined();
   expect(doc().agent?.backends?.docs).toEqual({ transport: "http", url: "http://localhost:9000/mcp", policy: "shared" });
-  expect(doc().agent?.authz?.["tag:dev"]).toEqual({ tools: ["exec.run"], backends: [] });
+  expect(doc().agent?.authz?.["tag:dev"]).toEqual({ tools: ["exec_run"], backends: [] });
   expect(doc().agent?.authz?.["tag:ops"]).toEqual({ tools: [], backends: ["fetch*"] });
   expect(patchPaths()).toEqual([["/agent/backends/fetch", "/agent/authz/tag:dev/backends"]]);
 });
 
 test("a write against a config changed on disk is refused, and the page reloads the file on disk", async () => {
   const page = await openAuthz();
-  const fsRead = page.getByTestId("tool-fs.read");
+  const fsRead = page.getByTestId("tool-fs_read");
   await expect(fsRead).toBeChecked();
 
   // Someone edits the file while the page is open.
-  h.kernel.panel.setContent(JSON.stringify({ ...SEED, agent: { ...SEED.agent, disabled_tools: ["exec.run"] } }, null, 2));
+  h.kernel.panel.setContent(JSON.stringify({ ...SEED, agent: { ...SEED.agent, disabled_tools: ["exec_run"] } }, null, 2));
   await fsRead.click();
 
-  await expect(page.getByTestId("tool-exec.run")).not.toBeChecked();
+  await expect(page.getByTestId("tool-exec_run")).not.toBeChecked();
   await expect(fsRead).toBeChecked();
   expect(h.kernel.panel.writes).toEqual([]);
 });
@@ -284,7 +284,7 @@ test("without config.write the lists show, and no change is offered", async () =
   await expect(page.getByTestId("backend-fetch")).toBeVisible();
   await expect(page.getByTestId("mcp-add")).toHaveCount(0);
   await expect(page.getByTestId("mcp-import")).toHaveCount(0);
-  await expect(page.getByTestId("tool-exec.run")).toBeDisabled();
+  await expect(page.getByTestId("tool-exec_run")).toBeDisabled();
   await expect(page.getByTestId("authz-add")).toHaveCount(0);
   await expect(page.getByTestId("authz-edit-tag:dev")).toHaveCount(0);
   await expect(page.getByTestId("authz-delete-tag:dev")).toHaveCount(0);
@@ -294,6 +294,6 @@ test("an invalid config says so and offers no change", async () => {
   const page = await openAuthz(ALL, "BROKEN: [\n");
   await expect(page.getByTestId("authz-invalid")).toBeVisible();
   await expect(page.getByTestId("mcp-add")).toHaveCount(0);
-  await expect(page.getByTestId("tool-exec.run")).toBeDisabled();
+  await expect(page.getByTestId("tool-exec_run")).toBeDisabled();
   expect(h.kernel.requests.some((r) => r.method === "PATCH")).toBe(false);
 });

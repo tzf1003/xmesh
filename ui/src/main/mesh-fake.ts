@@ -279,7 +279,7 @@ export function runFakeMesh(s: FakeMeshState, argv: string[], input?: string): M
     }
     case "matrix": {
       const cells = [
-        { src: "laptop", dst: "nas", network: "allow", tools: "allow", allowed_tools: ["exec.run", "fs.read"], backends: null },
+        { src: "laptop", dst: "nas", network: "allow", tools: "allow", allowed_tools: ["exec_run", "fs_read"], backends: null },
         { src: "nas", dst: "laptop", network: "allow", tools: "deny" },
         { src: "stray", dst: "laptop", network: "deny", network_note: "stray 没有 tag", tools: "allow", mismatch: "工具层放行但网络层拒绝" },
       ];

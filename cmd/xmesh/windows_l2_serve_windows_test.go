@@ -196,7 +196,7 @@ func (n *l2Node) call(name string, args map[string]any) map[string]any {
 
 func (n *l2Node) warnings() string {
 	n.t.Helper()
-	list, _ := n.call("sys.info", map[string]any{})["warnings"].([]any)
+	list, _ := n.call("sys_info", map[string]any{})["warnings"].([]any)
 	var all []string
 	for _, w := range list {
 		all = append(all, fmt.Sprint(w))

@@ -112,18 +112,18 @@ backend-name = 字母数字、`-`，长度 1 到 63
 
 | 工具前缀 | 需要的 scope |
 | --- | --- |
-| `devices.list`、`tools.search` | `devices:read` |
-| `<device>/sys.*` | `sys:<device>` 或 `sys:*` |
-| `<device>/exec.*` | `exec:<device>` 或 `exec:*` |
-| `<device>/delegate.*` | `exec:<device>` 或 `exec:*`（委托运行命令，与 `exec.run` 同级，见 [delegate 契约](delegate.md#ctr-dlg-06)） |
-| `<device>/pty.*` | `pty:<device>` 或 `pty:*` |
-| `<device>/fs.read`、`fs.download`、`fs.glob`、`fs.grep`、`fs.list`、`fs.stat`、`fs.sha256` | `fs:read:<device>` |
-| `<device>/fs.write`、`fs.upload`、`fs.edit`、`fs.mkdir`、`fs.move`、`fs.delete` | `fs:write:<device>` |
-| `<device>/<backend>.<tool>` | `backend:<device>:<backend>` 或带 `*` 的相应项 |
-| `<device>/backend.acquire` 等 | 与该后端相同的 backend scope |
-| `session.set_defaults` | `devices:read` |
+| `devices_list`、`tools_search` | `devices:read` |
+| `<device>__sys_*` | `sys:<device>` 或 `sys:*` |
+| `<device>__exec_*` | `exec:<device>` 或 `exec:*` |
+| `<device>__delegate_*` | `exec:<device>` 或 `exec:*`（委托运行命令，与 `exec_run` 同级，见 [delegate 契约](delegate.md#ctr-dlg-06)） |
+| `<device>__pty_*` | `pty:<device>` 或 `pty:*` |
+| `<device>__fs_read`、`fs_download`、`fs_glob`、`fs_grep`、`fs_list`、`fs_stat`、`fs_sha256` | `fs:read:<device>` |
+| `<device>__fs_write`、`fs_upload`、`fs_edit`、`fs_mkdir`、`fs_move`、`fs_delete` | `fs:write:<device>` |
+| `<device>__<backend>_<tool>` | `backend:<device>:<backend>` 或带 `*` 的相应项 |
+| `<device>__backend_acquire` 等 | 与该后端相同的 backend scope |
+| `session_set_defaults` | `devices:read` |
 
-`fs.read` 类工具不接受只拥有 `fs:write` 的 token。写工具也不接受只拥有 `fs:read` 的 token。
+`fs_read` 类工具不接受只拥有 `fs:write` 的 token。写工具也不接受只拥有 `fs:read` 的 token。（调用侧传入旧点号或 `/` 前缀工具名时，鉴权按归一化后的工具语义判定，不放宽任何限制。）
 
 ## CTR-AUTHZ-01
 
@@ -157,12 +157,12 @@ backend-name = 字母数字、`-`，长度 1 到 63
 ```yaml
 tag:ingress:
   backends: ["ida"]
-  tools: ["sys.*", "exec.*", "pty.*", "fs.*"]
+  tools: ["sys_*", "exec_*", "pty_*", "fs_*"]
 ```
 
 `agent.authz` 的键是 tag，也可以含 `*`，按 `path.Match` 与调用方的 tag 比较：`tag:*` 匹配任意 `tag:` 开头的 tag，`tag:ingress-*` 匹配 `tag:ingress-eu` 而不匹配 `tag:ingress`。调用方有多个 tag 或多个键同时匹配时，允许列表取并集；没有任何键匹配仍然拒绝。
 
-`tools` 的项支持末尾 `*`，只匹配一个路径段里的前缀，不跨 `/`。`fs.*` 匹配 `fs.read`、`fs.delete`，不匹配 `fsx.read`。`backends: ["*"]` 表示全部后端。后端工具还要同时通过 `tools` 与 `backends`：`ida.decompile_function` 需要 backends 含 `ida` 或 `*`，且 tools 含 `ida.*` 或 `*`。
+`tools` 的项支持末尾 `*`，只匹配一个路径段里的前缀，不跨 `/`。`fs_*`（向后兼容旧 `fs.*`）匹配 `fs_read`、`fs_delete`，不匹配 `fsx_read`。`backends: ["*"]` 表示全部后端。后端工具还要同时通过 `tools` 与 `backends`：`ida_decompile_function` 需要 backends 含 `ida` 或 `*`，且 tools 含 `ida_*`（或 `ida.*`）或 `*`。
 
 内置工具不受 `backends` 限制，只受 `tools` 限制。
 

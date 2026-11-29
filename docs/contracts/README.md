@@ -13,26 +13,26 @@
 | [CTR-ERR-01](errors.md#ctr-err-01) | 错误 | 信封、MCP 承载、错误码 |
 | [CTR-ID-01](identity.md#ctr-id-01) | 身份 | `caller_id` |
 | [CTR-CWD-01](cwd.md#ctr-cwd-01) | 路径 | Resolver |
-| [CTR-SYS-01](sys.md#ctr-sys-01) | sys | `sys.info` |
-| [CTR-EXEC-01](exec.md#ctr-exec-01) | exec | `exec.run` |
-| [CTR-EXEC-02](exec.md#ctr-exec-02) | exec | `exec.output` |
-| [CTR-DLG-01](delegate.md#ctr-dlg-01) | delegate | `delegate.list`、开关与可见性 |
-| [CTR-DLG-02](delegate.md#ctr-dlg-02) | delegate | `delegate.run` |
-| [CTR-DLG-03](delegate.md#ctr-dlg-03) | delegate | `delegate.output` / `delegate.cancel`、任务状态与保留 |
-| [CTR-DLG-04](delegate.md#ctr-dlg-04) | delegate | `delegate.send` 与活会话注入 |
+| [CTR-SYS-01](sys.md#ctr-sys-01) | sys | `sys_info` |
+| [CTR-EXEC-01](exec.md#ctr-exec-01) | exec | `exec_run` |
+| [CTR-EXEC-02](exec.md#ctr-exec-02) | exec | `exec_output` |
+| [CTR-DLG-01](delegate.md#ctr-dlg-01) | delegate | `delegate_list`、开关与可见性 |
+| [CTR-DLG-02](delegate.md#ctr-dlg-02) | delegate | `delegate_run` |
+| [CTR-DLG-03](delegate.md#ctr-dlg-03) | delegate | `delegate_output` / `delegate_cancel`、任务状态与保留 |
+| [CTR-DLG-04](delegate.md#ctr-dlg-04) | delegate | `delegate_send` 与活会话注入 |
 | [CTR-DLG-05](delegate.md#ctr-dlg-05) | delegate | 运行器参数与输出解析 |
 | [CTR-DLG-06](delegate.md#ctr-dlg-06) | delegate | 配置、授权、下线、审计 |
 | [CTR-DLG-07](delegate.md#ctr-dlg-07) | delegate | 活会话显式回信与本机预览确认 |
 | [CTR-PTY-01](pty.md#ctr-pty-01) | pty | 状态机 |
 | [CTR-PTY-02](pty.md#ctr-pty-02) | pty | 八个工具 |
-| [CTR-FS-01](fs.md#ctr-fs-01) | fs | `fs.read` |
-| [CTR-FS-02](fs.md#ctr-fs-02) | fs | `fs.write` |
-| [CTR-FS-03](fs.md#ctr-fs-03) | fs | `fs.edit` |
-| [CTR-FS-04](fs.md#ctr-fs-04) | fs | `fs.glob` |
-| [CTR-FS-05](fs.md#ctr-fs-05) | fs | `fs.grep` |
-| [CTR-FS-06](fs.md#ctr-fs-06) | fs | `fs.list` / `fs.stat` / `fs.sha256` |
-| [CTR-FS-07](fs.md#ctr-fs-07) | fs | `fs.mkdir` / `fs.move` / `fs.delete` |
-| [CTR-FS-08](fs.md#ctr-fs-08) | fs | `fs.download` / `fs.upload` |
+| [CTR-FS-01](fs.md#ctr-fs-01) | fs | `fs_read` |
+| [CTR-FS-02](fs.md#ctr-fs-02) | fs | `fs_write` |
+| [CTR-FS-03](fs.md#ctr-fs-03) | fs | `fs_edit` |
+| [CTR-FS-04](fs.md#ctr-fs-04) | fs | `fs_glob` |
+| [CTR-FS-05](fs.md#ctr-fs-05) | fs | `fs_grep` |
+| [CTR-FS-06](fs.md#ctr-fs-06) | fs | `fs_list` / `fs_stat` / `fs_sha256` |
+| [CTR-FS-07](fs.md#ctr-fs-07) | fs | `fs_mkdir` / `fs_move` / `fs_delete` |
+| [CTR-FS-08](fs.md#ctr-fs-08) | fs | `fs_download` / `fs_upload` |
 | [CTR-BE-01](backend-lease.md#ctr-be-01) | 后端 | 透传与 token 剥离 |
 | [CTR-BE-02](backend-lease.md#ctr-be-02) | 后端 | acquire / renew / release |
 | [CTR-LEASE-01](backend-lease.md#ctr-lease-01) | 租约 | 内存表与过期 |
@@ -41,11 +41,11 @@
 | [CTR-MUX-03](mcpmux.md#ctr-mux-03) | 多路复用 | sampling / elicitation |
 | [CTR-MUX-04](mcpmux.md#ctr-mux-04) | 多路复用 | 崩溃与 list_changed |
 | [CTR-GW-01](gateway.md#ctr-gw-01) | Gateway | 工具名 |
-| [CTR-GW-02](gateway.md#ctr-gw-02) | Gateway | `devices.list` / `tools.search` |
-| [CTR-GW-03](gateway.md#ctr-gw-03) | Gateway | `session.set_defaults` |
+| [CTR-GW-02](gateway.md#ctr-gw-02) | Gateway | `devices_list` / `tools_search` |
+| [CTR-GW-03](gateway.md#ctr-gw-03) | Gateway | `session_set_defaults` |
 | [CTR-GW-04](gateway.md#ctr-gw-04) | Gateway | 发现 |
 | [CTR-GW-05](gateway.md#ctr-gw-05) | Gateway | 下线 |
-| [CTR-GW-08](gateway.md#ctr-gw-08) | Gateway | 工具表形态 `tool_surface`、`tools.call` |
+| [CTR-GW-08](gateway.md#ctr-gw-08) | Gateway | 工具表形态 `tool_surface`、`tools_call` |
 | [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) | OAuth | 端点与 PKCE |
 | [CTR-OAUTH-02](oauth-authz.md#ctr-oauth-02) | OAuth | scope 语法 |
 | [CTR-AUTHZ-01](oauth-authz.md#ctr-authz-01) | 授权 | 双层判定 |

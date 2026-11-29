@@ -4,6 +4,7 @@ package gateway
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -135,9 +136,11 @@ type view struct {
 	defaults   map[string]json.RawMessage
 	leases     map[string]*leaseBeat
 	oauthAudit string
-	down       map[string]*downstream
-	names      []string
-	generation uint64
+	down          map[string]*downstream
+	names         []string
+	exposedToFull map[string]string
+	fullToExposed map[string]string
+	generation    uint64
 	catalog    [32]byte
 	closed     bool
 	// surfaceMode is the ?surface= the client connected with; it overrides gateway.tool_surface for this session only (CTR-GW-08).
@@ -311,7 +314,7 @@ func (g *Gateway) prefix(name string) string {
 	return name
 }
 func (v *view) allowed(device, tool, backend string) bool {
-	if v.p.Delegated && strings.HasPrefix(tool, "delegate.") {
+	if v.p.Delegated && isDelegateTool(tool) {
 		return false
 	}
 	return v.p.Local || oauth.Allows(v.p.Scopes, device, tool, backend)
@@ -397,7 +400,7 @@ func scopeKey(scopes []string) string {
 }
 func (g *Gateway) newView(p Principal) *view {
 	ctx, cancel := context.WithCancel(g.ctx)
-	v := &view{g: g, p: p, defaults: map[string]json.RawMessage{}, leases: map[string]*leaseBeat{}, oauthAudit: oauthAuditID(p.OAuthSession), down: map[string]*downstream{}, jobs: map[string]*refreshJob{}, listed: map[string]time.Time{}, ctx: ctx, cancel: cancel, closedDone: make(chan struct{})}
+	v := &view{g: g, p: p, defaults: map[string]json.RawMessage{}, leases: map[string]*leaseBeat{}, oauthAudit: oauthAuditID(p.OAuthSession), down: map[string]*downstream{}, exposedToFull: map[string]string{}, fullToExposed: map[string]string{}, jobs: map[string]*refreshJob{}, listed: map[string]time.Time{}, ctx: ctx, cancel: cancel, closedDone: make(chan struct{})}
 	v.server = mcp.NewServer(&mcp.Implementation{Name: "xmesh-gateway", Version: "0.1.0"}, &mcp.ServerOptions{SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18"}, InitializedHandler: func(_ context.Context, r *mcp.InitializedRequest) { v.bind(r.Session) }})
 	for _, tool := range controlTools() {
 		name := tool.Name
@@ -476,9 +479,9 @@ func (g *Gateway) newView(p Principal) *view {
 				req := r.(*mcp.CallToolRequest)
 				name := req.Params.Name
 				switch name {
-				case "devices.list", "tools.search", "tools.call", "session.set_defaults":
+				case "devices_list", "tools_search", "tools_call", "session_set_defaults":
 				default:
-					if !strings.Contains(name, "/") {
+					if !v.hasTarget(name) {
 						v.mu.Lock()
 						deviceRaw := v.defaults["device"]
 						v.mu.Unlock()
@@ -488,10 +491,10 @@ func (g *Gateway) newView(p Principal) *view {
 							return agent.Result(nil, v.missingDevice(name)), nil
 						}
 						if target != "" {
-							req.Params.Name = target + "/" + name
+							req.Params.Name = v.resolveCallTarget(target, name)
 						}
 					}
-					target, tool, e := mcpmux.Split(req.Params.Name, "/")
+					target, tool, e := v.splitTarget(req.Params.Name)
 					if e != nil {
 						return agent.Result(nil, e), nil
 					}
@@ -502,13 +505,13 @@ func (g *Gateway) newView(p Principal) *view {
 					var args map[string]json.RawMessage
 					_ = json.Unmarshal(req.Params.Arguments, &args)
 					backend := ""
-					if strings.HasPrefix(tool, "backend.") {
+					if strings.HasPrefix(tool, "backend.") || strings.HasPrefix(tool, "backend_") {
 						_ = json.Unmarshal(args["name"], &backend)
 					}
-					if v.p.Delegated && strings.HasPrefix(tool, "delegate.") {
+					if v.p.Delegated && isDelegateTool(tool) {
 						return agent.Result(nil, delegate.RedelegateDeniedError()), nil
 					}
-					if v.p.Delegated && strings.HasPrefix(tool, "delegate.") {
+					if v.p.Delegated && isDelegateTool(tool) {
 		return agent.Result(nil, delegate.RedelegateDeniedError()), nil
 	}
 	if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
@@ -527,6 +530,9 @@ func (g *Gateway) newView(p Principal) *view {
 					if !ready {
 						return agent.Result(nil, toolerr.New("not_found", "设备能力尚未就绪", "name", deviceName)), nil
 					}
+					if reg, ok := v.resolveRegistered(target, tool); ok {
+						req.Params.Name = reg
+					}
 				}
 			}
 			if method == "tools/call" {
@@ -542,7 +548,7 @@ func (g *Gateway) newView(p Principal) *view {
 				if list, ok := result.(*mcp.ListToolsResult); ok {
 					visible := []*mcp.Tool{}
 					for _, t := range list.Tools {
-						if !strings.Contains(t.Name, "/") && v.gatewayToolVisible(t.Name) {
+						if !v.hasTarget(t.Name) && v.gatewayToolVisible(t.Name) {
 							visible = append(visible, t)
 						}
 					}
@@ -552,8 +558,8 @@ func (g *Gateway) newView(p Principal) *view {
 				if list, ok := result.(*mcp.ListToolsResult); ok {
 					visible := []*mcp.Tool{}
 					for _, t := range list.Tools {
-						if strings.Contains(t.Name, "/") {
-							device, tool, _ := mcpmux.Split(t.Name, "/")
+						if v.hasTarget(t.Name) {
+							device, tool, _ := v.splitTarget(t.Name)
 							if device == "local" && !g.opts.Ingress {
 								device = g.opts.LocalPeer.Name
 							}
@@ -783,8 +789,12 @@ func (v *view) refreshPeer(ctx context.Context, name string, job *refreshJob, d 
 	if err == nil {
 		tools, err = d.bridge.Tools(ctx)
 		if err == nil {
+			sysInfoTool := "sys_info"
+			if !hasToolNamed(tools, "sys_info") && hasToolNamed(tools, "sys.info") {
+				sysInfoTool = "sys.info"
+			}
 			var out *mcp.CallToolResult
-			out, err = d.bridge.Call(ctx, "sys.info", map[string]any{}, mcpmux.Progress{})
+			out, err = d.bridge.Call(ctx, sysInfoTool, map[string]any{}, mcpmux.Progress{})
 			if err == nil && out != nil && !out.IsError {
 				var b []byte
 				b, err = json.Marshal(out.StructuredContent)
@@ -873,11 +883,28 @@ func (v *view) publish(generation uint64) {
 			visibility[full] = !v.g.favorite.Load() || builtin(tool.Name) || favorite(d.info, tool.Name)
 		}
 	}
-	v.names = nil
+	fullNames := make([]string, 0, len(entries))
 	for full := range entries {
-		v.names = append(v.names, full)
+		fullNames = append(fullNames, full)
+	}
+	sort.Strings(fullNames)
+	exposedToFull := make(map[string]string, len(fullNames))
+	fullToExposed := make(map[string]string, len(fullNames))
+	v.names = nil
+	for _, full := range fullNames {
+		prefix, agentTool, _ := mcpmux.Split(full, "/")
+		exposed := mcpmux.FormatExposedName(prefix, mcpmux.DeviceSeparator, agentTool, mcpmux.MaxExposedToolNameLen)
+		if prev, dup := exposedToFull[exposed]; dup && prev != full {
+			sum := sha256.Sum256([]byte(full))
+			exposed = mcpmux.FormatExposedName(prefix, mcpmux.DeviceSeparator, agentTool+"_"+hex.EncodeToString(sum[:4]), mcpmux.MaxExposedToolNameLen)
+		}
+		exposedToFull[exposed] = full
+		fullToExposed[full] = exposed
+		v.names = append(v.names, exposed)
 	}
 	sort.Strings(v.names)
+	v.exposedToFull = exposedToFull
+	v.fullToExposed = fullToExposed
 	encoded, _ := json.Marshal([]any{entries, visibility, v.defaultDeviceLocked(), v.surfaceNow()})
 	catalog := sha256.Sum256(encoded)
 	same := v.catalog == catalog && v.generation == generation
@@ -885,15 +912,17 @@ func (v *view) publish(generation uint64) {
 	v.generation = generation
 	v.mu.Unlock()
 	if !same {
-		for full, tool := range entries {
+		for _, full := range fullNames {
 			full := full
-			v.server.AddTool(mcpmux.Rename(tool, full), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			exposed := fullToExposed[full]
+			tool := entries[full]
+			v.server.AddTool(mcpmux.Rename(tool, exposed), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return v.forward(ctx, r, full)
 			})
 		}
 		removed := []string{}
 		for _, name := range old {
-			if entries[name] == nil {
+			if exposedToFull[name] == "" {
 				removed = append(removed, name)
 			}
 		}
@@ -901,7 +930,7 @@ func (v *view) publish(generation uint64) {
 	}
 }
 func builtin(name string) bool {
-	for _, p := range []string{"sys.", "exec.", "pty.", "fs.", "backend.", "computer.", "delegate."} {
+	for _, p := range []string{"sys.", "sys_", "exec.", "exec_", "pty.", "pty_", "fs.", "fs_", "backend.", "backend_", "computer.", "computer_", "delegate.", "delegate_"} {
 		if strings.HasPrefix(name, p) {
 			return true
 		}
@@ -909,7 +938,7 @@ func builtin(name string) bool {
 	return false
 }
 func favorite(info map[string]any, tool string) bool {
-	name, _, _ := strings.Cut(tool, ".")
+	name := toolGroup(tool)
 	backends, _ := info["backends"].([]any)
 	for _, b := range backends {
 		if b, ok := b.(map[string]any); ok && b["name"] == name {
@@ -941,14 +970,14 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 		return agent.Result(nil, toolerr.Args("arguments")), nil
 	}
 	backend := ""
-	if strings.HasPrefix(tool, "backend.") {
+	if strings.HasPrefix(tool, "backend.") || strings.HasPrefix(tool, "backend_") {
 		_ = json.Unmarshal(args["name"], &backend)
 	}
-	if v.p.Delegated && strings.HasPrefix(tool, "delegate.") {
+	if v.p.Delegated && isDelegateTool(tool) {
 		return agent.Result(nil, delegate.RedelegateDeniedError()), nil
 	}
 	if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
-		return agent.Result(nil, toolerr.New("unauthorized", "scope 不允许此工具", "scope", strings.Join(v.p.Scopes, " "), "tool", name)), nil
+		return agent.Result(nil, toolerr.New("unauthorized", "scope 不允许此工具", "scope", strings.Join(v.p.Scopes, " "), "tool", r.Params.Name)), nil
 	}
 	v.mu.Lock()
 	d := v.down[deviceName]
@@ -966,10 +995,13 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 	if dead {
 		return agent.Result(nil, toolerr.New("not_found", "设备连接已关闭", "name", deviceName)), nil
 	}
-	_, caller := v.auditIdentity(name, r.Session.ID())
-	audit.SetExecutionTarget(ctx, caller, deviceName, name)
+	_, caller := v.auditIdentity(r.Params.Name, r.Session.ID())
+	audit.SetExecutionTarget(ctx, caller, deviceName, r.Params.Name)
 	audit.SetResultPoll(ctx, func(pollCtx context.Context, runID string) (any, error) {
-		resultTool := strings.TrimSuffix(strings.TrimSuffix(tool, ".run"), ".script") + ".result"
+		resultTool := strings.TrimSuffix(strings.TrimSuffix(tool, "_run"), "_script") + "_result"
+		if strings.HasSuffix(tool, ".run") || strings.HasSuffix(tool, ".script") {
+			resultTool = strings.TrimSuffix(strings.TrimSuffix(tool, ".run"), ".script") + ".result"
+		}
 		args := map[string]json.RawMessage{"run_id": json.RawMessage(strconv.Quote(runID))}
 		if !v.allowed(deviceName, resultTool, "") || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, resultTool, args)) {
 			return nil, toolerr.New("unauthorized", "调用方不允许读取任务结果")
@@ -990,7 +1022,7 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 		return bridge.Call(ctx, tool, args, mcpmux.Progress{Original: r.Params.GetProgressToken(), Send: r.Session.NotifyProgress})
 	}
 	var out *mcp.CallToolResult
-	if v.g.opts.Ingress && (tool == "pty.open" || tool == "pty.transfer") {
+	if v.g.opts.Ingress && (tool == "pty.open" || tool == "pty.transfer" || tool == "pty_open" || tool == "pty_transfer") {
 		out, e = v.g.opts.PTYBudget.call(ctx, v, device.peer, tool, args, invoke)
 	} else {
 		out, e = invoke(ctx, d.bridge)
@@ -1022,10 +1054,10 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 		// for the control message to reach this Gateway (CTR-GW-05).
 		v.g.Drain(deviceName)
 	} else if out != nil && !out.IsError {
-		switch tool {
-		case "backend.acquire":
+		switch mcpmux.CanonicalToolBase(tool) {
+		case "backend_acquire":
 			v.keepLease(deviceName, d, args, out)
-		case "backend.release":
+		case "backend_release":
 			v.dropLease(deviceName, args)
 		}
 	}
@@ -1098,4 +1130,9 @@ func (t headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		base = http.DefaultTransport
 	}
 	return base.RoundTrip(copy)
+}
+
+// isDelegateTool reports whether tool names a delegate tool in either the current (delegate_*) or the legacy dotted (delegate.*) spelling.
+func isDelegateTool(tool string) bool {
+	return strings.HasPrefix(mcpmux.CanonicalToolBase(tool), "delegate_")
 }

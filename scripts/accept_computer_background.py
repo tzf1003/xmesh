@@ -205,7 +205,7 @@ def main():
                 threading.Thread(target=read, daemon=True).start()
 
             def tool(name, args):
-                result = mcp.request("tools/call", {"name": "local/computer." + name, "arguments": args})
+                result = mcp.request("tools/call", {"name": "local__computer_" + name, "arguments": args})
                 assert not result.get("isError"), {"error":result.get("structuredContent"),"interference":interference,"fixture_state":json.loads(state_file.read_text())}
                 return result
 

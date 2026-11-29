@@ -58,7 +58,7 @@ export function Terminal({ ctx }: { ctx: PageContext }): JSX.Element {
       op: "call",
       instance,
       id: crypto.randomUUID(),
-      name: `${device}/${tool}`,
+      name: `${device}__${tool}`,
       arguments: args,
       timeoutMs: 40_000,
     });
@@ -77,7 +77,7 @@ export function Terminal({ ctx }: { ctx: PageContext }): JSX.Element {
   const refresh = async (): Promise<void> => {
     const g = generation.current;
     try {
-      const body = await call("pty.list", {});
+      const body = await call("pty_list", {});
       if (g !== generation.current || !alive.current) return;
       setSessions(Array.isArray(body.sessions) ? (body.sessions as Session[]) : []);
       if (typeof body.caller_id === "string") setCaller(body.caller_id);
@@ -135,7 +135,7 @@ export function Terminal({ ctx }: { ctx: PageContext }): JSX.Element {
       return;
     }
     await operation(async () => {
-      const body = await call("pty.open", {
+      const body = await call("pty_open", {
         cols: 100,
         rows: 30,
         ...(name && { name }),
@@ -159,10 +159,10 @@ export function Terminal({ ctx }: { ctx: PageContext }): JSX.Element {
     void operation(async () => {
       if (action === "take") {
         if (!caller) throw new Error("Current caller is unavailable; refresh the target node");
-        const body = await call("pty.transfer", { session_id: selected, to_caller: caller });
+        const body = await call("pty_transfer", { session_id: selected, to_caller: caller });
         owned.current.set(`${device}/${selected}`, String(body.owner));
-      } else if (action === "close") await call("pty.close", { session_id: selected });
-      else await call("pty.signal", { session_id: selected, signal: action });
+      } else if (action === "close") await call("pty_close", { session_id: selected });
+      else await call("pty_signal", { session_id: selected, signal: action });
     });
   };
   return (
@@ -294,7 +294,7 @@ export function Terminal({ ctx }: { ctx: PageContext }): JSX.Element {
                 disabled={!target || busy}
                 onClick={() =>
                   void operation(async () => {
-                    await call("pty.transfer", { session_id: selected, to_caller: target });
+                    await call("pty_transfer", { session_id: selected, to_caller: target });
                     owned.current.delete(`${device}/${selected}`);
                     setTransfer(false);
                   })
@@ -403,7 +403,7 @@ function TerminalScreen({
         op: "call",
         instance,
         id,
-        name: `${device}/${tool}`,
+        name: `${device}__${tool}`,
         arguments: { session_id: session, ...args },
         timeoutMs: 40_000,
       });
@@ -424,11 +424,11 @@ function TerminalScreen({
             const n=new TextEncoder().encode(character).length;
             if(bytes+n>60_000) {
               if(stopped || !canWrite.current) return;
-              await invoke("pty.write",{data:chunk});chunk="";bytes=0;
+              await invoke("pty_write",{data:chunk});chunk="";bytes=0;
             }
             chunk+=character;bytes+=n;
           }
-          if(chunk && !stopped && canWrite.current) await invoke("pty.write",{data:chunk});
+          if(chunk && !stopped && canWrite.current) await invoke("pty_write",{data:chunk});
         })
         .catch((e) => {
           if (!stopped) callbacks.current.onError(String(e));
@@ -446,7 +446,7 @@ function TerminalScreen({
         if (stopped) return;
         fit.fit();
         if (canWrite.current)
-          void invoke("pty.resize", { cols: Math.min(512, term.cols), rows: Math.min(512, term.rows) }).catch((e) =>
+          void invoke("pty_resize", { cols: Math.min(512, term.cols), rows: Math.min(512, term.rows) }).catch((e) =>
             callbacks.current.onError(String(e)),
           );
       }, 150);
@@ -456,7 +456,7 @@ function TerminalScreen({
       while (!stopped) {
         try {
           readId = crypto.randomUUID();
-          const body = await invoke("pty.read", { cursor, max_bytes: 65536, wait_ms: 25_000 }, readId);
+          const body = await invoke("pty_read", { cursor, max_bytes: 65536, wait_ms: 25_000 }, readId);
           if (stopped) break;
           readId = undefined;
           setDisconnected(false);

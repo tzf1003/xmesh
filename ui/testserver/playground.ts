@@ -17,11 +17,11 @@ export class FakePlayground {
   readonly calls: { name: string; args: Record<string, unknown>; origin?: string }[] = [];
   readonly sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: Server }>();
   tools: ToolDescriptor[] = [
-    { name: "local/sys.info", description: "System information", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true } },
-    { name: "local/exec.run", description: "Run a command", inputSchema: { type: "object", required: ["cmd"], properties: { cmd: { type: "string", minLength: 1 }, args: { type: "array", items: { type: "string" } }, cwd: { type: "string" }, stdin: { type: "string" }, env: { type: "object" }, timeout: { type: "string" } } } },
-    { name: "local/demo.echo", description: "Echo typed arguments", inputSchema: { type: "object", required: ["message"], properties: { message: { type: "string" }, format: { type: "string", enum: ["text", "json"] }, repeat: { type: "integer", minimum: 1 }, enabled: { type: "boolean" }, metadata: { type: "object" }, tags: { type: "array" } } } },
-    { name: "local/demo.denied", description: "Policy denial", inputSchema: { type: "object" } },
-    { name: "local/demo.slow", description: "Slow operation", inputSchema: { type: "object" } },
+    { name: "local__sys_info", description: "System information", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true } },
+    { name: "local__exec_run", description: "Run a command", inputSchema: { type: "object", required: ["cmd"], properties: { cmd: { type: "string", minLength: 1 }, args: { type: "array", items: { type: "string" } }, cwd: { type: "string" }, stdin: { type: "string" }, env: { type: "object" }, timeout: { type: "string" } } } },
+    { name: "local__demo_echo", description: "Echo typed arguments", inputSchema: { type: "object", required: ["message"], properties: { message: { type: "string" }, format: { type: "string", enum: ["text", "json"] }, repeat: { type: "integer", minimum: 1 }, enabled: { type: "boolean" }, metadata: { type: "object" }, tags: { type: "array" } } } },
+    { name: "local__demo_denied", description: "Policy denial", inputSchema: { type: "object" } },
+    { name: "local__demo_slow", description: "Slow operation", inputSchema: { type: "object" } },
   ];
   private http = http.createServer((req, res) => { void this.handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); });
   constructor(private readonly token: () => string | string[] | undefined) {}
@@ -45,26 +45,32 @@ export class FakePlayground {
     if (req.method !== "POST") { res.writeHead(404).end(); return; }
     const origin = req.headers["x-xmesh-origin"] as string | undefined;
     const server = new Server({ name: "xmesh-fake-gateway", version: "1" }, { capabilities: { tools: { listChanged: true } } });
-    server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [{ name: "tools.search", inputSchema: { type: "object" } }, ...this.tools] }));
+    server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [{ name: "tools_search", inputSchema: { type: "object" } }, ...this.tools] }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const name = request.params.name, args = request.params.arguments ?? {};
       this.calls.push({ name, args, origin });
-      if (this.desktop && name.startsWith("local/computer.")) return this.desktop.call(name.slice("local/computer.".length), args);
+      if (this.desktop && (name.startsWith("local__computer_") || name.startsWith("local/computer."))) {
+        const op = name.startsWith("local__computer_") ? name.slice("local__computer_".length) : name.slice("local/computer.".length);
+        return this.desktop.call(op, args);
+      }
       let body: Record<string, unknown>;
       let isError = false;
-      if (name === "tools.search") {
-        const prefix = String(args.device) + "/";
-        body = { tools: this.tools.filter((t) => t.name.startsWith(prefix) && (args.pattern === "*" || `${t.name} ${t.description}`.toLowerCase().includes(String(args.pattern).toLowerCase()))), truncated: false };
-      } else if (this.workspace && /\/(fs|pty)\./.test(name)) {
-        body = await this.workspace.call(name.split("/").at(-1)!, args, transport.sessionId ?? "owner", extra.signal);
+      if (name === "tools_search" || name === "tools.search") {
+        const dev = String(args.device);
+        const prefix = `${dev}__`;
+        const legacyPrefix = `${dev}/`;
+        body = { tools: this.tools.filter((t) => (t.name.startsWith(prefix) || t.name.startsWith(legacyPrefix)) && (args.pattern === "*" || `${t.name} ${t.description}`.toLowerCase().includes(String(args.pattern).toLowerCase()))), truncated: false };
+      } else if (this.workspace && (/__?(fs|pty)_/.test(name) || /\/(fs|pty)\./.test(name))) {
+        const raw = name.includes("__") ? name.slice(name.indexOf("__") + 2) : name.split("/").at(-1)!;
+        body = await this.workspace.call(raw, args, transport.sessionId ?? "owner", extra.signal);
         isError = typeof body.error === "string";
-      } else if (name.endsWith("/demo.denied")) { body = { error: "policy_denied", rule: "test.deny", message: "Denied by remote policy" }; isError = true; }
-      else if (name.endsWith("/demo.slow")) {
+      } else if (name.endsWith("__demo_denied") || name.endsWith("/demo.denied")) { body = { error: "policy_denied", rule: "test.deny", message: "Denied by remote policy" }; isError = true; }
+      else if (name.endsWith("__demo_slow") || name.endsWith("/demo.slow")) {
         await extra.sendNotification({ method: "notifications/progress", params: { progressToken: request.params._meta?.progressToken ?? 0, progress: 1, total: 10, message: "working" } });
         await new Promise<void>((resolve, reject) => { const timer = setTimeout(resolve, 30_000); extra.signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("cancelled")); }, { once: true }); });
         body = { done: true };
-      } else if (name.endsWith("/exec.run")) body = { exit_code: 0, stdout: `executed: ${String(args.cmd)}\n`, stderr: "", duration_ms: 5, truncated: false };
-      else if (name.endsWith("/sys.info")) body = { hostname: "fixture-device", os: "linux", arch: "amd64" };
+      } else if (name.endsWith("__exec_run") || name.endsWith("/exec.run")) body = { exit_code: 0, stdout: `executed: ${String(args.cmd)}\n`, stderr: "", duration_ms: 5, truncated: false };
+      else if (name.endsWith("__sys_info") || name.endsWith("/sys.info")) body = { hostname: "fixture-device", os: "linux", arch: "amd64" };
       else body = args;
       return { content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body, isError };
     });

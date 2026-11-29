@@ -42,26 +42,26 @@ func Test_CTRGW08_UnifiedList(t *testing.T) {
 	client, root, list := surfaceClient(t, Surface{Mode: SurfaceUnified})
 	tools := list()
 	for name := range tools {
-		if strings.Contains(name, "/") {
+		if strings.Contains(name, "__") || strings.Contains(name, "/") {
 			t.Fatal("prefixed tool listed in unified mode", name)
 		}
 	}
-	for _, name := range []string{"devices.list", "tools.search", "tools.call", "session.set_defaults", "fs.read", "exec.run", "pty.open", "sys.info"} {
+	for _, name := range []string{"devices_list", "tools_search", "tools_call", "session_set_defaults", "fs_read", "exec_run", "pty_open", "sys_info"} {
 		if tools[name] == nil {
 			t.Fatal("missing", name)
 		}
 	}
-	for _, name := range []string{"backend.acquire", "computer.act"} {
+	for _, name := range []string{"backend_acquire", "computer_act"} {
 		if tools[name] != nil {
 			t.Fatal("non-listed group present", name)
 		}
 	}
-	props, _ := tools["fs.read"]["properties"].(map[string]any)
+	props, _ := tools["fs_read"]["properties"].(map[string]any)
 	if props["device"] == nil || props["path"] == nil {
-		t.Fatal("device argument not injected", tools["fs.read"])
+		t.Fatal("device argument not injected", tools["fs_read"])
 	}
-	if required, _ := tools["fs.read"]["required"].([]any); len(required) == 0 {
-		t.Fatal("fs.read lost its required list")
+	if required, _ := tools["fs_read"]["required"].([]any); len(required) == 0 {
+		t.Fatal("fs_read lost its required list")
 	} else {
 		for _, r := range required {
 			if r == "device" {
@@ -95,7 +95,7 @@ func Test_CTRGW08_UnifiedList(t *testing.T) {
 func Test_CTRGW08_CompactListsPinnedOnly(t *testing.T) {
 	_, _, list := surfaceClient(t, Surface{Mode: SurfaceCompact, PinnedTools: []string{"exec.run"}})
 	tools := list()
-	want := map[string]bool{"devices.list": true, "tools.search": true, "tools.call": true, "session.set_defaults": true, "exec.run": true}
+	want := map[string]bool{"devices_list": true, "tools_search": true, "tools_call": true, "session_set_defaults": true, "exec_run": true}
 	if len(tools) != len(want) {
 		t.Fatal(len(tools), tools)
 	}
@@ -164,7 +164,7 @@ func Test_CTRGW02_ToolsCallAndSearch(t *testing.T) {
 // conformance: CTR-GW-08
 func Test_CTRGW08_FullModeIgnoresDeviceArgument(t *testing.T) {
 	client, _, list := surfaceClient(t, Surface{})
-	if list()["local/fs.read"] == nil {
+	if list()["local__fs_read"] == nil {
 		t.Fatal("full list changed")
 	}
 	// Without a default device an unprefixed name fails as before; device is not special in full mode.
@@ -190,17 +190,17 @@ func Test_CTRGW08_SurfaceQueryOverridesPerSession(t *testing.T) {
 		}
 		return set
 	}
-	if full := names(server.URL + "/mcp"); !full["local/fs.read"] || full["fs.read"] {
+	if full := names(server.URL + "/mcp"); !full["local__fs_read"] || full["fs_read"] {
 		t.Fatal("default session is not full", full)
 	}
-	if unified := names(server.URL + "/mcp?surface=unified"); unified["local/fs.read"] || !unified["fs.read"] {
+	if unified := names(server.URL + "/mcp?surface=unified"); unified["local__fs_read"] || !unified["fs_read"] {
 		t.Fatal("unified override ignored", unified)
 	}
 	if compact := names(server.URL + "/mcp?surface=compact"); len(compact) != 4 {
 		t.Fatal("compact override ignored", compact)
 	}
 	// The gateway-wide setting is untouched by the override.
-	if full := names(server.URL + "/mcp"); !full["local/fs.read"] {
+	if full := names(server.URL + "/mcp"); !full["local__fs_read"] {
 		t.Fatal("override leaked into another session")
 	}
 	resp, err := http.Post(server.URL+"/mcp?surface=bogus", "application/json", strings.NewReader("{}"))

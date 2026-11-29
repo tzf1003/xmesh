@@ -40,7 +40,7 @@ agent:
       favorite: true
 ```
 
-Allow the configured backend directory in `agent.cwd_policy`, grant the target backend in `agent.authz`, and grant the client the corresponding `backend:<device>:ui` scope. Local Gateway clients see `local/ui.run`; remote clients see `<device>/ui.run`. `shutdown_timeout` and `process_cleanup` require the xmesh version delivered with this package. Existing backends retain their previous lifecycle settings.
+Allow the configured backend directory in `agent.cwd_policy`, grant the target backend in `agent.authz`, and grant the client the corresponding `backend:<device>:ui` scope. Local Gateway clients see `local__ui_run`; remote clients see `<device>__ui_run` (calling `ui.run` or `device/ui.run` remains supported via backward compatibility). `shutdown_timeout` and `process_cleanup` require the xmesh version delivered with this package. Existing backends retain their previous lifecycle settings.
 
 Use a dedicated test account and compatible xmesh isolation policy. The backend inherits the node's filtered environment and OS permissions. A session worker is a process/resource boundary; enabling scripts grants trusted JavaScript execution with the node account's permissions. Register environments with different access policies as separate backend names and scope them independently.
 

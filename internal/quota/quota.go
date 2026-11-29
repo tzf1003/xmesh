@@ -39,7 +39,11 @@ func (l *Limiter) SetLimits(hourly, concurrent int, duration time.Duration) {
 // caller would see a timeout shorter than the one they asked for. fallback is
 // the timeout used when the call names none; zero means the executor decides.
 func (l *Limiter) CheckExecTimeout(tool string, args json.RawMessage, fallback time.Duration) error {
-	if tool != "exec.run" && !strings.HasSuffix(tool, "/exec.run") {
+	local := tool[strings.LastIndex(tool, "/")+1:]
+	if _, rest, ok := strings.Cut(local, "__"); ok {
+		local = rest
+	}
+	if local != "exec_run" && local != "exec.run" {
 		return nil
 	}
 	l.mu.Lock()

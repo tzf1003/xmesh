@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"strings"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
 )
 
 // callerPart makes a session id usable as the second half of a caller id.
@@ -50,9 +50,13 @@ func (v *view) auditIdentity(tool, upstream string) (device, caller string) {
 	g := v.g
 	device = g.opts.NodeName
 	caller = g.nodeID() + "/" + callerPart(upstream)
-	prefix, _, ok := strings.Cut(tool, "/")
-	if !ok || prefix == "" {
-		return device, caller
+	prefix, _, err := v.splitTarget(tool)
+	if err != nil || prefix == "" {
+		if p, _, ok := mcpmux.SplitDevicePrefix(tool); ok && p != "" {
+			prefix = p
+		} else {
+			return device, caller
+		}
 	}
 	device = prefix
 	name := prefix

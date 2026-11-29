@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
 	"github.com/tzf1003/xmesh/internal/control"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
 )
 
 type tokenTransport struct{ token string }
@@ -51,7 +52,7 @@ func Probe(ctx context.Context, p *Plan) error {
 	if e != nil || len(tools.Tools) == 0 {
 		return fmt.Errorf("MCP tools unavailable")
 	}
-	r, e := s.CallTool(ctx, &mcp.CallToolParams{Name: "local/sys.info", Arguments: map[string]any{}})
+	r, e := s.CallTool(ctx, &mcp.CallToolParams{Name: "local__sys_info", Arguments: map[string]any{}})
 	if e != nil {
 		return e
 	}
@@ -98,7 +99,7 @@ func ClientEvidence(ctx context.Context, p *Plan, j *Job) (bool, error) {
 			if peer.Self || !peer.Online {
 				continue
 			}
-			result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: peer.Name + "/sys.info", Arguments: map[string]any{}})
+			result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: mcpmux.FormatExposedName(peer.Name, "__", "sys_info", mcpmux.MaxExposedToolNameLen), Arguments: map[string]any{}})
 			if err == nil && validSystemInfo(result, peer.Name) {
 				return true, nil
 			}

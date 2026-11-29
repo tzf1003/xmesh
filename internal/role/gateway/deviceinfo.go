@@ -116,7 +116,12 @@ func (g *Gateway) sysInfo(ctx context.Context, peer mesh.Peer) error {
 		return err
 	}
 	defer func() { _ = bridge.Close() }()
-	out, err := bridge.Call(ctx, "sys.info", map[string]any{}, mcpmux.Progress{})
+	out, err := bridge.Call(ctx, "sys_info", map[string]any{}, mcpmux.Progress{})
+	if err != nil {
+		if _, answered := mcpmux.ProtocolError(err); answered {
+			out, err = bridge.Call(ctx, "sys.info", map[string]any{}, mcpmux.Progress{})
+		}
+	}
 	if err != nil {
 		return err
 	}

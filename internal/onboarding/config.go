@@ -129,7 +129,7 @@ func configText(in Input, dir, listen string) (string, error) {
 	}
 	tools := []string{"*"}
 	if in.Permission == "readonly" {
-		tools = []string{"sys.info", "fs.read", "fs.list", "fs.stat", "fs.glob", "fs.grep", "fs.sha256", "fs.download"}
+		tools = []string{"sys_info", "fs_read", "fs_list", "fs_stat", "fs_glob", "fs_grep", "fs_sha256", "fs_download"}
 	}
 	grant := map[string]any{"tools": tools, "backends": []string{}}
 	if in.Permission == "development" {

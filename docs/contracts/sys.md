@@ -2,7 +2,7 @@
 
 ## CTR-SYS-01
 
-工具名：`sys.info`。无参数。任何通过授权的调用方都可以调用。它不占用 exec 槽，不占用 PTY，不读取工作区文件内容。
+工具名：`sys_info`。无参数。任何通过授权的调用方都可以调用。它不占用 exec 槽，不占用 PTY，不读取工作区文件内容。
 
 ### 结果
 
@@ -65,7 +65,7 @@
 
 ### 错误
 
-只返回 `unauthorized`、`unauthenticated`、`internal`。`sys.info` 不因某个后端崩溃而失败；崩溃反映在 `state` 里。
+只返回 `unauthorized`、`unauthenticated`、`internal`。`sys_info` 不因某个后端崩溃而失败；崩溃反映在 `state` 里。
 
 ### 可见性
 

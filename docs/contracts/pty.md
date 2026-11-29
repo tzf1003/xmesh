@@ -21,7 +21,7 @@ idle 的定义：`lastIO` 距今超过 `idle_timeout`。`open`、`write`、`read
 
 ## CTR-PTY-02
 
-### pty.open
+### pty_open
 
 | 参数 | 要求 |
 | --- | --- |
@@ -38,15 +38,15 @@ idle 的定义：`lastIO` 距今超过 `idle_timeout`。`open`、`write`、`read
 
 `session_id` 由 Agent 生成，匹配 `p-[0-9a-z]{8,}`。调用方不得指定 id。
 
-### pty.write
+### pty_write
 
 参数：`session_id`、`data`（字符串）。仅 owner，且状态为 `active`。`data` 按 UTF-8 编码写入 PTY。单次最大 64 KiB，超过则 `invalid_args`，一次都不写。
 
 成功：`written`（字节数）。`orphaned` 或 `closed` 返回 `not_owner`。未知 id 返回 `session_not_found`。
 
-### pty.read
+### pty_read
 
-参数：`session_id`、`cursor`（默认 0）、`max_bytes`（默认 32768，最大 1 MiB）、`wait_ms`（默认 1000，最大 30000）。超过上限的 `max_bytes` / `wait_ms` 按上限钳制，不报错；负数 → `invalid_args`。这与 `exec.output` 的 `limit` 语义一致。
+参数：`session_id`、`cursor`（默认 0）、`max_bytes`（默认 32768，最大 1 MiB）、`wait_ms`（默认 1000，最大 30000）。超过上限的 `max_bytes` / `wait_ms` 按上限钳制，不报错；负数 → `invalid_args`。这与 `exec_output` 的 `limit` 语义一致。
 
 任何通过工具授权的调用方都可以读。不要求是 owner。
 
@@ -65,15 +65,15 @@ idle 的定义：`lastIO` 距今超过 `idle_timeout`。`open`、`write`、`read
 
 `wait_ms` 耗尽且没有新数据：`data` 为空字符串，`next_cursor` 等于请求的 cursor（若已被覆写，则等于现存最小偏移，且 `truncated` 为 true），`eof` 为 false。
 
-### pty.resize
+### pty_resize
 
 参数：`session_id`、`cols`、`rows`。仅 `active` 的 owner。成功返回同样的 `cols` 与 `rows`。Windows 与 Unix 都要调用平台的 resize API；失败返回 `internal`，不改变记录中的尺寸。
 
-### pty.signal
+### pty_signal
 
 参数：`session_id`、`signal`（`INT`、`TERM`、`KILL`）。仅 `active` 的 owner。Windows 映射见 [CON-IMPL-04](../constraints/implementation.md#con-impl-04)。成功：`sent: true`。信号不保证进程已经退出；退出由随后的 `read` 看到 `eof`，或 `list` 看到 `closed`。
 
-### pty.transfer
+### pty_transfer
 
 参数：`session_id`、`to_caller`。
 
@@ -82,13 +82,13 @@ idle 的定义：`lastIO` 距今超过 `idle_timeout`。`open`、`write`、`read
 
 `to_caller` 的校验见 [CTR-ID-01](identity.md#ctr-id-01)。成功返回 `owner` 与 `state`。
 
-### pty.close
+### pty_close
 
 仅 `active` 的 owner。执行 [CTR-PTY-01](#ctr-pty-01) 的关闭顺序。成功返回 `state: closed`。重复 close 在保留期内返回当前 `closed` 状态，不算错误。`released` 之后返回 `session_not_found`。
 
-### pty.list
+### pty_list
 
-无参数。返回调用方有权看到的会话。授权规则与 `pty.read` 相同：能读终端的 tag 能看到列表。每项：
+无参数。返回调用方有权看到的会话。授权规则与 `pty_read` 相同：能读终端的 tag 能看到列表。每项：
 
 | 字段 | 含义 |
 | --- | --- |
@@ -103,4 +103,4 @@ idle 的定义：`lastIO` 距今超过 `idle_timeout`。`open`、`write`、`read
 
 列表不包含环形缓冲里的文本。
 
-`pty.list` 顶层响应还包含 `caller_id`，值来自当前认证连接，用于客户端展示自己的身份并对孤儿会话请求 `pty.transfer`。会话列表的每项字段保持上述形状，服务端仍执行所有权和预算校验。
+`pty_list` 顶层响应还包含 `caller_id`，值来自当前认证连接，用于客户端展示自己的身份并对孤儿会话请求 `pty_transfer`。会话列表的每项字段保持上述形状，服务端仍执行所有权和预算校验。

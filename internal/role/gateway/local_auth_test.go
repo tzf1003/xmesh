@@ -128,13 +128,13 @@ func Test_PATGatewayScopesAndSessionBinding(t *testing.T) {
 	}
 	found, foundDownload := false, false
 	for _, tool := range list.Tools {
-		if tool.Name == "local/fs.read" {
+		if tool.Name == "local__fs_read" {
 			found = true
 		}
-		if tool.Name == "local/fs.download" {
+		if tool.Name == "local__fs_download" {
 			foundDownload = true
 		}
-		if strings.HasSuffix(tool.Name, "fs.write") || strings.HasSuffix(tool.Name, "fs.upload") || strings.Contains(tool.Name, "pty.") {
+		if strings.HasSuffix(tool.Name, "fs_write") || strings.HasSuffix(tool.Name, "fs_upload") || strings.Contains(tool.Name, "pty_") {
 			t.Fatal("scope catalog", tool.Name)
 		}
 	}

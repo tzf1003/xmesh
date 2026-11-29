@@ -3,7 +3,7 @@
   "event": "task_complete",
   "caller": "node-abc/s7f",
   "device": "win-dev-01",
-  "tool": "delegate.run",
+  "tool": "delegate_run",
   "args_digest": {
     "runner": "claude",
     "resolved_path": "C:\\Users\\x\\repos\\foo",

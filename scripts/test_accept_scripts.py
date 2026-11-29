@@ -192,13 +192,13 @@ class FakeIngress(http.server.BaseHTTPRequestHandler):
         if method == "tools/call":
             name = params["name"]
             with FakeIngress.lock:
-                if name.endswith("/pty.open") and len(FakeIngress.opened) < FakeIngress.limit:
+                if (name.endswith("__pty_open") or name.endswith("/pty.open")) and len(FakeIngress.opened) < FakeIngress.limit:
                     sid = "p-%08d" % len(FakeIngress.opened)
                     FakeIngress.opened.append(sid)
                     result = {"structuredContent": {"session_id": sid}}
-                elif name.endswith("/pty.open"):
+                elif name.endswith("__pty_open") or name.endswith("/pty.open"):
                     result = {"isError": True, "structuredContent": {"error": "policy_denied", "rule": "quota.exceeded"}}
-                elif name.endswith("/pty.list"):
+                elif name.endswith("__pty_list") or name.endswith("/pty.list"):
                     result = {"structuredContent": {"sessions": [{"id": s, "state": "active"} for s in FakeIngress.opened]}}
                 else:
                     result = {"structuredContent": {"state": "closed"}}
@@ -231,7 +231,7 @@ class PtyBudget(unittest.TestCase):
     def test_session_reports_tool_errors_without_raising(self):
         endpoint = accept_net.Endpoint(self.serve(0))
         session = accept_net.Session(endpoint, "token-1")
-        ok, content = session.call("home/pty.open", {"cols": 80, "rows": 24})
+        ok, content = session.call("home__pty_open", {"cols": 80, "rows": 24})
         self.assertFalse(ok)
         self.assertEqual(accept_pty_budget.classify(ok, content), "quota.exceeded")
         session.close()
@@ -243,7 +243,7 @@ class PtyBudget(unittest.TestCase):
         outcomes = accept_pty_budget.burst(endpoints, tokens, "home", 10)
         names = [outcome[0] for outcome in outcomes]
         self.assertEqual((names.count("opened"), names.count("quota.exceeded")), (3, 7))
-        ok, listing = outcomes[0][1].call("home/pty.list")
+        ok, listing = outcomes[0][1].call("home__pty_list")
         ours = {outcome[2] for outcome in outcomes if outcome[2]}
         live = len([row for row in listing["sessions"] if row["id"] in ours])
         self.assertEqual(accept_pty_budget.verdict_limit(outcomes, 3, live), [])

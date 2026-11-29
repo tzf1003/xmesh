@@ -4,8 +4,9 @@ export type ExecutionCategory = "command" | "file" | "terminal" | "desktop" | "u
 export interface ExecutionRow { id:string; tool:string; category:ExecutionCategory; device:string; caller:string; client:string; status:ExecutionStatus; time?:string; duration?:number; layer?:string; target?:string; execution?:ToolExecution; audit?:AuditEvent; fields?:[string,string][] }
 export function executionCategory(tool:string, event?:string):ExecutionCategory {
  if (event && !["tool_call","tool_task","task_complete","task_untracked","authz_deny"].includes(event) && !event.startsWith("pty_")) return "system";
- const local=tool.slice(tool.lastIndexOf("/")+1);
- if(local.startsWith("exec."))return "command";if(local.startsWith("fs."))return "file";if(local.startsWith("pty."))return "terminal";if(local.startsWith("computer."))return "desktop";if(local.startsWith("ui."))return "ui";return "backend";
+ const stripped=tool.includes("__")?tool.slice(tool.indexOf("__")+2):tool.slice(tool.lastIndexOf("/")+1);
+ const local=stripped.replace(".","_");
+ if(local.startsWith("exec_"))return "command";if(local.startsWith("fs_"))return "file";if(local.startsWith("pty_"))return "terminal";if(local.startsWith("computer_"))return "desktop";if(local.startsWith("ui_"))return "ui";return "backend";
 }
 export function auditExecutionStatus(event:AuditEvent):ExecutionStatus {
  if(event.event==="authz_deny" || ["unauthorized","unauthenticated","policy_denied"].includes(event.error??""))return "denied";
@@ -21,7 +22,7 @@ export function auditRow(event:AuditEvent,index:number):ExecutionRow {
 }
 export function liveRows(sessions:SessionsResponse,hostname:string):ExecutionRow[]{
  if(sessions.executions!==undefined)return sessions.executions.map(e=>({id:e.id,tool:e.tool,category:executionCategory(e.tool),device:e.device,caller:e.caller,client:e.oauth_client??e.caller,status:e.state,time:e.started_at,layer:e.layer,target:e.run_id,execution:e}));
- return sessions.exec.map(e=>({id:e.id,tool:"exec.run",category:"command",device:hostname,caller:e.caller,client:e.oauth_client??e.caller,status:e.state,time:e.started_at,target:e.cmd}));
+ return sessions.exec.map(e=>({id:e.id,tool:"exec_run",category:"command",device:hostname,caller:e.caller,client:e.oauth_client??e.caller,status:e.state,time:e.started_at,target:e.cmd}));
 }
 export function resourceRows(s:SessionsResponse,hostname:string,computer?:ComputerState):ExecutionRow[]{
  return [...s.pty.map(p=>({id:p.id,tool:p.name||p.id,category:"terminal" as const,device:hostname,caller:p.owner,client:p.oauth_client??(p.owner||"—"),status:p.state as ExecutionStatus,time:p.created_at,target:p.cwd,fields:[["ID",p.id],["PID",String(p.pid)],["Size",`${p.cols} × ${p.rows}`],["Idle",`${p.idle_s}s`],["Directory",p.cwd]] as [string,string][]})),...s.leases.map(l=>({id:l.resource,tool:l.resource,category:"backend" as const,device:hostname,caller:l.owner,client:l.owner,status:"held" as const,target:l.resource,fields:[["Resource",l.resource],["Owner",l.owner],["Sequence",String(l.token)],["Expires",l.expires_at]] as [string,string][]})),...(computer?.sessions??[]).map(cs=>({id:cs.session_id,tool:"computer.session",category:"desktop" as const,device:hostname,caller:cs.owner,client:cs.owner,status:"active" as const,target:cs.mode,fields:[["ID",cs.session_id],["Mode",cs.mode],["Expires",cs.expires_at]] as [string,string][]}))];

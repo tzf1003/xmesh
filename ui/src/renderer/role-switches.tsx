@@ -74,7 +74,7 @@ export function RoleSwitches({ ctx }: { ctx: PageContext }): JSX.Element | null 
           const sessions = await getApi().getSessions();
           if (!sessions.ok) { ctx.toast(sessions.error.message, true); return; }
           const calls = (sessions.data as { executions?: {state:string;tool:string;layer:string}[] }).executions;
-          const roleCalls = calls?.filter(call => call.layer === (review.role === "agent" ? "agent" : "gateway") && !call.tool.endsWith("pty.read"));
+          const roleCalls = calls?.filter(call => call.layer === (review.role === "agent" ? "agent" : "gateway") && !call.tool.endsWith("pty_read") && !call.tool.endsWith("pty.read"));
           const unknown = roleCalls?.filter(call => call.state === "unknown").length ?? 0;
           if (unknown > 0 && unknownCount === 0) { setUnknownCount(unknown); return; }
           const count = roleCalls ? roleCalls.filter(call => call.state !== "unknown").length : sessions.data.exec.length;

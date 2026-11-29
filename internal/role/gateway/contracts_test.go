@@ -93,15 +93,15 @@ func Test_CTRGW02_03_ToolSchemas(t *testing.T) {
 		_ = json.Unmarshal(b, &out)
 		return out
 	}
-	if p, _ := schema("devices.list")["properties"].(map[string]any); len(p) != 0 {
-		t.Fatal("devices.list takes no parameters")
+	if p, _ := schema("devices_list")["properties"].(map[string]any); len(p) != 0 {
+		t.Fatal("devices_list takes no parameters")
 	}
-	search := schema("tools.search")
+	search := schema("tools_search")
 	props, _ := search["properties"].(map[string]any)
 	if props["device"] == nil || props["pattern"] == nil || props["group"] == nil || props["names"] == nil || props["detail"] == nil || search["required"] != nil {
 		t.Fatal(search)
 	}
-	defaults := schema("session.set_defaults")
+	defaults := schema("session_set_defaults")
 	props, _ = defaults["properties"].(map[string]any)
 	if props["device"] == nil || props["cwd"] == nil || props["env"] == nil || defaults["minProperties"] != float64(1) {
 		t.Fatal(defaults)
@@ -336,10 +336,10 @@ func Test_CTRAUD01_CallerIsAgentCallerID(t *testing.T) {
 			t.Fatal("oauth identity", row)
 		}
 	}
-	if rows[0]["device"] != "test-node" || rows[0]["tool"] != "devices.list" {
+	if rows[0]["device"] != "test-node" || rows[0]["tool"] != "devices_list" {
 		t.Fatal("gateway tool is attributed to this node", rows[0])
 	}
-	if rows[1]["device"] != "test-node" || rows[1]["tool"] != "test-node/sys.info" {
+	if rows[1]["device"] != "test-node" || rows[1]["tool"] != "test-node__sys_info" {
 		t.Fatal(rows[1])
 	}
 	if rows[0]["caller"] == rows[1]["caller"] {

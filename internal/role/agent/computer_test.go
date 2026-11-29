@@ -351,33 +351,33 @@ func TestComputerSchemasExposeSupportedActionsAndCoordinateRequirements(t *testi
 		tool, args string
 		valid      bool
 	}{
-		{"computer.open", `{"mode":"control","ttl_seconds":30}`, true},
-		{"computer.open", `{"mode":"control","interaction":"background","target_id":"window-one"}`, true},
-		{"computer.open", `{"mode":"control","interaction":"background"}`, false},
-		{"computer.open", `{"mode":"observe","interaction":"background"}`, false},
-		{"computer.open", `{"mode":"control","interaction":"foreground"}`, true},
-		{"computer.open", `{"mode":"control","interaction":"foreground","target_id":"window-one"}`, false},
-		{"computer.open", `{"mode":"control","interaction":"global"}`, false},
-		{"computer.open", `{"mode":"operator"}`, false},
-		{"computer.open", `{"mode":"observe","ttl_seconds":601}`, false},
-		{"computer.observe", `{"session_id":"s","desktop_epoch":"e","max_width":8193}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click","x":20,"y":30}]}`, true},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click","x":20,"y":30,"delta_y":10}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"move","x":20,"y":30,"clicks":2}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"scroll","x":20,"y":30}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"scroll","x":20,"y":30,"delta_y":0}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"scroll","x":20,"y":30,"delta_y":1}]}`, true},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"move","x":20,"y":30,"button":"left"}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click","x":20,"y":30,"duration_ms":10}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"drag","x":20,"y":30,"to_x":1,"to_y":1,"button":"right","duration_ms":10}]}`, true},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click"}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"drag","x":20,"y":30}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"key","keys":[]}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"shell"}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"wait"}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"wait","duration_ms":0}]}`, false},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"wait","duration_ms":1}]}`, true},
-		{"computer.act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"drag","x":0,"y":0,"to_x":1,"to_y":1,"duration_ms":0}]}`, true},
+		{"computer_open", `{"mode":"control","ttl_seconds":30}`, true},
+		{"computer_open", `{"mode":"control","interaction":"background","target_id":"window-one"}`, true},
+		{"computer_open", `{"mode":"control","interaction":"background"}`, false},
+		{"computer_open", `{"mode":"observe","interaction":"background"}`, false},
+		{"computer_open", `{"mode":"control","interaction":"foreground"}`, true},
+		{"computer_open", `{"mode":"control","interaction":"foreground","target_id":"window-one"}`, false},
+		{"computer_open", `{"mode":"control","interaction":"global"}`, false},
+		{"computer_open", `{"mode":"operator"}`, false},
+		{"computer_open", `{"mode":"observe","ttl_seconds":601}`, false},
+		{"computer_observe", `{"session_id":"s","desktop_epoch":"e","max_width":8193}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click","x":20,"y":30}]}`, true},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click","x":20,"y":30,"delta_y":10}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"move","x":20,"y":30,"clicks":2}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"scroll","x":20,"y":30}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"scroll","x":20,"y":30,"delta_y":0}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"scroll","x":20,"y":30,"delta_y":1}]}`, true},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"move","x":20,"y":30,"button":"left"}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click","x":20,"y":30,"duration_ms":10}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"drag","x":20,"y":30,"to_x":1,"to_y":1,"button":"right","duration_ms":10}]}`, true},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"click"}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"drag","x":20,"y":30}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"key","keys":[]}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"shell"}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"wait"}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"wait","duration_ms":0}]}`, false},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"wait","duration_ms":1}]}`, true},
+		{"computer_act", `{"session_id":"s","desktop_epoch":"e","lease_token":"1","action_id":"a","actions":[{"type":"drag","x":0,"y":0,"to_x":1,"to_y":1,"duration_ms":0}]}`, true},
 	} {
 		if err := specs[example.tool].validate(json.RawMessage(example.args)); (err == nil) != example.valid {
 			t.Fatal("computer contract validation", example.tool, example.args, err)
@@ -398,7 +398,7 @@ func TestComputerSchemasExposeSupportedActionsAndCoordinateRequirements(t *testi
 			t.Fatal("advertised computer schema", example.tool, example.args, err)
 		}
 	}
-	if description := specs["computer.act"].desc; !strings.Contains(description, "image pixel") || !strings.Contains(description, "unknown") {
+	if description := specs["computer_act"].desc; !strings.Contains(description, "image pixel") || !strings.Contains(description, "unknown") {
 		t.Fatal("Agent action guidance omits observation or uncertainty semantics", description)
 	}
 }

@@ -186,7 +186,7 @@
         "drain": { "$ref": "urn:xmesh:schema:control-drain:2#/$defs/DrainState" },
         "os": { "enum": ["windows", "darwin", "linux"] },
         "arch": { "type": "string", "minLength": 1 },
-        "hostname": { "$ref": "urn:xmesh:schema:control-common:2#/$defs/NodeName", "description": "配置的 node.name，与 sys.info 一致。" },
+        "hostname": { "$ref": "urn:xmesh:schema:control-common:2#/$defs/NodeName", "description": "配置的 node.name，与 sys_info 一致。" },
         "home": { "type": "string" },
         "roles": {
           "type": "array",
@@ -201,7 +201,7 @@
         "warnings": {
           "type": "array",
           "items": { "$ref": "urn:xmesh:schema:control-common:2#/$defs/Warning" },
-          "description": "与 sys.info 的唯一差别：元素是带稳定 code 的对象，不是字符串。"
+          "description": "与 sys_info 的唯一差别：元素是带稳定 code 的对象，不是字符串。"
         },
         "path_sep": { "enum": ["\\", "/"] },
         "shells": { "type": "array", "items": { "type": "string", "minLength": 1 } },

@@ -312,7 +312,7 @@ func (b *PTYBudget) call(ctx context.Context, v *view, target mesh.Peer, tool st
 	}
 	principal := "oauth:" + v.p.ClientID
 	increase := true
-	if tool == "pty.transfer" {
+	if tool == "pty.transfer" || tool == "pty_transfer" {
 		var id, to string
 		if json.Unmarshal(args["session_id"], &id) != nil || json.Unmarshal(args["to_caller"], &to) != nil {
 			return agent.Result(nil, toolerr.Args("session_id/to_caller")), nil

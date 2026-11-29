@@ -134,7 +134,7 @@ func (a *AgentDesktop) RefAct(ctx context.Context, r RefExecution) (ActionResult
 		res.Error = "stale_ref"
 		return res, nil
 	}
-	cmd, ok := adCatalogTable.commandForOp("computer.ref_act", r.Op)
+	cmd, ok := adCatalogTable.commandForOp("computer_ref_act", r.Op)
 	m := refPattern.FindStringSubmatch(r.Ref)
 	if !ok || m == nil || m[1] != r.SnapshotID {
 		res.Error = "invalid_args"
@@ -191,7 +191,7 @@ func (a *AgentDesktop) RefRead(ctx context.Context, r RefReadExecution) (RefRead
 	if err := validRefRead(r.SnapshotID, r.Ref, r.Op, r.Property); err != nil {
 		return RefReadResult{}, err
 	}
-	cmd, ok := adCatalogTable.commandForOp("computer.ref_read", r.Op)
+	cmd, ok := adCatalogTable.commandForOp("computer_ref_read", r.Op)
 	if !ok {
 		return RefReadResult{}, toolerr.Args("op")
 	}

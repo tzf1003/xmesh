@@ -65,7 +65,7 @@ test("the catalog has unique names, both descriptions, and no empty text", () =>
     assert.ok(t.zh.length > 0 && t.en.length > 0, t.name);
     assert.doesNotMatch(t.en, /[一-鿿]/, t.name);
   }
-  assert.ok(isBuiltinTool("exec.run"));
+  assert.ok(isBuiltinTool("exec_run"));
   assert.ok(!isBuiltinTool("exec"));
 });
 
@@ -236,9 +236,9 @@ test("read helpers: backend rows, disabled tools, granted tags by name and by pa
       docs: { transport: "stdio", command: ["npx", "srv"], policy: "shared", idle_timeout: "5m", favorite: true, cwd: "/x" },
       "fs-docs": { transport: "http", url: "http://localhost:9/mcp", policy: "per-caller" },
     },
-    disabled_tools: ["exec.run", "zz.future"],
+    disabled_tools: ["exec_run", "zz.future"],
     authz: {
-      "tag:ops": { backends: ["docs", "fs-*"], tools: ["fs.read"] },
+      "tag:ops": { backends: ["docs", "fs-*"], tools: ["fs_read"] },
       "tag:dev": { backends: ["docs"], tools: [] },
       "tag:none": { backends: ["other"], tools: [] },
     },
@@ -253,7 +253,7 @@ test("read helpers: backend rows, disabled tools, granted tags by name and by pa
     idleTimeout: "5m",
     favorite: true,
   });
-  assert.deepEqual(disabledTools(parsed), ["exec.run", "zz.future"]);
+  assert.deepEqual(disabledTools(parsed), ["exec_run", "zz.future"]);
   const rows = authzRows(parsed);
   assert.deepEqual(grantedTags(rows, "fs-docs"), ["tag:ops"]);
   assert.deepEqual(grantedTags(rows, "docs"), ["tag:ops", "tag:dev"]);
@@ -264,18 +264,18 @@ test("read helpers: backend rows, disabled tools, granted tags by name and by pa
 });
 
 test("orderTools puts the catalog first and keeps unknown names after it", () => {
-  assert.deepEqual(orderTools(["pty.open", "zz.future", "exec.run", "pty.open"]), ["exec.run", "pty.open", "zz.future"]);
+  assert.deepEqual(orderTools(["pty_open", "zz.future", "exec_run", "pty_open"]), ["exec_run", "pty_open", "zz.future"]);
 });
 
 test("toggling a built-in tool off writes the whole list; toggling the last one back on deletes the key", () => {
   const key = "/agent/disabled_tools";
-  assert.deepEqual(toolToggleEdits([], "exec.run", false), [{ path: key, value: ["exec.run"] }]);
-  assert.deepEqual(toolToggleEdits(["exec.run"], "exec.run", true), [{ path: key, delete: true }]);
-  assert.deepEqual(toolToggleEdits(["pty.open", "exec.run"], "exec.run", true), [{ path: key, value: ["pty.open"] }]);
-  assert.deepEqual(toolToggleEdits(["zz.future"], "exec.run", false), [{ path: key, value: ["exec.run", "zz.future"] }]);
+  assert.deepEqual(toolToggleEdits([], "exec_run", false), [{ path: key, value: ["exec_run"] }]);
+  assert.deepEqual(toolToggleEdits(["exec_run"], "exec_run", true), [{ path: key, delete: true }]);
+  assert.deepEqual(toolToggleEdits(["pty_open", "exec_run"], "exec_run", true), [{ path: key, value: ["pty_open"] }]);
+  assert.deepEqual(toolToggleEdits(["zz.future"], "exec_run", false), [{ path: key, value: ["exec_run", "zz.future"] }]);
   // Already in the requested state: nothing to write.
-  assert.deepEqual(toolToggleEdits(["exec.run"], "exec.run", false), []);
-  assert.deepEqual(toolToggleEdits([], "exec.run", true), []);
+  assert.deepEqual(toolToggleEdits(["exec_run"], "exec_run", false), []);
+  assert.deepEqual(toolToggleEdits([], "exec_run", true), []);
 });
 
 test("deleting a backend removes its exact name from every tag list in the same batch", () => {
@@ -283,7 +283,7 @@ test("deleting a backend removes its exact name from every tag list in the same 
     parsedWith({
       authz: {
         "tag:ops": { backends: ["docs", "fs-*"], tools: [] },
-        "tag:dev": { backends: ["git", "docs"], tools: ["fs.read"] },
+        "tag:dev": { backends: ["git", "docs"], tools: ["fs_read"] },
         "tag:none": { backends: ["git"], tools: [] },
       },
     }),
@@ -342,14 +342,14 @@ test("granting without prune only adds: existing grants stay", () => {
 test("tag form: tools in catalog order, extra patterns appended once, backends checked first", () => {
   const form: AuthzForm = {
     tag: "tag:ops",
-    builtin: ["fs.write", "fs.read"],
-    extraTools: "fs.*\n  \nfs.*",
+    builtin: ["fs_write", "fs_read"],
+    extraTools: "fs_*\n  \nfs_*",
     backends: ["docs"],
     extraBackends: "fs-*",
   };
   const r = checkAuthzForm(form, []);
   assert.ok(r.ok);
-  assert.deepEqual(r.tools, ["fs.read", "fs.write", "fs.*"]);
+  assert.deepEqual(r.tools, ["fs_read", "fs_write", "fs_*"]);
   assert.deepEqual(r.backends, ["docs", "fs-*"]);
 });
 
@@ -367,7 +367,7 @@ test("tag form problems: the key rule, duplicates (not against itself), and spac
 });
 
 test("saving a tag writes its whole value; renaming also removes the old key; deleting removes the key", () => {
-  assert.deepEqual(authzSaveEdits(undefined, "tag:ops", ["fs.read"], []), [{ path: "/agent/authz/tag:ops", value: { backends: [], tools: ["fs.read"] } }]);
+  assert.deepEqual(authzSaveEdits(undefined, "tag:ops", ["fs_read"], []), [{ path: "/agent/authz/tag:ops", value: { backends: [], tools: ["fs_read"] } }]);
   assert.deepEqual(authzSaveEdits("tag:old", "tag:new", [], ["git"]), [
     { path: "/agent/authz/tag:old", delete: true },
     { path: "/agent/authz/tag:new", value: { backends: ["git"], tools: [] } },

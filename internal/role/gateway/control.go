@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/role/agent"
 	"github.com/tzf1003/xmesh/internal/toolerr"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -17,21 +17,21 @@ func controlTools() []*mcp.Tool {
 	nullable := func(kind string) []string { return []string{kind, "null"} }
 	return []*mcp.Tool{
 		{
-			Name:        "devices.list",
+			Name:        "devices_list",
 			Description: "列出网络中的设备：id（节点名，也是其他工具的前缀）、os、online、tags、backends 与 load（终端和 exec 占用）。无参数。离线设备最多保留 24 小时，online 为 false；从未成功读取过信息的新设备带 stale: true。需要 devices:read。",
 			InputSchema: map[string]any{"type": "object", "additionalProperties": false},
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		},
 		{
-			Name:        "tools.search",
-			Description: "查找工具并按需取得 schema。device 给定时只在该设备的完整工具表里找（含默认 tools/list 没有列出的工具），返回带前缀的 name；device 省略时在所有在线、有权限的设备上找，按工具与 schema 去重，返回 tool、description、schema_id 与 devices。pattern 为大小写不敏感的子串（* 为全部），group 按组筛选（如 fs、browser），names 按精确名取，三者至少给一个。detail 为 brief（不含 inputSchema）或 schema；省略 device 时缺省 brief。找到后用 tools.call 调用。需要 devices:read。",
+			Name:        "tools_search",
+			Description: "查找工具并按需取得 schema。device 给定时只在该设备的完整工具表里找（含默认 tools/list 没有列出的工具），返回带前缀的 name；device 省略时在所有在线、有权限的设备上找，按工具与 schema 去重，返回 tool、description、schema_id 与 devices。pattern 为大小写不敏感的子串（* 为全部），group 按组筛选（如 fs、browser），names 按精确名取，三者至少给一个。detail 为 brief（不含 inputSchema）或 schema；省略 device 时缺省 brief。找到后用 tools_call 调用。需要 devices:read。",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
 				"properties": map[string]any{
 					"device":  map[string]any{"type": "string", "description": "节点名，或 local（本机）；省略表示所有在线设备。"},
 					"pattern": map[string]any{"type": "string", "description": "大小写不敏感的子串，不是正则；匹配工具名与描述。传 * 列出全部工具。"},
-					"group":   map[string]any{"type": "string", "description": "工具组，即工具名第一个 . 之前的部分，如 fs、computer、browser。"},
+					"group":   map[string]any{"type": "string", "description": "工具组，即工具名第一个 _ 之前的部分，如 fs、computer、browser。"},
 					"names":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "精确的工具名，带或不带设备前缀均可。"},
 					"detail":  map[string]any{"enum": []string{"brief", "schema"}, "description": "brief 只返回名字与说明；schema 同时返回 inputSchema。"},
 				},
@@ -39,22 +39,22 @@ func controlTools() []*mcp.Tool {
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		},
 		{
-			Name:        "tools.call",
-			Description: "调用任意设备上的工具，语义与直接调用该工具完全一致，结果原样返回。用于没有列在 tools/list 里的工具：先用 tools.search 取得名字和 schema。device 省略时用 session.set_defaults 设置的默认设备。参数错误时返回里会带该工具的 inputSchema。",
+			Name:        "tools_call",
+			Description: "调用任意设备上的工具，语义与直接调用该工具完全一致，结果原样返回。用于没有列在 tools/list 里的工具：先用 tools_search 取得名字和 schema。device 省略时用 session_set_defaults 设置的默认设备。参数错误时返回里会带该工具的 inputSchema。",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
 				"required":             []string{"tool"},
 				"properties": map[string]any{
 					"device":    map[string]any{"type": "string", "description": "目标设备名；省略则用默认设备。"},
-					"tool":      map[string]any{"type": "string", "description": "工具名，如 browser.open；也可写成 设备/工具。"},
+					"tool":      map[string]any{"type": "string", "description": "工具名，如 fs_read、browser_open；也可写成 设备__工具 或 设备/工具。"},
 					"arguments": map[string]any{"type": "object", "description": "传给该工具的参数，按它的 inputSchema 填写。"},
 				},
 			},
 		},
 		{
-			Name:        "session.set_defaults",
-			Description: "设置当前 MCP 连接的默认值，至少给出一项：device 让不带设备前缀的工具名走该设备；cwd 与 env 会补进带有这两个参数的内置工具（fs.*、exec.run、pty.open）的调用，调用方显式传入的值优先，后端工具不受影响。传 null 清除该项，未提交的项保持不变。cwd 只在目标设备上校验。只影响当前连接。",
+			Name:        "session_set_defaults",
+			Description: "设置当前 MCP 连接的默认值，至少给出一项：device 让不带设备前缀的工具名走该设备；cwd 与 env 会补进带有这两个参数的内置工具（fs_*、exec_run、pty_open）的调用，调用方显式传入的值优先，后端工具不受影响。传 null 清除该项，未提交的项保持不变。cwd 只在目标设备上校验。只影响当前连接。",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
@@ -80,8 +80,8 @@ func (v *view) control(ctx context.Context, name string, raw json.RawMessage) *m
 		}
 	}
 	devices, _ := v.g.snapshot()
-	switch name {
-	case "devices.list":
+	switch mcpmux.CanonicalToolBase(name) {
+	case "devices_list":
 		rows := []map[string]any{}
 		keys := []string{}
 		for name := range devices {
@@ -145,12 +145,12 @@ func (v *view) control(ctx context.Context, name string, raw json.RawMessage) *m
 			rows = append(rows, row)
 		}
 		return agent.Result(map[string]any{"devices": rows}, nil)
-	case "tools.search":
+	case "tools_search":
 		return v.search(ctx, devices, args)
-	case "tools.call":
-		// tools.call is rewritten to its target before dispatch; reaching here means it was not.
+	case "tools_call":
+		// tools_call is rewritten to its target before dispatch; reaching here means it was not.
 		return agent.Result(nil, toolerr.Args("tool"))
-	case "session.set_defaults":
+	case "session_set_defaults":
 		if len(args) == 0 {
 			return agent.Result(nil, toolerr.Args("arguments"))
 		}
@@ -231,14 +231,47 @@ func (v *view) search(ctx context.Context, devices map[string]device, args map[s
 	if pattern == "" && group == "" && len(names) == 0 {
 		return agent.Result(nil, toolerr.Args("pattern"))
 	}
-	match := func(full, tool, description string) bool {
+	matchName := func(prefix, exposed, tool string) bool {
+		if len(names) == 0 {
+			return true
+		}
+		canonTool := mcpmux.CanonicalToolBase(tool)
+		slashFull := ""
+		if prefix != "" {
+			slashFull = prefix + "/" + tool
+		}
+		for _, want := range names {
+			if want == tool || want == exposed || (slashFull != "" && want == slashFull) {
+				return true
+			}
+			if wPrefix, wTool, ok := mcpmux.SplitDevicePrefix(want); ok {
+				if prefix != "" && wPrefix == prefix && (wTool == tool || mcpmux.CanonicalToolBase(wTool) == canonTool) {
+					return true
+				}
+				continue
+			}
+			if mcpmux.CanonicalToolBase(want) == canonTool {
+				return true
+			}
+		}
+		return false
+	}
+	match := func(prefix, exposed, tool, description string) bool {
 		if group != "" && toolGroup(tool) != group {
 			return false
 		}
-		if len(names) > 0 && !slices.Contains(names, tool) && !slices.Contains(names, full) {
+		if !matchName(prefix, exposed, tool) {
 			return false
 		}
-		return pattern == "" || pattern == "*" || strings.Contains(strings.ToLower(full+" "+description), strings.ToLower(pattern))
+		if pattern == "" || pattern == "*" {
+			return true
+		}
+		needle := strings.ToLower(pattern)
+		needleAlt := strings.ReplaceAll(strings.ReplaceAll(needle, "/", "__"), ".", "_")
+		haystack := strings.ToLower(exposed + " " + tool)
+		return strings.Contains(strings.ToLower(exposed+" "+tool+" "+description), needle) ||
+			(prefix != "" && strings.Contains(strings.ToLower(prefix+"/"+tool+" "+description), needle)) ||
+			strings.Contains(haystack, needleAlt)
 	}
 	if device != "" {
 		if device == "local" && !v.g.opts.Ingress {
@@ -253,16 +286,21 @@ func (v *view) search(ctx context.Context, devices map[string]device, args map[s
 		defer v.mu.Unlock()
 		rows := []map[string]any{}
 		truncated := false
+		prefix := v.g.prefix(device)
 		if d := v.down[device]; d != nil {
 			for _, tool := range d.tools {
 				if !v.allowed(device, tool.Name, "") {
 					continue
 				}
-				full := v.g.prefix(device) + "/" + tool.Name
-				if !match(full, tool.Name, tool.Description) {
+				full := prefix + "/" + tool.Name
+				exposed := v.fullToExposed[full]
+				if exposed == "" {
+					exposed = mcpmux.FormatExposedName(prefix, mcpmux.DeviceSeparator, tool.Name, mcpmux.MaxExposedToolNameLen)
+				}
+				if !match(prefix, exposed, tool.Name, tool.Description) {
 					continue
 				}
-				row := map[string]any{"name": full, "description": tool.Description}
+				row := map[string]any{"name": exposed, "description": tool.Description}
 				if tool.InputSchema != nil && detail != "brief" {
 					row["inputSchema"] = tool.InputSchema
 				}
@@ -300,7 +338,7 @@ func (v *view) search(ctx context.Context, devices map[string]device, args map[s
 		sort.Strings(ids)
 		for _, id := range ids {
 			c := catalog[name][id]
-			if !match(name, name, c.tool.Description) {
+			if !match("", name, name, c.tool.Description) {
 				continue
 			}
 			if len(rows) >= limit {
@@ -308,7 +346,8 @@ func (v *view) search(ctx context.Context, devices map[string]device, args map[s
 				break
 			}
 			sort.Strings(c.devices)
-			row := map[string]any{"tool": name, "description": c.tool.Description, "schema_id": id, "devices": c.devices}
+			exposed := mcpmux.FormatExposedName("", "", name, mcpmux.MaxExposedToolNameLen)
+			row := map[string]any{"tool": exposed, "description": c.tool.Description, "schema_id": id, "devices": c.devices}
 			if detail == "schema" && c.tool.InputSchema != nil {
 				row["inputSchema"] = c.tool.InputSchema
 			}

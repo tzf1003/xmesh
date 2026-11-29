@@ -78,7 +78,7 @@ def live_daemons(names):
 
 
 def tool(session, name, arguments=None):
-    return session.request("tools/call", {"name": "local/browser." + name, "arguments": arguments or {}})
+    return session.request("tools/call", {"name": "local__browser_" + name, "arguments": arguments or {}})
 
 
 def text_of(result):
@@ -142,12 +142,12 @@ def main():
                 bob = MCP(gateway, tokens["bob"])
                 names = lambda s: {t["name"] for t in s.request("tools/list", {})["tools"]}
                 deadline = time.monotonic() + 30
-                while "local/browser.agent_browser_open" not in names(alice):
+                while "local__browser_agent_browser_open" not in names(alice):
                     if time.monotonic() >= deadline:
                         log.seek(0)
                         raise AssertionError("browser tools never appeared: %s\n%s" % (sorted(names(alice)), log.read()[-3000:]))
                     time.sleep(0.3)
-                assert "local/browser.agent_browser_snapshot" in names(bob)
+                assert "local__browser_agent_browser_snapshot" in names(bob)
 
                 # Open pages for two callers in turn; each must see only its own page.
                 for who, session in (("a", alice), ("b", bob)):
@@ -175,7 +175,7 @@ def main():
                 assert outside.get("isError") and "allowed domains" in text_of(outside), outside
                 denied = tool(alice, "agent_browser_eval", {"script": "1+1"})
                 assert denied.get("isError") and "denied by policy" in text_of(denied), denied
-                assert "local/browser.agent_browser_download" not in names(alice)
+                assert "local__browser_agent_browser_download" not in names(alice)
 
                 seen_namespaces = namespaces() - before
                 assert len(seen_namespaces) == 2, ("expected one namespace per caller", seen_namespaces)

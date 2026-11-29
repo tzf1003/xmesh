@@ -8,8 +8,8 @@ function api(desktop: FakeComputer, before?: (tool: string) => void): Playground
   return (async (request) => {
     assert.equal(request.instance, "node-a");
     if (request.op !== "call") return { ok: true, data: { cancelled: true } };
-    assert.ok(request.name.startsWith("local/computer."));
-    const tool = request.name.slice("local/computer.".length);
+    assert.ok(request.name.startsWith("local__computer_"));
+    const tool = request.name.slice("local__computer_".length);
     before?.(tool);
     return { ok: true, data: { result: desktop.call(tool, request.arguments), durationMs: 1 } };
   }) as PlaygroundApi;
@@ -40,7 +40,7 @@ test("preview credentials must grant observation of the selected device and stay
     return transport(request);
   }) as PlaygroundApi;
   await observeDesktop(selected, "node-a", "local", "", new AbortController().signal, "watch");
-  assert.deepEqual(names, ["local/computer.info", "local/computer.open", "local/computer.observe", "local/computer.close"]);
+  assert.deepEqual(names, ["local__computer_info", "local__computer_open", "local__computer_observe", "local__computer_close"]);
   assert.equal(desktop.sessions.size, 0);
 });
 

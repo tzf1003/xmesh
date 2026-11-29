@@ -108,8 +108,8 @@ test("overview: device calls arrive over the event stream", async () => {
   const page = await open();
   await page.locator(".graph-node.self").click();
   await page.getByTestId("inspector-tab-calls").click();
-  h.kernel.emit("call", { tool: "exec.run", device: "win-dev-01", caller: "claude", oauth_client: null, status: "ok", error: null, duration_ms: 842 });
-  const call = page.getByTestId("inspector-call").filter({ hasText: "exec.run" });
+  h.kernel.emit("call", { tool: "exec_run", device: "win-dev-01", caller: "claude", oauth_client: null, status: "ok", error: null, duration_ms: 842 });
+  const call = page.getByTestId("inspector-call").filter({ hasText: "exec_run" });
   await expect(call).toContainText("842");
   await expect(call.locator(".inspector-call-direction")).toHaveText("执行");
 });
@@ -156,7 +156,7 @@ test("devices: pairing is available on a tailnet node", async () => {
 test("sessions: the busy fixture shows ptys and executions", async () => {
   const page = await open({}, "sessions");
   await expect(page.getByTestId("exec-table")).toBeVisible();
-  await expect(page.getByTestId("exec-table")).toContainText("exec.run");
+  await expect(page.getByTestId("exec-table")).toContainText("exec_run");
   await page.getByTestId("sessions-tab-resources").click();
   const terminal = h.kernel.panel.sessions.pty[0]!;
   await expect(page.getByTestId("session-resources")).toContainText(terminal.name || terminal.id);
@@ -297,13 +297,13 @@ test("config: a stale etag offers the latest version; an invalid config lists di
 test("audit: events are listed and filters narrow them", async () => {
   const page = await open({}, "audit");
   await expect(page.getByTestId("audit-table")).toContainText("control.config.put");
-  await expect(page.getByTestId("audit-table")).toContainText("exec.run");
+  await expect(page.getByTestId("audit-table")).toContainText("exec_run");
 
   await page.getByTestId("execution-more-filters").click();
-  await page.getByTestId("audit-tool").fill("exec.run");
+  await page.getByTestId("audit-tool").fill("exec_run");
   await page.getByTestId("audit-search").click();
   await expect(page.getByTestId("audit-table")).not.toContainText("control.config.put");
-  await expect(page.getByTestId("audit-table")).toContainText("exec.run");
+  await expect(page.getByTestId("audit-table")).toContainText("exec_run");
 });
 
 test("pages for capabilities the kernel lacks say so and send no request", async () => {

@@ -35,7 +35,7 @@ var riskClasses = []string{riskObserve, riskPointer, riskKeyboard, riskText, ris
 
 // refTools are the tools whose catalog entries carry an op. Each op is one upstream command of its tool, and
 // the adapter runs that command only for the op the caller named.
-var refTools = []string{"computer.ref_act", "computer.ref_read"}
+var refTools = []string{"computer_ref_act", "computer_ref_read"}
 
 // errUnmappedCommand refuses a command the catalog does not map. It is returned before the CLI runs.
 // Callers that issue actions treat it as unknown, the conservative outcome, though nothing was sent.
@@ -60,7 +60,7 @@ type adCatalog struct {
 
 var (
 	adCommandName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	adToolName    = regexp.MustCompile(`^computer\.[a-z_]+$`)
+	adToolName    = regexp.MustCompile(`^computer_[a-z_]+$`)
 )
 
 // parseADCatalog decodes and checks the catalog. Unknown keys are rejected so a misspelt field
@@ -157,15 +157,16 @@ func (c *adCatalog) commandForOp(tool, op string) (string, bool) {
 
 // requires returns the engine capabilities a tool needs before it is listed.
 func (c *adCatalog) requires(tool string) []string {
-	return c.ToolRequires[tool]
+	return c.ToolRequires[strings.ReplaceAll(tool, ".", "_")]
 }
 
 // MappedOps returns the ops that tool maps to, in catalog order. Only the refTools carry ops. The agent
 // package checks its schema enum against this list, so an op cannot be advertised without a command behind it.
 func MappedOps(tool string) []string {
+	norm := strings.ReplaceAll(tool, ".", "_")
 	var ops []string
 	for _, cmd := range adCatalogTable.Commands {
-		if cmd.Tool == tool && cmd.Op != "" {
+		if cmd.Tool == norm && cmd.Op != "" {
 			ops = append(ops, cmd.Op)
 		}
 	}

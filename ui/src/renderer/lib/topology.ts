@@ -47,7 +47,7 @@ export function callBelongsTo(call: CallEventData, peer: Peer, direction: CallDi
   return direction === "initiated" ? initiated : direction === "executed" ? executed : initiated || executed;
 }
 
-export const toolName = (tool: string): string => tool.slice(tool.lastIndexOf("/") + 1);
+export const toolName = (tool: string): string => tool.includes("__") ? tool.slice(tool.indexOf("__") + 2) : tool.slice(tool.lastIndexOf("/") + 1);
 
 export interface TopologyNode extends Point { id: string; width: number; height: number; peer?: Peer; region?: string }
 export interface TopologyEdge { id: string; from: string; to: string; kind: LinkKind; points: Point[]; path: string }

@@ -23,27 +23,27 @@ var adReadmeCommands = strings.Fields(`
 
 // adAdapterMapping is what the adapter invokes today: upstream command to xmesh tool.
 var adAdapterMapping = map[string]string{
-	"permissions":   "computer.info",
-	"list-displays": "computer.info",
-	"screenshot":    "computer.observe",
-	"snapshot":      "computer.snapshot",
-	"mouse-move":    "computer.act",
-	"mouse-click":   "computer.act",
-	"mouse-wheel":   "computer.act",
-	"drag":          "computer.act",
-	"press":         "computer.act",
-	"list-apps":     "computer.list_apps",
-	"list-windows":  "computer.list_windows",
+	"permissions":   "computer_info",
+	"list-displays": "computer_info",
+	"screenshot":    "computer_observe",
+	"snapshot":      "computer_snapshot",
+	"mouse-move":    "computer_act",
+	"mouse-click":   "computer_act",
+	"mouse-wheel":   "computer_act",
+	"drag":          "computer_act",
+	"press":         "computer_act",
+	"list-apps":     "computer_list_apps",
+	"list-windows":  "computer_list_windows",
 }
 
-// adRefOps is the op enum of computer.ref_act and the upstream command each op runs.
+// adRefOps is the op enum of computer_ref_act and the upstream command each op runs.
 var adRefOps = map[string]string{
 	"click": "click", "right_click": "right-click", "focus": "focus", "set_value": "set-value", "type": "type",
 	"clear": "clear", "select": "select", "toggle": "toggle", "check": "check", "uncheck": "uncheck",
 	"expand": "expand", "collapse": "collapse", "scroll": "scroll", "scroll_to": "scroll-to",
 }
 
-// adRefReadOps is the op enum of computer.ref_read and the upstream command each op runs.
+// adRefReadOps is the op enum of computer_ref_read and the upstream command each op runs.
 var adRefReadOps = map[string]string{"get": "get", "is": "is"}
 
 func TestCatalogListsEveryCommandOfTheUpstreamTableOnce(t *testing.T) {
@@ -70,23 +70,23 @@ func TestMappingsAreTheCallsTheAdapterMakes(t *testing.T) {
 		}
 	}
 	for op, command := range adRefOps {
-		got, ok := adCatalogTable.commandForOp("computer.ref_act", op)
+		got, ok := adCatalogTable.commandForOp("computer_ref_act", op)
 		if !ok || got != command {
 			t.Fatalf("ref op %s runs %q, want %q", op, got, command)
 		}
 	}
 	for op, command := range adRefReadOps {
-		got, ok := adCatalogTable.commandForOp("computer.ref_read", op)
+		got, ok := adCatalogTable.commandForOp("computer_ref_read", op)
 		if !ok || got != command {
 			t.Fatalf("ref read op %s runs %q, want %q", op, got, command)
 		}
 	}
-	if reads := MappedOps("computer.ref_read"); len(reads) != len(adRefReadOps) {
-		t.Fatalf("computer.ref_read maps %v, want %d ops", reads, len(adRefReadOps))
+	if reads := MappedOps("computer_ref_read"); len(reads) != len(adRefReadOps) {
+		t.Fatalf("computer_ref_read maps %v, want %d ops", reads, len(adRefReadOps))
 	}
-	ops := MappedOps("computer.ref_act")
+	ops := MappedOps("computer_ref_act")
 	if len(ops) != len(adRefOps) {
-		t.Fatalf("computer.ref_act maps %d ops, want %d: %v", len(ops), len(adRefOps), ops)
+		t.Fatalf("computer_ref_act maps %d ops, want %d: %v", len(ops), len(adRefOps), ops)
 	}
 	for _, op := range ops {
 		if _, ok := adRefOps[op]; !ok {
@@ -136,11 +136,11 @@ func TestCatalogRejectsMalformedEntries(t *testing.T) {
 		"unknown risk":            `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"root"}]}`,
 		"duplicate name":          `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe"},{"name":"x","risk":"observe"}]}`,
 		"malformed name":          `{"schema":1,"table_version":"1.0.2","commands":[{"name":"Mouse Click","risk":"pointer"}]}`,
-		"tool outside computer":   `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe","tool":"fs.read"}]}`,
-		"op on a non-ref tool":    `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe","tool":"computer.observe","op":"click"}]}`,
-		"ref tool without op":     `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"pointer","tool":"computer.ref_act"}]}`,
-		"read tool without op":    `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe","tool":"computer.ref_read"}]}`,
-		"empty requirement":       `{"schema":1,"table_version":"1.0.2","tool_requires":{"computer.snapshot":[]},"commands":[]}`,
+		"tool outside computer":   `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe","tool":"fs_read"}]}`,
+		"op on a non-ref tool":    `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe","tool":"computer_observe","op":"click"}]}`,
+		"ref tool without op":     `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"pointer","tool":"computer_ref_act"}]}`,
+		"read tool without op":    `{"schema":1,"table_version":"1.0.2","commands":[{"name":"x","risk":"observe","tool":"computer_ref_read"}]}`,
+		"empty requirement":       `{"schema":1,"table_version":"1.0.2","tool_requires":{"computer_snapshot":[]},"commands":[]}`,
 		"requirement on non-tool": `{"schema":1,"table_version":"1.0.2","tool_requires":{"snapshot":["refs"]},"commands":[]}`,
 	}
 	for name, raw := range cases {
@@ -227,7 +227,7 @@ func TestEveryCommandTheAdapterIssuesIsMapped(t *testing.T) {
 	if _, err = a.Snapshot(ctx, SnapshotQuery{App: "Notes", Skeleton: true}); err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range MappedOps("computer.ref_act") {
+	for _, op := range MappedOps("computer_ref_act") {
 		r := RefExecution{Epoch: info.Epoch, ActionID: "a-" + op, SnapshotID: "s1", Ref: "@s1:e1", Op: op}
 		switch op {
 		case "set_value", "type", "select":
@@ -239,7 +239,7 @@ func TestEveryCommandTheAdapterIssuesIsMapped(t *testing.T) {
 			t.Fatalf("ref op %s: %+v %v", op, res, err)
 		}
 	}
-	for _, op := range MappedOps("computer.ref_read") {
+	for _, op := range MappedOps("computer_ref_read") {
 		prop := map[string]string{"get": "title", "is": "visible"}[op]
 		if res, err := a.RefRead(ctx, RefReadExecution{SnapshotID: "s1", Ref: "@s1:e2", Op: op, Property: prop}); err != nil || res.Property != prop {
 			t.Fatalf("ref read op %s: %+v %v", op, res, err)

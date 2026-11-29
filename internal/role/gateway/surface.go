@@ -16,6 +16,85 @@ import (
 	"github.com/tzf1003/xmesh/internal/toolerr"
 )
 
+func (v *view) lookupExposedFull(name string) (string, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	full, ok := v.exposedToFull[name]
+	return full, ok
+}
+
+func (v *view) hasTarget(name string) bool {
+	if _, ok := v.lookupExposedFull(name); ok {
+		return true
+	}
+	return mcpmux.HasDevicePrefix(name)
+}
+
+func (v *view) splitTarget(name string) (string, string, error) {
+	if full, ok := v.lookupExposedFull(name); ok {
+		return mcpmux.Split(full, "/")
+	}
+	if strings.Contains(name, "/") {
+		return mcpmux.Split(name, "/")
+	}
+	return mcpmux.Split(name, mcpmux.DeviceSeparator)
+}
+
+func (v *view) resolveAgentToolLocked(deviceName, rawTool string) string {
+	d := v.down[deviceName]
+	if d == nil {
+		return rawTool
+	}
+	for _, t := range d.tools {
+		if t.Name == rawTool {
+			return rawTool
+		}
+	}
+	want := mcpmux.CanonicalToolBase(rawTool)
+	for _, t := range d.tools {
+		if mcpmux.CanonicalToolBase(t.Name) == want {
+			return t.Name
+		}
+	}
+	for _, t := range d.tools {
+		if mcpmux.FormatExposedName("", "", t.Name, mcpmux.MaxExposedToolNameLen) == rawTool {
+			return t.Name
+		}
+	}
+	return rawTool
+}
+
+func (v *view) resolveRegistered(prefix, rawTool string) (string, bool) {
+	deviceName := prefix
+	if prefix == "local" && !v.g.opts.Ingress {
+		deviceName = v.g.opts.LocalPeer.Name
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	agentTool := v.resolveAgentToolLocked(deviceName, rawTool)
+	full := prefix + "/" + agentTool
+	if exposed := v.fullToExposed[full]; exposed != "" {
+		return exposed, true
+	}
+	return "", false
+}
+
+func (v *view) resolveCallTarget(prefix, rawTool string) string {
+	if reg, ok := v.resolveRegistered(prefix, rawTool); ok {
+		return reg
+	}
+	return prefix + "/" + rawTool
+}
+
+func hasToolNamed(tools []*mcp.Tool, name string) bool {
+	for _, t := range tools {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Surface selects how tools/list presents the mesh's tools (docs/contracts/gateway.md CTR-GW-08).
 //
 //	full    every device's tools, prefixed by the device name (default)
@@ -68,16 +147,20 @@ func (g *Gateway) SetSurface(s Surface) {
 
 // gatewayTool reports whether name is one of the Gateway's own tools.
 func gatewayTool(name string) bool {
-	switch name {
-	case "devices.list", "tools.search", "tools.call", "session.set_defaults":
+	switch mcpmux.CanonicalToolBase(name) {
+	case "devices_list", "tools_search", "tools_call", "session_set_defaults":
 		return true
 	}
 	return false
 }
 
-// toolGroup is the part of a tool name before its first dot: fs, exec, browser, ida.
+// toolGroup is the part of a tool name before its first separator: fs, exec, browser, ida.
 func toolGroup(name string) string {
-	group, _, _ := strings.Cut(name, ".")
+	if strings.Contains(name, ".") {
+		group, _, _ := strings.Cut(name, ".")
+		return group
+	}
+	group, _, _ := strings.Cut(name, "_")
 	return group
 }
 
@@ -96,16 +179,17 @@ func schemaMap(t *mcp.Tool) map[string]any {
 	return m
 }
 
-var deviceProperty = map[string]any{"type": "string", "description": "目标设备名，见 devices.list；已用 session.set_defaults 设过默认设备时可省略。"}
+var deviceProperty = map[string]any{"type": "string", "description": "目标设备名，见 devices_list；已用 session_set_defaults 设过默认设备时可省略。"}
 
 // rewriteCall turns the two Gateway-level call forms into the ordinary prefixed
 // call that the rest of the pipeline already handles, before audit and quota look
-// at the name: tools.call, and, when the surface is not "full", an unprefixed tool
-// name carrying a device argument. It returns a result when the request is
-// rejected, and via when the call came through tools.call.
+// at the name: tools_call (and legacy tools.call), and, when the surface is not
+// "full", an unprefixed tool name carrying a device argument. It also normalizes
+// legacy dot/slash tool names to the registered MCP names. It returns a result
+// when the request is rejected, and via when the call came through tools_call.
 func (v *view) rewriteCall(call *mcp.CallToolRequest) (rejected *mcp.CallToolResult, via bool) {
 	name := call.Params.Name
-	if name == "tools.call" {
+	if name == "tools_call" || name == "tools.call" {
 		var in struct {
 			Device    string          `json:"device"`
 			Tool      string          `json:"tool"`
@@ -115,7 +199,13 @@ func (v *view) rewriteCall(call *mcp.CallToolRequest) (rejected *mcp.CallToolRes
 			return agent.Result(nil, toolerr.Args("tool")), false
 		}
 		tool := in.Tool
-		if prefix, rest, ok := strings.Cut(tool, "/"); ok {
+		if full, ok := v.lookupExposedFull(tool); ok {
+			prefix, rest, _ := mcpmux.Split(full, "/")
+			if in.Device != "" && in.Device != prefix {
+				return agent.Result(nil, toolerr.Args("device")), false
+			}
+			in.Device, tool = prefix, rest
+		} else if prefix, rest, ok := mcpmux.SplitDevicePrefix(tool); ok {
 			if in.Device != "" && in.Device != prefix {
 				return agent.Result(nil, toolerr.Args("device")), false
 			}
@@ -132,12 +222,32 @@ func (v *view) rewriteCall(call *mcp.CallToolRequest) (rejected *mcp.CallToolRes
 			return agent.Result(nil, toolerr.Args("arguments")), false
 		}
 		if in.Device != "" {
-			tool = in.Device + "/" + tool
+			if reg, ok := v.resolveRegistered(in.Device, tool); ok {
+				tool = reg
+			} else {
+				tool = in.Device + "/" + tool
+			}
 		}
 		call.Params.Name, call.Params.Arguments = tool, in.Arguments
 		return nil, true
 	}
-	if v.surfaceNow().Mode == SurfaceFull || strings.Contains(name, "/") || gatewayTool(name) {
+	if name == "devices.list" || name == "tools.search" || name == "session.set_defaults" {
+		call.Params.Name = mcpmux.CanonicalToolBase(name)
+		return nil, false
+	}
+	if gatewayTool(name) {
+		return nil, false
+	}
+	if _, ok := v.lookupExposedFull(name); ok {
+		return nil, false
+	}
+	if prefix, rest, ok := mcpmux.SplitDevicePrefix(name); ok {
+		if reg, found := v.resolveRegistered(prefix, rest); found {
+			call.Params.Name = reg
+		}
+		return nil, false
+	}
+	if v.surfaceNow().Mode == SurfaceFull {
 		return nil, false
 	}
 	var args map[string]json.RawMessage
@@ -154,7 +264,12 @@ func (v *view) rewriteCall(call *mcp.CallToolRequest) (rejected *mcp.CallToolRes
 	}
 	delete(args, "device")
 	rest, _ := json.Marshal(args)
-	call.Params.Name, call.Params.Arguments = device+"/"+name, rest
+	if reg, found := v.resolveRegistered(device, name); found {
+		call.Params.Name = reg
+	} else {
+		call.Params.Name = device + "/" + name
+	}
+	call.Params.Arguments = rest
 	return nil, false
 }
 
@@ -169,7 +284,7 @@ func (v *view) missingDevice(tool string) *toolerr.Error {
 		}
 	}
 	sort.Strings(online)
-	return toolerr.New("invalid_args", "缺少 device 参数，且未用 session.set_defaults 设置默认设备", "field", "device", "tool", tool, "online", online)
+	return toolerr.New("invalid_args", "缺少 device 参数，且未用 session_set_defaults 设置默认设备", "field", "device", "tool", tool, "online", online)
 }
 
 const attachSchemaLimit = 8 << 10
@@ -184,7 +299,7 @@ func (v *view) attachSchema(out *mcp.CallToolResult, full string) {
 	if !ok || fields["error"] != "invalid_args" {
 		return
 	}
-	device, tool, e := mcpmux.Split(full, "/")
+	device, tool, e := v.splitTarget(full)
 	if e != nil {
 		return
 	}
@@ -246,13 +361,14 @@ func (v *view) toolCatalog() map[string]map[string]*toolVariant {
 				continue
 			}
 			id := schemaID(t)
-			if out[t.Name] == nil {
-				out[t.Name] = map[string]*toolVariant{}
+			key := mcpmux.FormatExposedName("", "", t.Name, mcpmux.MaxExposedToolNameLen)
+			if out[key] == nil {
+				out[key] = map[string]*toolVariant{}
 			}
-			if out[t.Name][id] == nil {
-				out[t.Name][id] = &toolVariant{tool: t}
+			if out[key][id] == nil {
+				out[key][id] = &toolVariant{tool: t}
 			}
-			out[t.Name][id].devices = append(out[t.Name][id].devices, v.g.prefix(device))
+			out[key][id].devices = append(out[key][id].devices, v.g.prefix(device))
 		}
 	}
 	return out
@@ -287,13 +403,18 @@ func (v *view) unifiedTools(s Surface) []*mcp.Tool {
 		}
 	}
 	v.mu.Unlock()
+	pinned := map[string]bool{}
+	for _, p := range s.PinnedTools {
+		pinned[p] = true
+		pinned[mcpmux.CanonicalToolBase(p)] = true
+	}
 	listed := map[string]bool{}
 	size := map[string]int{}
 	for name := range catalog {
 		group := toolGroup(name)
 		size[group]++
 		switch {
-		case slices.Contains(s.PinnedTools, name):
+		case pinned[name] || pinned[mcpmux.CanonicalToolBase(name)]:
 			listed[name] = true
 		case s.Mode == SurfaceUnified && slices.Contains(s.ListedGroups, group):
 			listed[name] = true
@@ -345,6 +466,7 @@ func (v *view) unifiedTools(s Surface) []*mcp.Tool {
 		props["device"] = deviceProperty
 		schema["properties"] = props
 		t := *c.tool
+		t.Name = mcpmux.FormatExposedName("", "", name, mcpmux.MaxExposedToolNameLen)
 		t.InputSchema = schema
 		tools = append(tools, &t)
 	}
@@ -352,10 +474,10 @@ func (v *view) unifiedTools(s Surface) []*mcp.Tool {
 }
 
 // gatewayToolVisible says whether tools/list shows one of the Gateway's own
-// tools. tools.call carries no scope of its own: its target is authorized at
+// tools. tools_call carries no scope of its own: its target is authorized at
 // call time, so it is listed for any client that holds at least one scope.
 func (v *view) gatewayToolVisible(name string) bool {
-	if name == "tools.call" {
+	if name == "tools_call" || name == "tools.call" {
 		return v.p.Local || len(v.p.Scopes) > 0
 	}
 	return v.allowed("", name, "")

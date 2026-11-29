@@ -80,7 +80,7 @@
       "tag:peer": { "backends": ["*"], "tools": ["*"] },
       "tag:ingress": {
         "backends": ["ida"],
-        "tools": ["sys.*", "exec.*", "pty.*", "fs.*"]
+        "tools": ["sys_*", "exec_*", "pty_*", "fs_*"]
       }
     },
     "policy": {

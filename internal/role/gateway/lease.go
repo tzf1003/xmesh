@@ -92,12 +92,24 @@ func (v *view) heartbeat(ctx context.Context, device string, d *downstream, back
 		}
 		v.mu.Lock()
 		alive := v.down[device] == d && !d.dead
+		renewTool := "backend_renew"
+		if alive && d != nil {
+			for _, t := range d.tools {
+				if t.Name == "backend.renew" {
+					renewTool = "backend.renew"
+					break
+				}
+				if t.Name == "backend_renew" {
+					break
+				}
+			}
+		}
 		v.mu.Unlock()
 		if !alive || time.Now().After(expires) {
 			return
 		}
 		callCtx, cancel := context.WithTimeout(ctx, max(time.Until(expires), time.Second))
-		out, e := d.bridge.Call(callCtx, "backend.renew", map[string]any{"name": backend, "_lease_token": token, "ttl": ttlText}, mcpmux.Progress{})
+		out, e := d.bridge.Call(callCtx, renewTool, map[string]any{"name": backend, "_lease_token": token, "ttl": ttlText}, mcpmux.Progress{})
 		cancel()
 		switch {
 		case e == nil && out != nil && !out.IsError:

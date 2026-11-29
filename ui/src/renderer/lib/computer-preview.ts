@@ -35,7 +35,7 @@ export async function observeDesktop(api: PlaygroundApi, instance: string, devic
     const cancel = (): void => { void api({ op: "cancel", instance, id }); };
     if (!cleanup) signal.addEventListener("abort", cancel, { once: true });
     try {
-      const result = await api({ op: "call", instance, id, name: `${device}/computer.${tool}`, arguments: args, timeoutMs: 10000, ...(pat && { pat }) });
+      const result = await api({ op: "call", instance, id, name: `${device}__computer_${tool}`, arguments: args, timeoutMs: 10000, ...(pat && { pat }) });
       if (!result.ok) throw new Error(result.error.message);
       return result.data.result;
     } finally { signal.removeEventListener("abort", cancel); }

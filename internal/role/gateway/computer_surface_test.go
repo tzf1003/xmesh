@@ -37,29 +37,29 @@ func listedComputerTools(t *testing.T, s Surface) map[string]bool {
 // still reachable through tools.call, where authorization is checked on each call.
 func Test_CTRGW08_ComputerStaysOffUnifiedListUntilAnAdminOptsIn(t *testing.T) {
 	def := listedComputerTools(t, Surface{Mode: SurfaceUnified})
-	if !def["fs.read"] {
-		t.Fatal("the default unified list lost fs.read")
+	if !def["fs_read"] {
+		t.Fatal("the default unified list lost fs_read")
 	}
 	for name := range def {
-		if strings.HasPrefix(name, "computer.") {
+		if strings.HasPrefix(name, "computer_") {
 			t.Fatalf("default unified list shows %s", name)
 		}
 	}
 
 	group := listedComputerTools(t, Surface{Mode: SurfaceUnified, ListedGroups: []string{"fs", "exec", "pty", "sys", "computer"}})
-	if !group["computer.info"] || !group["computer.act"] {
+	if !group["computer_info"] || !group["computer_act"] {
 		t.Fatalf("listing the computer group did not show its tools: %v", group)
 	}
 
-	pinned := listedComputerTools(t, Surface{Mode: SurfaceUnified, PinnedTools: []string{"computer.observe"}})
-	if !pinned["computer.observe"] || pinned["computer.act"] {
-		t.Fatalf("pinning computer.observe showed %v", pinned)
+	pinned := listedComputerTools(t, Surface{Mode: SurfaceUnified, PinnedTools: []string{"computer_observe"}})
+	if !pinned["computer_observe"] || pinned["computer_act"] {
+		t.Fatalf("pinning computer_observe showed %v", pinned)
 	}
 
 	full := listedComputerTools(t, Surface{Mode: SurfaceFull})
 	found := false
 	for name := range full {
-		if strings.HasSuffix(name, "computer.act") {
+		if strings.HasSuffix(name, "computer_act") {
 			found = true
 		}
 	}

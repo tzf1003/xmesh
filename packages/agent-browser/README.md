@@ -1,6 +1,6 @@
 # agent-browser 浏览器后端
 
-把 [agent-browser](https://github.com/vercel-labs/agent-browser)（Rust CLI，经 CDP 控制 Chrome）作为 xmesh 的 stdio 后端接入。云端 Agent 经 Gateway 调用 `<设备>/browser.agent_browser_*`，不需要改协议。设计背景见项目方案「接入 agent-browser 与 agent-desktop」（P1）。
+把 [agent-browser](https://github.com/vercel-labs/agent-browser)（Rust CLI，经 CDP 控制 Chrome）作为 xmesh 的 stdio 后端接入。云端 Agent 经 Gateway 调用 `<设备>__browser_agent_browser_*`（调用侧仍兼容 `<设备>/browser.agent_browser_*`），不需要改协议。设计背景见项目方案「接入 agent-browser 与 agent-desktop」（P1）。
 
 固定版本：agent-browser **0.41.0**（`package.json` 与 `package-lock.json` 锁定，Apache-2.0）。升级时同时更新验收记录。
 
@@ -49,7 +49,7 @@ agent:
 
 - `per-caller`：每个调用方一个进程，会话、cookie、标签页互不可见。不用 `exclusive`，避免浏览器这种“每个任务一个窗口”的用法被租约流程拖重。
 - 调用方需要 `backend:<设备>:browser` scope（PAT 或 OAuth），并在 `agent.authz` 里被允许使用 `browser` 后端。
-- 工具名形如 `<设备>/browser.agent_browser_open`。上游的 `agent_browser_` 前缀无法去掉，名字偏长但不冲突；工具按首个 `.` 前的 `browser` 归入“browser 组”，与渐进式披露方案的分组一致，不需要额外适配。
+- 工具名形如 `<设备>__browser_agent_browser_open`（超过 48 字符的组合名由 Gateway 截断并附 8 位哈希，确保加 `mcp_<server>_` 前缀后不超过 64 字符；兼容旧写法 `<设备>/browser.agent_browser_*`）。工具按首个 `_` 前的 `browser` 归入“browser 组”，与渐进式披露方案的分组一致，不需要额外适配。
 - 结果原样透传（CON-TOOL-10）：`agent_browser_screenshot` 返回的图片块直接到达调用方。
 
 ### 环境变量
@@ -79,7 +79,7 @@ agent:
 ## 安全默认值与已知边界
 
 - 域名白名单是浏览器层的限制，不是系统防火墙；需要硬隔离时叠加主机或容器的出网控制。
-- 动作策略默认 `deny`：`evaluate`（任意页面脚本）、`download`（落盘绕过 `cwd_policy`）、`upload`（读取本机文件）。文件取回仍走 `fs.download`。
+- 动作策略默认 `deny`：`evaluate`（任意页面脚本）、`download`（落盘绕过 `cwd_policy`）、`upload`（读取本机文件）。文件取回仍走 `fs_download`。
 - 页面文本、无障碍树、截图都是不可信内容，可能含提示注入；内容边界只是标记，不是过滤。
 - 截图文件由上游写到 `~/.agent-browser/tmp/screenshots`（同一用户下的所有实例共用），响应里同时带图片块；该目录不受 `cwd_policy` 约束。用专用 OS 账户运行节点。
 - 审计只记工具名、调用方和字节数，不含参数值与页面正文（INV-10）。

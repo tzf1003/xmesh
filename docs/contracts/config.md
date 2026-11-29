@@ -29,10 +29,10 @@
 | `ingress.oauth.dynamic_client_scopes` | 可选 scope 数组，语法与 `clients.*.scopes` 相同。动态注册客户端的 scope 上限，缺省 `["devices:read"]`，空数组表示只能完成 OAuth，见 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) |
 | `ingress.oauth.refresh_token_ttl` | 可选 Go 时长，刷新令牌的有效期，范围 `1h` 到 `8760h`（365 天），缺省 `720h`（30 天）。刷新令牌每次使用都会旋转并重新计时，客户端只要在这段时间内回来一次就不必重新授权；访问令牌固定 1 小时。令牌保存在入口进程内存，入口重启后须重新授权，见 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) |
 | `gateway.tool_surface` | `unified`（缺省，2026-11-01 起）、`full`、`compact`。工具列表形态；旧配置不写此键的节点升级后得到 `unified`，要保持逐设备完整列表就写 `full`，见 [CTR-GW-08](gateway.md#ctr-gw-08) |
-| `gateway.listed_groups` | 工具组名数组，缺省 `[fs, exec, pty, sys]`。`unified` 下常驻列表的组；组名是工具名第一个 `.` 之前的部分，用户后端的组名是后端名，`favorite: true` 的后端才可加入候选 |
+| `gateway.listed_groups` | 工具组名数组，缺省 `[fs, exec, pty, sys]`。`unified` 下常驻列表的组；组名是规范化工具名第一个 `_`（或兼容写法第一个 `.`）之前的部分，用户后端的组名是后端名，`favorite: true` 的后端才可加入候选 |
 | `gateway.pinned_tools` | 工具名数组，缺省空。`compact` 下与 Gateway 自有工具一起列出的工具 |
 | `gateway.max_listed_tools` | 正整数，缺省 40。`unified` 常驻工具总数上限（含 Gateway 自有工具）；额外的 `favorite` 后端组按工具数从小到大加入，总数不超过上限为止 |
-| `agent.backends.*.desc` | 可选字符串，最长 200 个字符。后端的一句话说明，出现在 `sys.info` 的 `backends[]` 与 Gateway `devices.list` 的 `backend_info` 中，省略时不输出 |
+| `agent.backends.*.desc` | 可选字符串，最长 200 个字符。后端的一句话说明，出现在 `sys_info` 的 `backends[]` 与 Gateway `devices_list` 的 `backend_info` 中，省略时不输出 |
 | 后端名 | 不得与内置组名 `fs`、`exec`、`pty`、`sys`、`backend`、`computer`、`delegate` 同名，否则拒绝启动，见 [CTR-GW-08](gateway.md#ctr-gw-08) |
 | `agent.quota`、`gateway.quota` | 可选对象，字段 `calls_per_hour`（正整数，缺省 10000）、`max_concurrent`（正整数，缺省 64）、`max_call_duration`（Go duration，缺省 `10m`）。`agent.exec.default_timeout` 不得超过 `agent.quota.max_call_duration`，见 [CON-SEC-10](../constraints/security.md#con-sec-10) |
 | `agent.delegate` | 可选对象，Agent 委托，契约见 [CTR-DLG-06](delegate.md#ctr-dlg-06) 与 [CTR-DLG-07](delegate.md#ctr-dlg-07)。`enabled`（缺省 `false`）为总开关；`allow_write`（缺省 `false`）；`allow_sessions`（缺省 `false`）；`allow_session_replies`（缺省 `false`）；`max_concurrent`（正整数，缺省 `2`）；`default_timeout`（缺省 `30m`）；`max_timeout`（缺省 `2h`，不得小于 `default_timeout`）；`retain`（缺省 `1h`，另限最多 64 个已结束任务）；`runners`（按名字覆盖内置 `claude`、`codex` 的字段或新增运行器，字段见 [CTR-DLG-05](delegate.md#ctr-dlg-05)）。`delegate` 是保留的内置组名 |
@@ -112,11 +112,11 @@
 `agent.policy.windows_appcontainer`（布尔，默认 `false`）控制 Windows 节点是否在启动时安装托管 AppContainer 运行器。它是实验性开关：
 
 - 为 `false` 或节点不是 Windows 时不安装运行器，Windows 上的 L2 请求保持 `policy_denied`，规则名 `sandbox.unavailable`，行为与未引入此开关时一致。
-- 为 `true` 时，启动流程在状态目录的 `sandbox` 子目录建立运行器，并先完成一次启动恢复，回收上一次进程异常退出遗留的日志、ACL 授权与 AppContainer profile。运行器创建或恢复失败时服务照常启动，L2 继续失败关闭，`sys.info` 的 `warnings` 给出原因，细节写入节点日志。
+- 为 `true` 时，启动流程在状态目录的 `sandbox` 子目录建立运行器，并先完成一次启动恢复，回收上一次进程异常退出遗留的日志、ACL 授权与 AppContainer profile。运行器创建或恢复失败时服务照常启动，L2 继续失败关闭，`sys_info` 的 `warnings` 给出原因，细节写入节点日志。
 - 运行器只在 `isolation: L2` 的调用中使用，`isolation` 仍可热加载。L1 与 L2 之间的切换从下一次工具调用起生效。
 - stdio 后端的 L2 不经过托管运行器，仍然失败关闭。
 - 运行器为工作目录里的每个对象授权并回收，所以工作目录（根、文件和子目录合计）最多 10000 个对象。超过时该次调用返回 `policy_denied`，规则名 `sandbox.workspace_too_large`，字段 `limit` 为上限；检查先于 profile 与围栏的创建，不留下状态。`agent.default_cwd: ~` 之类指向用户主目录的取值通常超限，应改为具体的项目目录或在调用中指定 `cwd`。
-- 非 Windows 节点配置为 `true` 不会报错，`sys.info` 的 `warnings` 提示该开关不生效。
+- 非 Windows 节点配置为 `true` 不会报错，`sys_info` 的 `warnings` 提示该开关不生效。
 
 ### 密钥
 

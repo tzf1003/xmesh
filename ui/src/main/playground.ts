@@ -173,12 +173,12 @@ export class PlaygroundService {
               let cursor: string | undefined;
               do {
                 const page = await client.listTools({ cursor });
-                tools.push(...page.tools.filter((t) => !t.name.includes("/")) as ToolDescriptor[]);
+                tools.push(...page.tools.filter((t) => !t.name.includes("/") && !t.name.includes("__")) as ToolDescriptor[]);
                 cursor = page.nextCursor;
               } while (cursor);
               return { tools, truncated: false, revision: this.revision };
             } else {
-              const out = await client.callTool({ name: "tools.search", arguments: { device: req.device, pattern: req.pattern ?? "*" } }) as ToolResult;
+              const out = await client.callTool({ name: "tools_search", arguments: { device: req.device, pattern: req.pattern ?? "*" } }) as ToolResult;
               const raw: Record<string, unknown> = out.structuredContent ?? JSON.parse(out.content.filter((c) => c.type === "text").map((c) => c.text).join("")) as Record<string, unknown>;
               if (out.isError) {
                 const error = new Error(String(raw.message ?? JSON.stringify(raw))) as Error & { code: string };

@@ -165,11 +165,11 @@ def main():
     assert tokens["scope"].split() == ["devices:read"], tokens
     client = mcp(ingress, tokens)
     names = {tool["name"] for tool in client.request("tools/list", {})["tools"]}
-    assert "devices.list" in names and not any(name.endswith("/exec.run") for name in names), sorted(names)
+    assert "devices_list" in names and not any(name.endswith("__exec_run") or name.endswith("/exec.run") for name in names), sorted(names)
     expected = {entry.split(":")[0] for entry in options.device}
     deadline = time.monotonic() + 30
     while True:
-        devices = {row["id"] for row in client.call("devices.list")["devices"]}
+        devices = {row["id"] for row in client.call("devices_list")["devices"]}
         if expected <= devices:
             break
         assert time.monotonic() < deadline, (expected, devices)
@@ -178,7 +178,7 @@ def main():
     tokens = check_refresh_rotation(ingress, dynamic, tokens)
     checks += ["dynamic-registration", "pkce", "scope-filtered-tools", "refresh-rotation"]
 
-    # The pre-registered client holds exec scope: tools/list shows the device tools and exec.run works.
+    # The pre-registered client holds exec scope: tools/list shows the device tools and exec_run works.
     client_id = options.preregistered or dynamic
     scope = "devices:read exec:*"
     tokens = obtain_tokens(ingress, client_id, scope, password)
@@ -188,14 +188,14 @@ def main():
         device, _, system = entry.partition(":")
         deadline = time.monotonic() + 30
         # The tool surface may be full (prefixed names) or unified (unprefixed with a device argument).
-        while device + "/exec.run" not in names and "exec.run" not in names and time.monotonic() < deadline:
+        while device + "__exec_run" not in names and "exec_run" not in names and time.monotonic() < deadline:
             time.sleep(0.5)
             names = {tool["name"] for tool in client.request("tools/list", {})["tools"]}
-        assert device + "/exec.run" in names or "exec.run" in names, (device, sorted(names))
+        assert device + "__exec_run" in names or "exec_run" in names, (device, sorted(names))
         marker = "XMESH_OAUTH_" + secrets.token_hex(4)
         run = (powershell("[Console]::Out.Write('%s')" % marker) if system == "windows"
                else {"cmd": "sh", "args": ["-c", "printf " + marker]})
-        out = client.call(device + "/exec.run", run)  # prefixed calls work in every tool surface
+        out = client.call(device + "__exec_run", run)  # prefixed calls work in every tool surface
         assert out["exit_code"] == 0 and out["stdout"] == marker, out
         checks.append("exec.run@" + device)
     client.close()

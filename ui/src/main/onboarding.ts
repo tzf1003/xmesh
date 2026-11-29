@@ -67,7 +67,7 @@ export function fakeOnboarding(root: string, state: { cliFails: boolean; setupWa
     }
     if (request.op === "apply") {
       const plan = plans.get(request.plan); if (!plan) return { ok: false, error: { code: "not_found", message: "Plan not found" } };
-      const job: OnboardingJob = { schema_version: 1, id: `job-${++sequence}`, plan_id: plan.id, node_name: plan.input.node_name, purpose: plan.input.purpose, status: "running", next_action: "", verification_tool: "local/fs.stat", verification_path: "/home/me/work/.xmesh-verify-test", steps: [{ id: "install", status: "running", message: "安装用户服务" }], readiness: { installed: false, service_ready: false, client_verified: false }, created_at: now(), updated_at: now() };
+      const job: OnboardingJob = { schema_version: 1, id: `job-${++sequence}`, plan_id: plan.id, node_name: plan.input.node_name, purpose: plan.input.purpose, status: "running", next_action: "", verification_tool: "local__fs_stat", verification_path: "/home/me/work/.xmesh-verify-test", steps: [{ id: "install", status: "running", message: "安装用户服务" }], readiness: { installed: false, service_ready: false, client_verified: false }, created_at: now(), updated_at: now() };
       jobs.set(job.id, job); return { ok: true, data: job };
     }
     const job = jobs.get(request.job); if (!job) return { ok: false, error: { code: "not_found", message: "Job not found" } };

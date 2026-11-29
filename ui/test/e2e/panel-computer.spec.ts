@@ -121,9 +121,9 @@ test("desktop preview binds the selected window and rejects a closed target", as
     await expect(image).toBeVisible();
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     await expect.poll(() => desktop.sessions.size).toBe(0);
-    const opens = () => playground.calls.filter((call) => call.name === "local/computer.open");
+    const opens = () => playground.calls.filter((call) => call.name === "local__computer_open");
     expect(opens().at(-1)!.args).toMatchObject({ mode: "observe", interaction: "background", target_id: "window-two" });
-    expect(playground.calls.filter((call) => call.name === "local/computer.observe").at(-1)!.args).not.toHaveProperty("display_id");
+    expect(playground.calls.filter((call) => call.name === "local__computer_observe").at(-1)!.args).not.toHaveProperty("display_id");
     const opened = opens().length;
     desktop.targets = desktop.targets.filter((window) => window.id !== "window-two");
     await refresh.click();

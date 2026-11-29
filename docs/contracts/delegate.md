@@ -1,6 +1,6 @@
 # delegate
 
-Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent（Claude Code、Codex）无界面执行，再取回结果；也可以向设备上已经开着的 Claude Code 会话实时注入一条消息。工具组名 `delegate`，五个工具：`delegate.list`、`delegate.run`、`delegate.output`、`delegate.send`、`delegate.cancel`。
+Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent（Claude Code、Codex）无界面执行，再取回结果；也可以向设备上已经开着的 Claude Code 会话实时注入一条消息。工具组名 `delegate`，五个工具：`delegate_list`、`delegate_run`、`delegate_output`、`delegate_send`、`delegate_cancel`。
 
 状态只存在目标设备 Agent 的进程内存里（[INV-03](../constraints/invariants.md#inv-03)）。进程重启后，任务、输出和幂等记录全部清空。任务、输出和幂等记录只对创建它的 `caller_id` 可见，其他调用方得到 `not_found`，与 [CTR-EXEC-02](exec.md#ctr-exec-02) 的 `output_ref` 一致。
 
@@ -10,15 +10,15 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ## CTR-DLG-01
 
-工具名：`delegate.list`。无参数。返回本设备能否委托、本调用方的任务，以及可注入的活会话。
+工具名：`delegate_list`。无参数。返回本设备能否委托、本调用方的任务，以及可注入的活会话。
 
 ### 开关与可见性
 
 - `agent.delegate.enabled` 为 `false`（缺省）时，五个工具不出现在 `tools/list` 中，Gateway 的工具列表也不含它们。调用返回 `policy_denied`，`rule: delegate.disabled`。
 - `enabled` 由 `true` 改为 `false`（热加载）时，终止全部运行中的任务（进程树），与 Agent 关闭时一致。
-- `allow_sessions` 缺省为 `false`，未设为 `true` 时 `sessions[]` 为空，`delegate.send` 返回 `policy_denied`，见 [CTR-DLG-04](#ctr-dlg-04)。
+- `allow_sessions` 缺省为 `false`，未设为 `true` 时 `sessions[]` 为空，`delegate_send` 返回 `policy_denied`，见 [CTR-DLG-04](#ctr-dlg-04)。
 - `allow_session_replies` 缺省为 `false`，仅当 `enabled`、`allow_sessions` 与 `allow_session_replies` 均为 `true` 时允许活会话提交回信草稿与回收已确认回信，见 [CTR-DLG-07](#ctr-dlg-07)。
-- `delegate` 是低频组：不在 `gateway.listed_groups` 的缺省值内，经 `tools.search` 与 `tools.call` 取用，见 [CTR-GW-08](gateway.md#ctr-gw-08)。
+- `delegate` 是低频组：不在 `gateway.listed_groups` 的缺省值内，经 `tools_search` 与 `tools_call` 取用，见 [CTR-GW-08](gateway.md#ctr-gw-08)。
 
 ### 结果
 
@@ -28,11 +28,11 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 | `tasks[]` | 仅本调用方的任务：`task_id`、`runner`、`state`、`cwd`、`started_at`（RFC 3339）、`duration_ms`（运行中为已运行时长）、`session_id`（运行器给出后才有） |
 | `sessions[]` | 可注入的活会话，见 [CTR-DLG-04](#ctr-dlg-04)：`session_id`、`runner`（固定为 `claude`）、`pid`、`cwd`、`name`、`status`（`busy` 或 `idle`，原样透传）、`tier`（固定为 `push`） |
 
-`cwd` 不在 [CTR-CWD-01](cwd.md#ctr-cwd-01) 允许范围内的会话不列出，也不能被 `delegate.send` 寻址（返回 `not_found`）。
+`cwd` 不在 [CTR-CWD-01](cwd.md#ctr-cwd-01) 允许范围内的会话不列出，也不能被 `delegate_send` 寻址（返回 `not_found`）。
 
 ## CTR-DLG-02
 
-工具名：`delegate.run`。在目标设备上启动一个运行器任务，返回任务句柄。任务在自己的后台上下文中运行，不随本次调用结束而结束。
+工具名：`delegate_run`。在目标设备上启动一个运行器任务，返回任务句柄。任务在自己的后台上下文中运行，不随本次调用结束而结束。
 
 ### 参数
 
@@ -62,10 +62,10 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 | 字段 | 含义 |
 | --- | --- |
-| `task_id` | 任务 id，供 `delegate.output` 与 `delegate.cancel` 使用 |
+| `task_id` | 任务 id，供 `delegate_output` 与 `delegate_cancel` 使用 |
 | `state` | `running`、`done`、`failed`、`timeout`、`cancelled` 之一，见 [CTR-DLG-03](#ctr-dlg-03) |
 | `runner` | 运行器名 |
-| `resolved_path` | 解析后的 `cwd`，与 [exec.run](exec.md#ctr-exec-01) 的同名字段一致 |
+| `resolved_path` | 解析后的 `cwd`，与 [exec_run](exec.md#ctr-exec-01) 的同名字段一致 |
 | `session_id` | 运行器给出后才有 |
 | `result`、`exit_code`、`duration_ms`、`next_cursor` | 任务已结束时才有。`result` 的取法见 [CTR-DLG-05](#ctr-dlg-05)，被截断时另带 `result_truncated: true` |
 
@@ -77,23 +77,23 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ## CTR-DLG-03
 
-工具名：`delegate.output` 与 `delegate.cancel`。
+工具名：`delegate_output` 与 `delegate_cancel`。
 
 ### 任务状态
 
 | 状态 | 含义 |
 | --- | --- |
-| `running` | 进程仍在运行；对于开启回信的 `delegate.send` 任务，表示正在等待活会话提交或等待本机预览确认 |
+| `running` | 进程仍在运行；对于开启回信的 `delegate_send` 任务，表示正在等待活会话提交或等待本机预览确认 |
 | `done` | 进程以 0 退出且最终结果事件没有标记错误；或活会话回信已被本机用户预览并确认发送 |
 | `failed` | 进程非零退出，或最终结果事件标记为错误（例如权限不足、运行器报错） |
 | `timeout` | 超过任务的 `timeout`（进程树已终止），或注入消息超过回信窗口仍未收到回信草稿 |
-| `cancelled` | 被 `delegate.cancel` 终止，或委托/会话/回信开关关闭 |
+| `cancelled` | 被 `delegate_cancel` 终止，或委托/会话/回信开关关闭 |
 | `rejected` | 仅活会话回信任务：本机用户拒绝发送该回信草稿 |
 | `expired` | 仅活会话回信任务：回信草稿进入本机待确认队列后超时未确认而过期 |
 
 无界面模式下权限不足直接失败，不存在等待人工批准的状态。
 
-### delegate.output
+### delegate_output
 
 | 字段 | 要求 |
 | --- | --- |
@@ -117,7 +117,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 错误：`invalid_args`、`not_found`、`unauthorized`。
 
-### delegate.cancel
+### delegate_cancel
 
 参数 `task_id`，必须。终止进程树，状态置为 `cancelled`。对已结束的任务幂等：不改变状态，返回当前状态。
 
@@ -131,13 +131,13 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ## CTR-DLG-04
 
-工具名：`delegate.send`。向设备上活着的 Claude Code 会话注入一条消息。注入是推送式的：写入 Claude Code 自己的收件 socket，不轮询，也不等待会话回复。注入缺省关闭：只有 `agent.delegate.allow_sessions` 显式设为 `true` 时才列出活会话、允许注入。
+工具名：`delegate_send`。向设备上活着的 Claude Code 会话注入一条消息。注入是推送式的：写入 Claude Code 自己的收件 socket，不轮询，也不等待会话回复。注入缺省关闭：只有 `agent.delegate.allow_sessions` 显式设为 `true` 时才列出活会话、允许注入。
 
 ### 参数
 
 | 字段 | 要求 |
 | --- | --- |
-| `session_id` | 必须。来自 `delegate.list` 的 `sessions[]` |
+| `session_id` | 必须。来自 `delegate_list` 的 `sessions[]` |
 | `message` | 必须。非空，UTF-8 不超过 64 KiB |
 
 ### 会话发现
@@ -180,7 +180,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 | `message_id` | 与框定文本里的 `id` 相同 |
 | `tier` | 固定为 `push` |
 | `status` | 注入时会话的 `status`（`busy` 或 `idle`） |
-| `task_id` | 仅当 `agent.delegate.allow_session_replies` 为 `true` 时返回，供同一调用方通过 `delegate.output` 取回本机确认后的回信，或通过 `delegate.cancel` 取消等待 |
+| `task_id` | 仅当 `agent.delegate.allow_session_replies` 为 `true` 时返回，供同一调用方通过 `delegate_output` 取回本机确认后的回信，或通过 `delegate_cancel` 取消等待 |
 
 ### 错误
 
@@ -274,17 +274,17 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ### 授权
 
-按现有的 `Allowed(cfg, caller, name, "")` 判定，`name` 为具体工具名（`delegate.list` 等），与 `exec.run` 一致。scope 或 tag 不允许时返回 `unauthorized`。OAuth 客户端的 scope 同样与 `exec.run` 一致：`delegate.*` 需要 `exec:<设备>` 或 `exec:*`，`backend:*:*` 不授权委托工具（见 [oauth-authz](oauth-authz.md)）。
+按现有的 `Allowed(cfg, caller, name, "")` 判定，`name` 为具体工具名（`delegate_list` 等，兼容 `delegate_list`），与 `exec_run` 一致。scope 或 tag 不允许时返回 `unauthorized`。OAuth 客户端的 scope 同样与 `exec_run` 一致：`delegate_*` 需要 `exec:<设备>` 或 `exec:*`，`backend:*:*` 不授权委托工具（见 [oauth-authz](oauth-authz.md)）。
 
 ### 下线与关闭
 
-- 节点 draining 时（[CTR-GW-05](gateway.md#ctr-gw-05)），`delegate.run` 与 `delegate.send` 返回 `policy_denied`，`rule: mesh.draining`。`delegate.list`、`delegate.output`、`delegate.cancel` 仍可用，便于收尾。
+- 节点 draining 时（[CTR-GW-05](gateway.md#ctr-gw-05)），`delegate_run` 与 `delegate_send` 返回 `policy_denied`，`rule: mesh.draining`。`delegate_list`、`delegate_output`、`delegate_cancel` 仍可用，便于收尾。
 - Agent 关闭，或 `enabled` 变为 `false` 时，终止全部运行中的任务（进程树）。进程退出时同样终止。
 - 命令自行退出后，同一进程组中残留的子进程同样终止，任务结束时不再有属于它的进程。Unix 上由启动器形式实现；Windows 上随 Job 关闭终止；受管运行器随沙箱回收。
 
 ### 审计
 
-审计事件（[CTR-AUD-01](audit.md#ctr-aud-01)）记录：工具名、调用方、运行器、解析后的 `cwd`、模式、任务 id、结束状态、时长。结束状态写入 `task_status`，取审计词表：`done` 为 `passed`，`timeout` 与 `expired` 为 `timed_out`，`failed` 与 `rejected` 为 `failed`（控制通道或任务状态保留原值），`cancelled` 不变。`delegate.send` 记录工具名、调用方、会话 id、消息 id、回信任务 id（如有）与结果。
+审计事件（[CTR-AUD-01](audit.md#ctr-aud-01)）记录：工具名、调用方、运行器、解析后的 `cwd`、模式、任务 id、结束状态、时长。结束状态写入 `task_status`，取审计词表：`done` 为 `passed`，`timeout` 与 `expired` 为 `timed_out`，`failed` 与 `rejected` 为 `failed`（控制通道或任务状态保留原值），`cancelled` 不变。`delegate_send` 记录工具名、调用方、会话 id、消息 id、回信任务 id（如有）与结果。
 
 本机控制通道对活会话回信草稿的提交、批准和拒绝属于非 `GET` 请求，按 [CTR-CTL-02](control.md#ctr-ctl-02) 记为 `actor=control`、`event=control_call` 的审计记录，只记录路由编号、请求键名和字节数。预览请求（`GET /v2/delegate/replies`、`GET /v2/delegate/replies/{reply_id}`）不写审计。
 
@@ -292,21 +292,21 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ### 禁止再委托的硬性保证与威胁模型
 
-被委托任务（`delegate.run` 启动的进程树及其经由本机 `exec.run`、`pty.open` 派生的后代进程）内禁止再次发起或操作委托，且该限制不依赖子进程可自行 `unset` 的 `XMESH_DELEGATE` 环境变量：
+被委托任务（`delegate_run` 启动的进程树及其经由本机 `exec_run`、`pty_open` 派生的后代进程）内禁止再次发起或操作委托，且该限制不依赖子进程可自行 `unset` 的 `XMESH_DELEGATE` 环境变量：
 
 1. **服务端进程树归属**：节点运行期通过进程身份表（`delegateguard.Guard`）记录全部活跃委托任务的根 PID（Windows 同时记录其 Job Object 句柄），在本地回环 TCP（Linux 查 `/proc/net/tcp{,6}` 与活跃委托进程的 `/proc/<pid>/fd`；macOS 查 `lsof`；Windows 查 `iphlpapi.dll` `GetExtendedTcpTable`）、Unix 域套接字内核对端凭据（Linux `SO_PEERCRED`、macOS `LOCAL_PEERPID`）与 Windows 命名管道（`GetNamedPipeClientProcessId`）上识别发起方 PID，并沿父进程/进程组/会话链（Windows 另有 `IsProcessInJob` 与快照父链）回溯判断是否源自活跃委托任务。
 2. **多跳分离防逃逸**：
    - Linux 在非 L2 启动路径通过内嵌 `PR_SET_CHILD_SUBREAPER` 包装入口（`__delegate-reaper`）接管 `double-fork + setsid` 孤儿后代，配合死亡管道在任务结束或被取消时清理整棵后代树。
    - Windows 将委托进程树绑定到作业对象（Job Object），后代即使脱离控制台或原父进程退出仍留在同一作业内并随关闭终止。
 3. **入口强制拒绝**：
-   - **本机 Agent（`--local` 及本机转发）**：被归属为委托源的调用方在 `tools/list` 中看不到 `delegate.*`；直接调用任何 `delegate.*` 工具统一返回 `policy_denied`、`rule: delegate.redelegate_denied`。
-   - **Gateway / Ingress**：即使携带拥有 `exec:*` 权限的合法本地 PAT 或 OAuth 令牌，通过 Gateway 调用 `local/delegate.*`、`remote/delegate.*`、默认设备 `delegate.*` 或 `tools.call` 元工具均在入口与转发层返回 `policy_denied`、`rule: delegate.redelegate_denied`，且 `tools/list` 与 `tools.search` 隐藏 `delegate.*`。
-   - **防困惑代理人与会话劫持**：委托源不可借 `Mcp-Session-Id` 复用非委托调用方已建立的 MCP 会话（HTTP 403）；经由 `exec.run` / `pty.open` 间接派生的子进程同样被追踪，`pty.transfer` 禁止跨越委托/非委托调用方边界移交会话。
+   - **本机 Agent（`--local` 及本机转发）**：被归属为委托源的调用方在 `tools/list` 中看不到 `delegate_*`；直接调用任何 `delegate_*` 工具统一返回 `policy_denied`、`rule: delegate.redelegate_denied`。
+   - **Gateway / Ingress**：即使携带拥有 `exec:*` 权限的合法本地 PAT 或 OAuth 令牌，通过 Gateway 调用 `local__delegate_*`、`remote__delegate_*`、默认设备 `delegate_*` 或 `tools_call` 元工具均在入口与转发层返回 `policy_denied`、`rule: delegate.redelegate_denied`，且 `tools/list` 与 `tools_search` 隐藏 `delegate_*`。
+   - **防困惑代理人与会话劫持**：委托源不可借 `Mcp-Session-Id` 复用非委托调用方已建立的 MCP 会话（HTTP 403）；经由 `exec_run` / `pty_open` 间接派生的子进程同样被追踪，`pty_transfer` 禁止跨越委托/非委托调用方边界移交会话。
    - **控制通道隔离**：被归属为委托源的本机进程访问控制通道（Unix socket 或 Windows 命名管道上的任意 `/v2/*` 路由）一律返回 HTTP 403 `forbidden`，阻断其读取 `PAT` / 节点配置 / `control` 状态。
 
 已知残余边界（L1 无 OS 沙箱层场景下）：
 
-- **跨网络直连远端节点**：在 `isolation: L1` 下，委托任务与宿主使用同一系统用户；若任务读取本机保存的远端 OAuth 凭据或对等网络身份私钥并绕过本机 Gateway/Agent/控制通道、直接跨网络向**远端**节点发起 TCP/TLS 连接，远端节点只能看到远端对等体连接而非本机 PID（通过本机 Gateway 转发 `remote/delegate.*` 仍会被阻断）。需要开启 `isolation: L2` 与网络/文件隔离收口该路径。
+- **跨网络直连远端节点**：在 `isolation: L1` 下，委托任务与宿主使用同一系统用户；若任务读取本机保存的远端 OAuth 凭据或对等网络身份私钥并绕过本机 Gateway/Agent/控制通道、直接跨网络向**远端**节点发起 TCP/TLS 连接，远端节点只能看到远端对等体连接而非本机 PID（通过本机 Gateway 转发 `remote__delegate_*` 仍会被阻断）。需要开启 `isolation: L2` 与网络/文件隔离收口该路径。
 - **macOS L1 极快 `double-fork + setsid`**：macOS 内核无 `PR_SET_CHILD_SUBREAPER` 且 `sandbox-exec` 无法在自带 Seatbelt 沙箱的运行器（如 `codex`）外层嵌套。若后代在 15ms 树采样周期内完成 `double-fork + setsid()` 且中间父进程先于采样退出，该孙进程会重挂到 PID 1（`launchd`）而失去祖先归属链。Linux（`__delegate-reaper`）与 Windows（Job Object）均不存在该窗口，且开启 `isolation: L2` 可在全平台同时隔离文件系统与网络访问。
 
 ## CTR-DLG-07
@@ -317,33 +317,33 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 - **禁止被动读取本地会话记录**：xmesh **禁止**读取 Claude Code 本地会话记录或 transcript 文件；活会话只能通过本机显式回信入口主动提交希望发出的回信草稿。
 - **默认关闭**：`agent.delegate.allow_session_replies` 缺省为 `false`。未显式设为 `true`（或 `enabled` / `allow_sessions` 为 `false`）时：
-  - `delegate.send` 不登记回信任务，也不返回 `task_id`；
+  - `delegate_send` 不登记回信任务，也不返回 `task_id`；
   - 显式回信入口拒绝草稿提交，明确返回策略错误（内核层 `policy_denied`，规则 `delegate.session_replies_disabled`；控制通道映射为 `forbidden`，`reason: session_replies_disabled`）；
   - 批准待确认草稿同样拒绝并返回相同策略错误。
 - **单条正文上限 8 KiB**：回信草稿正文必须是非空合法 UTF-8，字节长度不得超过 **8 KiB（8192 字节）**；超限或非合法 UTF-8 拒绝提交（`invalid_args`，`field: body`，超限时 `reason: body_too_large`），不截断放行，不进入待确认队列。
 - **未获本机逐条预览确认前绝不发送**：
   - 活会话提交的回信草稿只进入本机内存中的待确认队列，状态为 `pending`。
-  - 未获本机用户批准前，`delegate.output` **禁止**返回草稿正文，也不得通过 `events[]`、`result` 或报错文本泄露草稿是否存在或任何正文内容，任务状态保持 `running`。
+  - 未获本机用户批准前，`delegate_output` **禁止**返回草稿正文，也不得通过 `events[]`、`result` 或报错文本泄露草稿是否存在或任何正文内容，任务状态保持 `running`。
   - 本机确认入口仅对同机同用户开放（经控制通道 UDS `SO_PEERCRED`/`LOCAL_PEERCRED` 或 Windows 命名管道 DACL 鉴权，[CON-SEC-12](../constraints/security.md#con-sec-12)），L2 沙箱与远端 MCP 调用方均不可访问。
   - **逐条预览门禁**：批准必须针对单条 `reply_id`，且内核强制要求该条目已通过本机预览端点读取过完整正文；未预览直接批准返回 `conflict`（`reason: preview_required`）。批准请求可附带预览时得到的 `body_sha256` 做一致性校验。
 
 ### 显式回信入口与适配器
 
-1. 启用 `allow_session_replies: true` 后，`delegate.send` 在注入帧末尾附带显式回信提示（给出 `message_id`、8 KiB 上限与本机确认说明），返回 `task_id` 并为该 `(caller_id, session_id, message_id)` 建立回信等待窗口（默认 30 分钟；待确认队列最多保留 64 个活跃条目）。
+1. 启用 `allow_session_replies: true` 后，`delegate_send` 在注入帧末尾附带显式回信提示（给出 `message_id`、8 KiB 上限与本机确认说明），返回 `task_id` 并为该 `(caller_id, session_id, message_id)` 建立回信等待窗口（默认 30 分钟；待确认队列最多保留 64 个活跃条目）。
 2. 被注入的活会话通过本机适配器 `xmesh delegate reply --message-id <id> [--session-id <sid>] (--body <正文> | --body-file <文件> | --stdin)` 或控制通道 `POST /v2/delegate/replies` 提交回信草稿。
 3. 适配器与内核均严格校验：`enabled`、`allow_sessions`、`allow_session_replies` 全为 `true`；`message_id` 存在且未结束、未重复提交；如提供 `session_id` 须与注入目标一致；`body` 非空、合法 UTF-8、字节数 ≤ 8192。
 
 ### 本机逐条预览确认与状态流转
 
-| 草稿状态 | 触发条件 | 内存正文处理 | 对应 `delegate.output` 状态 |
+| 草稿状态 | 触发条件 | 内存正文处理 | 对应 `delegate_output` 状态 |
 | --- | --- | --- | --- |
 | `pending` | 活会话成功提交草稿（默认确认有效期 10 分钟） | 仅本机 `GET /v2/delegate/replies/{reply_id}` 可预览完整正文 | `running`（`events: []`，绝不返回草稿正文） |
-| `approved` | 本机已预览该条目，且调用 `POST /v2/delegate/replies/{reply_id}/approve` 批准 | 将正文写入对应 `task_id` 的 `assistant` 事件与 `result`，唤醒阻塞中的 `delegate.output`；草稿自身不再保留正文副本 | `done`（`events` 含 1 条 `assistant` 事件，`result` 为已确认正文，`eof: true`） |
+| `approved` | 本机已预览该条目，且调用 `POST /v2/delegate/replies/{reply_id}/approve` 批准 | 将正文写入对应 `task_id` 的 `assistant` 事件与 `result`，唤醒阻塞中的 `delegate_output`；草稿自身不再保留正文副本 | `done`（`events` 含 1 条 `assistant` 事件，`result` 为已确认正文，`eof: true`） |
 | `rejected` | 本机调用 `POST /v2/delegate/replies/{reply_id}/reject` 拒绝 | **立即清空**草稿正文（归零为空串），调用方永不可读 | `rejected`（`events: []`，无 `result`，`eof: true`） |
 | `expired` | 草稿处于 `pending` 超过确认有效期（10 分钟）仍未批准或拒绝 | **立即清空**草稿正文，调用方永不可读 | `expired`（`events: []`，无 `result`，`eof: true`） |
-| `cancelled` | 调用方执行 `delegate.cancel`、`agent.delegate.enabled` / `allow_sessions` / `allow_session_replies` 热加载关闭，或节点关闭 | **立即清空**草稿正文，调用方永不可读 | `cancelled`（`events: []`，无 `result`，`eof: true`） |
+| `cancelled` | 调用方执行 `delegate_cancel`、`agent.delegate.enabled` / `allow_sessions` / `allow_session_replies` 热加载关闭，或节点关闭 | **立即清空**草稿正文，调用方永不可读 | `cancelled`（`events: []`，无 `result`，`eof: true`） |
 
-若活会话在注入消息的回信窗口（默认 30 分钟）内始终未提交任何草稿，该回信任务转为 `timeout`（`events: []`，`eof: true`），之后再提交草稿将被拒绝。已结束的回信任务按 `agent.delegate.retain` 与最多 64 条上限淘汰，淘汰时一并清除正文与事件；只有创建该注入消息的 `caller_id` 可通过 `delegate.output` / `delegate.cancel` 访问其 `task_id`，其他调用方一律返回 `not_found`。
+若活会话在注入消息的回信窗口（默认 30 分钟）内始终未提交任何草稿，该回信任务转为 `timeout`（`events: []`，`eof: true`），之后再提交草稿将被拒绝。已结束的回信任务按 `agent.delegate.retain` 与最多 64 条上限淘汰，淘汰时一并清除正文与事件；只有创建该注入消息的 `caller_id` 可通过 `delegate_output` / `delegate_cancel` 访问其 `task_id`，其他调用方一律返回 `not_found`。
 
 ### 暂时不做
 

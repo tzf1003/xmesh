@@ -4,7 +4,7 @@
 
 ## RUL-01
 
-`exec.run` 在槽位不足时，在本次调用剩余的 `timeout` 内阻塞等待。队列按 FIFO，并在有多个等待者时按 `caller_id` 轮转，避免一个调用方占满等待队列。
+`exec_run` 在槽位不足时，在本次调用剩余的 `timeout` 内阻塞等待。队列按 FIFO，并在有多个等待者时按 `caller_id` 轮转，避免一个调用方占满等待队列。
 
 若剩余超时不够排到队首，或等待队列长度已经达到 `exec.max_concurrent`（默认与槽位数相同，即再排队一个就会超过「槽 + 等长队列」），立即返回 `exec_saturated`。字段 `queue_position` 是若接受本次调用它将处在的位置（从 1 开始）。字段 `retry_after_ms` 必须给出，取正在运行的命令里最早可能结束的剩余时间；估计不了时用 1000。命令进程不得已启动。
 
@@ -28,9 +28,9 @@ caller_id = node_id + "/" + mcp_session_id
 
 ## RUL-03
 
-`backend.acquire`、`backend.renew`、`backend.release` 是 Agent 的内置工具，不是后端进程列出的工具。Gateway 可以替当前 MCP 会话调用它们，模型也可以直接调用。exclusive 后端的业务工具不隐含自动加锁：没带 `_lease_token` 就返回 `lease_required`，避免两个模型交替调用把 IDA 上下文串掉。
+`backend_acquire`、`backend_renew`、`backend_release` 是 Agent 的内置工具，不是后端进程列出的工具。Gateway 可以替当前 MCP 会话调用它们，模型也可以直接调用。exclusive 后端的业务工具不隐含自动加锁：没带 `_lease_token` 就返回 `lease_required`，避免两个模型交替调用把 IDA 上下文串掉。
 
-心跳是调用方或 Gateway 周期性 `backend.renew`。Agent 不根据业务工具调用顺便续期，以免只读探测把租约无限延长。业务工具成功不改变 `Expires`。
+心跳是调用方或 Gateway 周期性 `backend_renew`。Agent 不根据业务工具调用顺便续期，以免只读探测把租约无限延长。业务工具成功不改变 `Expires`。
 
 ## RUL-04
 
@@ -38,17 +38,17 @@ caller_id = node_id + "/" + mcp_session_id
 
 ## RUL-05
 
-`exec.run` 的 stdout 与 stderr 各自内联上限为 `exec.inline_output_bytes`，默认 256 KiB。超过的部分不放进工具结果，`truncated: true`，并返回 `output_ref`。合并后的溢出内容保留到 `exec.output`，保留时间与幂等缓存相同，重启即失。方案原文只要求分页句柄，没有写内联阈值，故阈值做成配置，默认值写死在契约里，避免实现各选一个。
+`exec_run` 的 stdout 与 stderr 各自内联上限为 `exec.inline_output_bytes`，默认 256 KiB。超过的部分不放进工具结果，`truncated: true`，并返回 `output_ref`。合并后的溢出内容保留到 `exec_output`，保留时间与幂等缓存相同，重启即失。方案原文只要求分页句柄，没有写内联阈值，故阈值做成配置，默认值写死在契约里，避免实现各选一个。
 
 ## RUL-06
 
-`_lease_token` 是所有工具请求里表示 fencing token 的唯一参数名，包括 exclusive 后端的业务工具，以及 `backend.renew`、`backend.release`。类型为十进制字符串或 JSON 整数，规范比较时按无符号整数，与租约对象里的 `token` 字段比较。租约对象和 `backend.acquire` 的返回值仍使用字段名 `token`，那是结果，不是请求参数。
+`_lease_token` 是所有工具请求里表示 fencing token 的唯一参数名，包括 exclusive 后端的业务工具，以及 `backend_renew`、`backend_release`。类型为十进制字符串或 JSON 整数，规范比较时按无符号整数，与租约对象里的 `token` 字段比较。租约对象和 `backend_acquire` 的返回值仍使用字段名 `token`，那是结果，不是请求参数。
 
 Agent 在授权通过后读取 `_lease_token`。转发给后端之前必须删除。后端若自己的工具也有同名字段，仍然被剥离；后端工具不得使用这个名字。文档在接入后端时说明这一保留名。禁止再接受名为 `token` 的请求参数作为租约凭证。多出来的 `token` 参数按普通业务字段处理：业务工具会把它原样转发，renew / release 会因缺少 `_lease_token` 而失败。
 
 ## RUL-07
 
-PTY 四个状态的规范名是 `active`、`orphaned`、`closed`、`released`。`pty.list` 不返回 `released`。语义见 [CTR-PTY-01](pty.md#ctr-pty-01)。
+PTY 四个状态的规范名是 `active`、`orphaned`、`closed`、`released`。`pty_list` 不返回 `released`。语义见 [CTR-PTY-01](pty.md#ctr-pty-01)。
 
 ## RUL-08
 
@@ -66,7 +66,7 @@ scope 语法以 [CTR-OAUTH-02](oauth-authz.md#ctr-oauth-02) 为准。配置示�
 
 ## RUL-10
 
-`fs.edit` 零匹配与多匹配使用单独错误码 `edit_not_found` 与 `edit_ambiguous`，不用 `conflict`。`conflict` 只表示 `expected_sha256` 与当前内容不一致，或 `fs.move` 的目标已存在。这样模型能区分「字符串没找到」和「文件被别人改了」。
+`fs_edit` 零匹配与多匹配使用单独错误码 `edit_not_found` 与 `edit_ambiguous`，不用 `conflict`。`conflict` 只表示 `expected_sha256` 与当前内容不一致，或 `fs_move` 的目标已存在。这样模型能区分「字符串没找到」和「文件被别人改了」。
 
 ## RUL-11
 
@@ -83,7 +83,7 @@ scope 语法以 [CTR-OAUTH-02](oauth-authz.md#ctr-oauth-02) 为准。配置示�
 5. 识别 shell 时 `base` 不区分大小写。因此 `cmd.exe` 去掉 `.exe` 后的 `cmd` 与 `CMD` 是同一个基名。满足下面任一条件时，紧随该参数的下一个参数是脚本，再按第 4 步搜索一遍，不套外层引号：
    - `base` 是 `sh`、`bash`、`zsh`、`dash` 之一，且某个参数恰好是 `-c`。
    - `base` 是 `pwsh` 或 `powershell`，且某个参数不区分大小写地等于 `-Command`。
-   - `base` 是 `cmd`，且某个参数不区分大小写地等于 `/c`。默认 shell 是 `pwsh`，但 `exec.run` 仍可以显式启动 `cmd /c`，这条不能漏。
+   - `base` 是 `cmd`，且某个参数不区分大小写地等于 `/c`。默认 shell 是 `pwsh`，但 `exec_run` 仍可以显式启动 `cmd /c`，这条不能漏。
 
 `python -c`、`node -e` 以及其他解释器的单行脚本不在这次二次搜索范围内。解释器脚本靠 L1 命令策略和 L2 隔离，不靠把每一种 `-c` / `-e` 都列进 shell 名单。
 
@@ -111,9 +111,9 @@ argv 里出现恰好等于 `-EncodedCommand` 的参数时，直接 `policy_denie
 
 `pty.max_sessions` 只数 `active` 与 `orphaned`。`closed` 不占这个名额。进程已经退出，缓冲再占着设备配额，会让一次断线在 `orphan_grace` 加 `closed_retain` 的时间里吃掉名额。
 
-`closed` 另有上限 `pty.closed_retain_max`，默认 20。超过时把关闭时间最早的 `closed` 立刻标成 `released` 并丢掉缓冲，不等保留期结束。这不返回错误。之后对该 id 的 `pty.read` 得到 `session_not_found`。
+`closed` 另有上限 `pty.closed_retain_max`，默认 20。超过时把关闭时间最早的 `closed` 立刻标成 `released` 并丢掉缓冲，不等保留期结束。这不返回错误。之后对该 id 的 `pty_read` 得到 `session_not_found`。
 
-`pty_limit` 的计数字段叫 `in_use`，见 [CTR-ERR-01](errors.md#ctr-err-01)。`scope` 为 `device` 时它是 `active` 与 `orphaned` 之和；`scope` 为 `caller` 时它是该调用方的 `active` 数。它不是 `pty.list` 里 `state` 为 `active` 的条数。
+`pty_limit` 的计数字段叫 `in_use`，见 [CTR-ERR-01](errors.md#ctr-err-01)。`scope` 为 `device` 时它是 `active` 与 `orphaned` 之和；`scope` 为 `caller` 时它是该调用方的 `active` 数。它不是 `pty_list` 里 `state` 为 `active` 的条数。
 
 ## RUL-13
 
@@ -122,9 +122,9 @@ argv 里出现恰好等于 `-EncodedCommand` 的参数时，直接 `policy_denie
 - 会话带有 `oauth_client`：新 owner 所在 MCP 会话必须记下同一个 `oauth_client`。经同一入口进来的 Codex 会话不能接管 Claude 会话留下的终端。两者的 `node_id` 都是入口节点，只比 `node_id` 不够。
 - 会话没有 `oauth_client`（本机环回或 tailnet 直连）：仍然只要求 `node_id` 相同。同一台设备上的另一个本机会话可以在断线后接回终端。
 
-`oauth_client` 来自 [RUL-02](#rul-02) 的请求头，在 `pty.open` 时复制到会话上，不从工具参数读取。这不是「单租户下可以放宽」的默认行为。
+`oauth_client` 来自 [RUL-02](#rul-02) 的请求头，在 `pty_open` 时复制到会话上，不从工具参数读取。这不是「单租户下可以放宽」的默认行为。
 
-`active` 会话的 `pty.transfer` 不套用上面的 `oauth_client` 限制。调用方必须是当前 owner，这一步是 owner 自愿把终端交给 `to_caller`，允许交给另一个 OAuth client 的会话。接收方仍须是 Agent 已经见过、并且仍然连接着的 `caller_id`，同时不能超过对方的 `max_per_caller`。限制只加在没有 owner 的 `orphaned` 接管上，避免另一个云端会话在无人同意时接走终端。
+`active` 会话的 `pty_transfer` 不套用上面的 `oauth_client` 限制。调用方必须是当前 owner，这一步是 owner 自愿把终端交给 `to_caller`，允许交给另一个 OAuth client 的会话。接收方仍须是 Agent 已经见过、并且仍然连接着的 `caller_id`，同时不能超过对方的 `max_per_caller`。限制只加在没有 owner 的 `orphaned` 接管上，避免另一个云端会话在无人同意时接走终端。
 
 ## RUL-14
 
@@ -132,7 +132,7 @@ argv 里出现恰好等于 `-EncodedCommand` 的参数时，直接 `policy_denie
 
 ## RUL-15
 
-`status.warnings` 与 `sys.info.warnings` 的差别：`sys.info` 的 `warnings` 是字符串数组，措辞可变，调用方不得依赖。控制通道的 `status.warnings` 是 `{code, severity, message}` 对象数组，`code` 稳定，因为托盘图标要靠它区分「需要重启」「热加载失败」「对端离线」。除此之外 `StatusResponse` 包含 `sys.info` 的全部字段，语义相同。两处的警告来源是同一份内核状态，文字可以相同。
+`status.warnings` 与 `sys_info.warnings` 的差别：`sys_info` 的 `warnings` 是字符串数组，措辞可变，调用方不得依赖。控制通道的 `status.warnings` 是 `{code, severity, message}` 对象数组，`code` 稳定，因为托盘图标要靠它区分「需要重启」「热加载失败」「对端离线」。除此之外 `StatusResponse` 包含 `sys_info` 的全部字段，语义相同。两处的警告来源是同一份内核状态，文字可以相同。
 
 ## RUL-16
 

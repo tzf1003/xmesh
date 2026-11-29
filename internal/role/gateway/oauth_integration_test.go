@@ -217,7 +217,7 @@ func Test_Gate4_OAuthGatewayAgent(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, tool := range list.Tools {
-		if strings.Contains(tool.Name, "pty.") || strings.HasSuffix(tool.Name, "fs.write") {
+		if strings.Contains(tool.Name, "pty_") || strings.HasSuffix(tool.Name, "fs_write") || strings.Contains(tool.Name, "pty.") || strings.HasSuffix(tool.Name, "fs.write") {
 			t.Fatal("narrowed catalog", tool.Name)
 		}
 	}

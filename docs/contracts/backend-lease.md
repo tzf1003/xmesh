@@ -2,7 +2,7 @@
 
 ## CTR-BE-01
 
-Agent 把后端的每个工具暴露为 `<backend>.<tool>`。`backend` 是配置键，`tool` 是后端 `tools/list` 返回的名字。两者用第一个 `.` 分割配置键，因此后端名不得包含 `.`。
+Agent 把后端的每个工具暴露为 `<backend>_<tool>`（超过 48 字符时带确定性哈希截断，确保满足 `^[a-zA-Z0-9_-]{1,64}$`；调用侧仍兼容 `<backend>.<tool>`）。`backend` 是配置键，`tool` 是后端 `tools/list` 返回的名字。两者用第一个 `_`（或兼容路径的第一个 `.`）分割配置键，因此后端名不得包含 `.` 或 `_`（若含特殊字符会被规范化）。
 
 ### 转发
 
@@ -36,7 +36,7 @@ stdio 进程退出或 HTTP 连续失败时：
 
 内置工具，仅对 `policy: exclusive` 的后端有意义。对 `shared` 或 `per-caller` 调用它们返回 `invalid_args`，并带 `reason: not_exclusive`；后端名不存在时同样 `invalid_args`，带 `reason: unknown_backend`。
 
-### backend.acquire
+### backend_acquire
 
 成功返回前，后端已经就绪且其当前工具目录已同步到 Agent 的 MCP 视图。调用方可以立即调用该目录中的工具；后端重启后的目录刷新不会暂时移除同名的保留工具。
 
@@ -46,11 +46,11 @@ stdio 进程退出或 HTTP 连续失败时：
 - 已有未过期租约且 owner 是调用方：把 TTL 延长到 `now + ttl`，**不**更换 token。返回同一租约。这使重试 acquire 是幂等的。
 - 已有未过期租约且 owner 不是调用方：`resource_busy`，`reason: held`。
 
-### backend.renew
+### backend_renew
 
 参数：`name`、`_lease_token`、`ttl`。`_lease_token` 必须等于当前租约的 `token` 且 owner 匹配，否则 `resource_busy`（`token_mismatch` 或 `token_stale`）。成功则延长 `Expires`，`token` 不变。参数名见 [RUL-06](rulings.md#rul-06)。
 
-### backend.release
+### backend_release
 
 参数：`name`、`_lease_token`。owner 与 `_lease_token` 都匹配时删除租约。token 计数器不减小。重复 release 同一个 `_lease_token` 返回成功，`released: true`，便于重试。不匹配返回 `resource_busy`。
 

@@ -190,33 +190,35 @@ def main():
                 assert info["roles"] == ["agent", "gateway"] and info["network"]["mode"] == "local", info
                 if options.pat:
                     status = subprocess.check_output([str(binary), "status", "--endpoint", f"http://{gateway}/mcp",
-                        "--tool", "local/sys.info", "--pat-file", str(pat_file), "--json"])
+                        "--tool", "local__sys_info", "--pat-file", str(pat_file), "--json"])
                     assert json.loads(status)["hostname"] == "smoke-node"
                 tools = client.request("tools/list", {})["tools"]
                 # The default tool surface is unified (CTR-GW-08): tools are listed once, unprefixed, with a device argument.
                 names = {tool["name"] for tool in tools}
-                assert "exec.run" in names and "local/exec.run" not in names, sorted(names)
-                assert "device" in next(tool for tool in tools if tool["name"] == "exec.run")["inputSchema"]["properties"]
-                client.call("local/fs.write", {"path": "roundtrip", "content": "SMOKE_PRIVATE_BODY"})
-                assert "SMOKE_PRIVATE_BODY" in client.call("local/fs.read", {"path": "roundtrip"})["content"]
+                assert "exec_run" in names and "local__exec_run" not in names and "local/exec.run" not in names, sorted(names)
+                assert "device" in next(tool for tool in tools if tool["name"] == "exec_run")["inputSchema"]["properties"]
+                # Backward-compatible legacy dot/slash name call also succeeds.
+                assert client.call("local/sys.info")["hostname"] == "smoke-node"
+                client.call("local__fs_write", {"path": "roundtrip", "content": "SMOKE_PRIVATE_BODY"})
+                assert "SMOKE_PRIVATE_BODY" in client.call("local__fs_read", {"path": "roundtrip"})["content"]
                 payload = bytes(range(256)) + b"\xef\xbb\xbfhello\r\n"
                 encoded = base64.b64encode(payload).decode()
                 upload = {"path": "transfer.bin", "data": encoded, "sha256": hashlib.sha256(payload).hexdigest()}
-                saved = client.call("local/fs.upload", upload)
+                saved = client.call("local__fs_upload", upload)
                 assert saved["sha256"] == upload["sha256"] and saved["bytes"] == len(payload)
-                downloaded = client.call("local/fs.download", {"path": upload["path"]})
+                downloaded = client.call("local__fs_download", {"path": upload["path"]})
                 assert base64.b64decode(downloaded["data"]) == payload
                 assert downloaded["sha256"] == saved["sha256"]
-                conflict = client.request("tools/call", {"name": "local/fs.upload", "arguments": upload})
+                conflict = client.request("tools/call", {"name": "local__fs_upload", "arguments": upload})
                 assert conflict.get("isError") and conflict["structuredContent"]["error"] == "conflict"
                 changed = b"replacement\x00\xff"
-                client.call("local/fs.upload", {"path": upload["path"], "data": base64.b64encode(changed).decode(),
+                client.call("local__fs_upload", {"path": upload["path"], "data": base64.b64encode(changed).decode(),
                     "sha256": hashlib.sha256(changed).hexdigest(), "force": True})
                 assert (workspace / upload["path"]).read_bytes() == changed
                 source, restored = root / "source.bin", root / "restored.bin"
                 source.write_bytes(bytes(range(256)) * 8193)
-                upload_file(client, "local/fs.upload", source, "chunked.bin", False)
-                download_file(client, "local/fs.download", "chunked.bin", restored, False)
+                upload_file(client, "local__fs_upload", source, "chunked.bin", False)
+                download_file(client, "local__fs_download", "chunked.bin", restored, False)
                 assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(restored.read_bytes()).digest()
                 script = 'printf SMOKE_EXEC_MARKER'
                 if options.isolation == "L2":
@@ -227,9 +229,9 @@ def main():
                     run = powershell("[Console]::Out.Write('SMOKE_EXEC_MARKER')")
                 else:
                     run = {"cmd": "sh", "args": ["-c", script]}
-                executed = client.call("local/exec.run", run)
+                executed = client.call("local__exec_run", run)
                 assert executed["exit_code"] == 0 and executed["stdout"] == "SMOKE_EXEC_MARKER", executed
-                terminal = client.call("local/pty.open", {"cols": 80, "rows": 24})
+                terminal = client.call("local__pty_open", {"cols": 80, "rows": 24})
                 sid, owner = terminal["session_id"], terminal["owner"]
                 assert owner.startswith("local/") and len(owner) > len("local/")
                 terminal_command = ("Write-Output ('SMOKE_' + 'PTY_MARKER')" if WINDOWS
@@ -239,27 +241,27 @@ def main():
                         '; then (printf blocked > ' + shlex.quote(str(outside)) +
                         ') 2>/dev/null; ' + terminal_command + '; fi')
                 newline = "\r" if WINDOWS else "\n"
-                client.call("local/pty.write", {"session_id": sid, "data": terminal_command + newline})
+                client.call("local__pty_write", {"session_id": sid, "data": terminal_command + newline})
                 text, cursor = "", 0
                 deadline = time.monotonic() + 5
                 while "SMOKE_PTY_MARKER" not in text and time.monotonic() < deadline:
-                    output = client.call("local/pty.read", {"session_id": sid, "cursor": cursor, "wait_ms": 100})
+                    output = client.call("local__pty_read", {"session_id": sid, "cursor": cursor, "wait_ms": 100})
                     text += output["data"]
                     cursor = output["next_cursor"]
                 assert "SMOKE_PTY_MARKER" in text, text
                 assert "job control turned off" not in text, text
-                client.call("local/pty.resize", {"session_id": sid, "cols": 101, "rows": 37})
+                client.call("local__pty_resize", {"session_id": sid, "cols": 101, "rows": 37})
                 size_command = ("Write-Output ('SMOKE_SIZE=' + $Host.UI.RawUI.WindowSize.Height + ' ' + "
                                 "$Host.UI.RawUI.WindowSize.Width)" if WINDOWS else "printf 'SMOKE_SIZE='; stty size")
-                client.call("local/pty.write", {"session_id": sid, "data": size_command + newline})
+                client.call("local__pty_write", {"session_id": sid, "data": size_command + newline})
                 resized = ""
                 deadline = time.monotonic() + 5
                 while "SMOKE_SIZE=37 101" not in resized and time.monotonic() < deadline:
-                    output = client.call("local/pty.read", {"session_id": sid, "cursor": cursor, "wait_ms": 100})
+                    output = client.call("local__pty_read", {"session_id": sid, "cursor": cursor, "wait_ms": 100})
                     resized += output["data"]
                     cursor = output["next_cursor"]
                 assert "SMOKE_SIZE=37 101" in resized, resized
-                assert client.call("local/pty.close", {"session_id": sid})["state"] == "closed"
+                assert client.call("local__pty_close", {"session_id": sid})["state"] == "closed"
                 assert outside.read_text() == "host-only", "sandbox changed host file"
                 client.close()
             finally:

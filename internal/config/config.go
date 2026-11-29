@@ -543,6 +543,15 @@ func Parse(b []byte) (*Config, error) {
 		if mesh, ok := root["mesh"].(map[string]any); ok && mesh["mode"] == "relay" {
 			return nil, fmt.Errorf("配置无效: /mesh/mode: relay 模式本期未实现，请改用 tailnet 或 lan")
 		}
+		if agentMap, ok := root["agent"].(map[string]any); ok {
+			if disabled, ok := agentMap["disabled_tools"].([]any); ok {
+				for i, item := range disabled {
+					if s, ok := item.(string); ok && strings.Contains(s, ".") {
+						disabled[i] = strings.ReplaceAll(s, ".", "_")
+					}
+				}
+			}
+		}
 	}
 	if e = compiled.Validate(normalized); e != nil {
 		return nil, e

@@ -92,7 +92,7 @@ func startDelegate(t *testing.T, delegate map[string]any) (*Agent, string, *mcp.
 func delegateNames(names []string) []string {
 	var out []string
 	for _, name := range names {
-		if strings.HasPrefix(name, "delegate.") {
+		if strings.HasPrefix(name, "delegate_") {
 			out = append(out, name)
 		}
 	}
@@ -148,7 +148,7 @@ func Test_CTRDLG01_SwitchHidesAndRefusesTheTools(t *testing.T) {
 	rewriteConfigFile(t, path, func(agent map[string]any) {
 		agent["delegate"] = map[string]any{"enabled": true, "runners": map[string]any{"claude": fakeRunnerConfig(t, "claude")}}
 	})
-	want := []string{"delegate.cancel", "delegate.list", "delegate.output", "delegate.run", "delegate.send"}
+	want := []string{"delegate_cancel", "delegate_list", "delegate_output", "delegate_run", "delegate_send"}
 	waitUntil(t, func() bool { return slices.Equal(delegateNames(listedToolNames(t, client)), want) })
 	if out = tool(t, client, "delegate.list", map[string]any{}); out.IsError {
 		t.Fatal("delegate.list refused after the switch went on", object(t, out))
@@ -182,7 +182,7 @@ func Test_CTRDLG06_RunThroughMCPWritesAnAuditRecordWithoutThePrompt(t *testing.T
 
 	rec := taskCompleteRecord(auditRecords(t, dir), taskID)
 	digest, _ := rec["args_digest"].(map[string]any)
-	if rec["task_status"] != "passed" || rec["status"] != "ok" || digest["runner"] != "claude" || digest["mode"] != "read" || digest["resolved_path"] != out["resolved_path"] {
+	if rec["tool"] != "delegate_run" || rec["task_status"] != "passed" || rec["status"] != "ok" || digest["runner"] != "claude" || digest["mode"] != "read" || digest["resolved_path"] != out["resolved_path"] {
 		t.Fatalf("task_complete record = %v", rec)
 	}
 	var text strings.Builder

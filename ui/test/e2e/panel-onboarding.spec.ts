@@ -59,7 +59,7 @@ test("device readiness and actual client verification are separate, and setup op
   await expect(page.getByTestId("setup-client-pending")).toBeVisible();
   await expect(page.getByTestId("setup-readiness")).toContainText("Device ready");
   await expect(page.getByTestId("setup-readiness")).toContainText("Client verification pending");
-  await expect(page.getByTestId("setup-verification-prompt")).toHaveValue(/local\/fs.stat/);
+  await expect(page.getByTestId("setup-verification-prompt")).toHaveValue(/local__fs_stat/);
   await page.getByTestId("setup-copy-prompt").click();
   await expect(page.getByTestId("toast")).toContainText("Verification prompt copied");
   await page.getByTestId("setup-verify").click();

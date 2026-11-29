@@ -2,7 +2,7 @@
 
 ## CTR-EXEC-01
 
-工具名：`exec.run`。在设备上启动一条非交互命令，等待它结束或超时，返回退出码与输出。
+工具名：`exec_run`。在设备上启动一条非交互命令，等待它结束或超时，返回退出码与输出。
 
 ### 参数
 
@@ -56,13 +56,13 @@
 
 ## CTR-EXEC-02
 
-工具名：`exec.output`。分页读取某次 `exec.run` 溢出的输出。
+工具名：`exec_output`。分页读取某次 `exec_run` 溢出的输出。
 
 ### 参数
 
 | 字段 | 类型 | 要求 |
 | --- | --- | --- |
-| `output_ref` | 字符串 | 必须。由 `exec.run` 发给同一 `caller_id` |
+| `output_ref` | 字符串 | 必须。由 `exec_run` 发给同一 `caller_id` |
 | `offset` | 整数 | 可以。默认 0。负值 → `invalid_args` |
 | `limit` | 整数 | 可以。默认 65536。最大 1 MiB，超过则按 1 MiB |
 | `stream` | 字符串 | 可以。`stdout`、`stderr` 或 `both`（默认） |

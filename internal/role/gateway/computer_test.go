@@ -45,8 +45,8 @@ func TestDesktopImagesAndParameterScopesThroughIngress(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 	c := connect(t, ts.URL+"/mcp")
-	waitFor(t, "computer discovery", 3e9, func() bool { return hasTool(t, c, "desktop/computer.open") })
-	if hasTool(t, c, "desktop/computer.erase") {
+	waitFor(t, "computer discovery", 3e9, func() bool { return hasTool(t, c, "desktop__computer_open") })
+	if hasTool(t, c, "desktop__computer_erase") {
 		t.Fatal("observation scope exposed backend tool")
 	}
 	denied := call(t, c, "desktop/computer.erase", map[string]any{})

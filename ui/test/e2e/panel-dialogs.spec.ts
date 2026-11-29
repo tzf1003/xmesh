@@ -108,7 +108,7 @@ test("Tailscale drawer close buttons return to device management", async () => {
 test("execution detail drawer closes on compact displays", async () => {
   h = await launch({ kernel: { capabilities: CAPS } });
   const now = new Date().toISOString();
-  h.kernel.panel.sessions.executions = [{ id: "close-test", tool: "fs.read", device: "node-a", caller: "gateway/a", layer: "agent", state: "running", started_at: now, updated_at: now }];
+  h.kernel.panel.sessions.executions = [{ id: "close-test", tool: "fs_read", device: "node-a", caller: "gateway/a", layer: "agent", state: "running", started_at: now, updated_at: now }];
   const page = await h.openPanel();
   await page.setViewportSize({ width: 640, height: 860 });
   await navigate(page, "sessions");
