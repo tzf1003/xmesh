@@ -6,12 +6,12 @@
 
 ## CTR-FS-01
 
-工具名：`fs.read`。
+工具名：`fs_read`。
 
 | 参数 | 要求 |
 | --- | --- |
 | `path` | 必须 |
-| `cwd` | 可以。工作目录，经 [CTR-CWD-01](cwd.md#ctr-cwd-01) 解析（支持别名、`~`、绝对路径），必须是已存在的目录；相对 `path` 以它为起点，缺省为 `agent.default_cwd`。本章所有 `fs.*` 工具都接受同名的可选参数 `cwd`，下面各表不再重复 |
+| `cwd` | 可以。工作目录，经 [CTR-CWD-01](cwd.md#ctr-cwd-01) 解析（支持别名、`~`、绝对路径），必须是已存在的目录；相对 `path` 以它为起点，缺省为 `agent.default_cwd`。本章所有 `fs_*` 工具都接受同名的可选参数 `cwd`，下面各表不再重复 |
 | `offset` | 可以。从 1 开始的行号，默认 1 |
 | `limit` | 可以。行数，默认 2000，最大 5000 |
 
@@ -27,9 +27,9 @@
 
 ## CTR-FS-02
 
-工具名：`fs.write`。整文件覆盖。
+工具名：`fs_write`。整文件覆盖。
 
-HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行此传输上限；JSON 转义也计入信封大小。更大的文件通过 [CTR-FS-08](#ctr-fs-08) 的 `fs.upload` 分块写入，其整文件上限由 `agent.fs.max_file_size` 配置。
+HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行此传输上限；JSON 转义也计入信封大小。更大的文件通过 [CTR-FS-08](#ctr-fs-08) 的 `fs_upload` 分块写入，其整文件上限由 `agent.fs.max_file_size` 配置。
 
 | 参数 | 要求 |
 | --- | --- |
@@ -45,7 +45,7 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 
 ## CTR-FS-03
 
-工具名：`fs.edit`。
+工具名：`fs_edit`。
 
 | 参数 | 要求 |
 | --- | --- |
@@ -53,15 +53,15 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 | `old_string` | 必须，非空 |
 | `new_string` | 必须，可以为空字符串，表示删除匹配文本 |
 | `replace_all` | 可以，默认 false |
-| `expected_sha256` | 可以，语义同 `fs.write` |
+| `expected_sha256` | 可以，语义同 `fs_write` |
 
 `replace_all` 为 false 时，匹配数必须为 1。零匹配 → `edit_not_found`。多于一处 → `edit_ambiguous`，`lines` 是每个匹配起点的 1-based 行号，文件不变。`replace_all` 为 true 时替换全部，零匹配仍是 `edit_not_found`。
 
-匹配是字节级的 UTF-8 子串，不忽略空白，不使用正则。成功后的写入路径与 `fs.write` 相同。成功返回 `resolved_path`、`sha256`、`replacements`。
+匹配是字节级的 UTF-8 子串，不忽略空白，不使用正则。成功后的写入路径与 `fs_write` 相同。成功返回 `resolved_path`、`sha256`、`replacements`。
 
 ## CTR-FS-04
 
-工具名：`fs.glob`。
+工具名：`fs_glob`。
 
 | 参数 | 要求 |
 | --- | --- |
@@ -75,7 +75,7 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 
 ## CTR-FS-05
 
-工具名：`fs.grep`。
+工具名：`fs_grep`。
 
 | 参数 | 要求 |
 | --- | --- |
@@ -103,35 +103,35 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 
 ## CTR-FS-06
 
-### fs.list
+### fs_list
 
 参数：`path`（必须，目录）、`depth`（默认 1，最大 5）、`show_hidden`（默认 false）。
 
 返回 `entries`：`name`、`type`（`file` / `dir` / `symlink` / `other`）、`size`、`mtime`。`depth > 1` 时 `name` 使用相对 `path` 的 `/` 分隔路径。不跟随目录符号链接向下遍历，避免循环。隐藏文件指基名以 `.` 开头；Windows 上同时排除设置了隐藏属性的项。
 
-### fs.stat
+### fs_stat
 
 参数：`path`。返回 `exists`、`type`、`size`、`mode`（八进制字符串）、`symlink`（布尔）、`mtime`。不存在时 `exists: false`，其余字段省略，这是成功结果，不是 `not_found`。这样模型可以探测路径。`stat` 仍然要经过 allow/deny，越界是 `invalid_cwd`，不能用 stat 探测 deny 里的路径是否存在。
 
-### fs.sha256
+### fs_sha256
 
 参数：`path`。对文件内容计算 SHA-256。目录返回 `invalid_cwd` / `not_directory`。大小超过 128 MiB 返回 `too_large`。成功：`sha256`、`bytes`。
 
 ## CTR-FS-07
 
-### fs.mkdir
+### fs_mkdir
 
 参数：`path`、`parents`（默认 false）。`parents` 为 false 且父目录不存在 → `invalid_cwd` / `parent_missing`。已存在且是目录：成功，`created: false`。已存在且不是目录：`conflict`。
 
-目标存在冲突返回 `path`、`mtime`。此检查只读取元数据，省略 `current_sha256`；需要文件哈希时调用 `fs.sha256`。
+目标存在冲突返回 `path`、`mtime`。此检查只读取元数据，省略 `current_sha256`；需要文件哈希时调用 `fs_sha256`。
 
-### fs.move
+### fs_move
 
 参数：`from`、`to`、`overwrite`（默认 false）。两端都要通过 Resolver。`overwrite` 为 false 且目标存在 → `conflict`。跨设备时允许复制后删除源；复制未完成时不得删除源。成功：`resolved_path` 为目标路径。
 
 目标存在冲突返回目标的 `path`、`mtime`，省略 `current_sha256`，源和目标保持原状。
 
-### fs.delete
+### fs_delete
 
 参数：`path`、`recursive`（默认 false）。
 
@@ -151,7 +151,7 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 
 每个调用方最多 8 个活动传输，节点最多 64 个；空闲 10 分钟的会话关闭并清理上传暂存文件，正常停机也清理。进程崩溃可能留下隐藏暂存文件，目标文件保持提交前状态。服务重启后需重新开始传输。
 
-### fs.download
+### fs_download
 
 新增可选参数 `chunk_size`，范围 1..1048576，默认 1048576。
 
@@ -159,7 +159,7 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 
 下载支持二进制、BOM、UTF-16 和混合换行，原样保留字节。每块读取前后复核同一句柄的大小和修改时间；末块返回前再次流式计算同一句柄的完整哈希，与已发送分块的累计哈希比较，元数据保持不变的原地改写也会被拒绝。源文件变化返回 `conflict`（`path`、`op: "fs.download"`），并关闭会话。源路径被原子替换时，句柄继续读取完整原文件。外部程序原地写入源文件时应先协调停止写入，以取得稳定版本。接收端应逐块校验，并核对 `file_sha256`、`file_bytes`，最后原子安装本地文件。
 
-### fs.upload
+### fs_upload
 
 | 参数 | 要求 |
 | --- | --- |
@@ -181,8 +181,8 @@ HTTP MCP 请求的完整 JSON 信封最多 16 MiB，Gateway 与 Agent 均执行�
 单块 Gateway 调用示例（文件内容 `hello`）：
 
 ```json
-{"name":"local/fs.upload","arguments":{"path":"artifact.bin","data":"aGVsbG8=","sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}}
-{"name":"local/fs.download","arguments":{"path":"artifact.bin"}}
+{"name":"local__fs_upload","arguments":{"path":"artifact.bin","data":"aGVsbG8=","sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}}
+{"name":"local__fs_download","arguments":{"path":"artifact.bin"}}
 ```
 
 大文件上传按上述 `final: false → transfer_id / next_offset → final: true` 循环；下载持续请求直到 `eof: true`。保存客户端示例见 [`scripts/file_transfer.py`](../../scripts/file_transfer.py)，它通过标准 MCP 使用分块传输，并在本地下载时校验后原子安装。

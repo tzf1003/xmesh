@@ -66,7 +66,7 @@ func TestPanelOriginAuditAndAuthorization(t *testing.T) {
 					if json.Unmarshal([]byte(line), &row) != nil {
 						t.Fatal("invalid audit")
 					}
-					if row["tool"] != "devices.list" {
+					if row["tool"] != "devices_list" {
 						continue
 					}
 					found = true

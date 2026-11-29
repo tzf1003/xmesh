@@ -151,7 +151,7 @@ func TestGatewayAndAgentExecutionHistoryLayers(t *testing.T) {
 	layers := map[string]string{}
 	logger.Observe(func(event map[string]any) {
 		tool, _ := event["tool"].(string)
-		if tool == "sys.info" || tool == "local/sys.info" {
+		if tool == "sys_info" || tool == "local__sys_info" {
 			mu.Lock()
 			layers[event["layer"].(string)] = event["execution_id"].(string)
 			mu.Unlock()

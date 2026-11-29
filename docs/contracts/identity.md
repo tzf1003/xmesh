@@ -18,7 +18,7 @@ Agent 只从传输层推导 `caller_id`：
 - `logical_session_id` 由设备会话服务生成。物理链路断线或换路时保留同一个 MCP 实例与逻辑会话标识。
 - 经入口的会话另记 `oauth_client`。只有本地信任记录授予 `tag:ingress` 的设备可以提供该身份；内部链路把它绑定到被认证的逻辑会话，外部 HTTP 入口从 OAuth 授权推导。同一设备不带 OAuth client 发起的内部链路会话不携带入口身份，按其余标签授权。
 
-工具参数里如果出现 `caller_id`、`owner` 或 `node_id`，一律忽略，不得覆盖传输层身份。唯一的例外是 `pty.transfer` 的 `to_caller`：那是目标身份，不是调用方身份，而且目标必须是 Agent 已经见过的、尚未过期的 `caller_id`，或者与调用方具有相同 `node_id` 的会话。禁止把会话转给任意字符串，以免成为伪造 owner 的入口。
+工具参数里如果出现 `caller_id`、`owner` 或 `node_id`，一律忽略，不得覆盖传输层身份。唯一的例外是 `pty_transfer` 的 `to_caller`：那是目标身份，不是调用方身份，而且目标必须是 Agent 已经见过的、尚未过期的 `caller_id`，或者与调用方具有相同 `node_id` 的会话。禁止把会话转给任意字符串，以免成为伪造 owner 的入口。
 
 ### 生命周期
 
@@ -35,4 +35,4 @@ Agent 只从传输层推导 `caller_id`：
 
 ### 在错误里的出现
 
-`held_by` 与 `owner` 使用完整 `caller_id`。对模型展示时不要替换成主机名；主机名放在 `sys.info` 和 `devices.list`。
+`held_by` 与 `owner` 使用完整 `caller_id`。对模型展示时不要替换成主机名；主机名放在 `sys_info` 和 `devices_list`。

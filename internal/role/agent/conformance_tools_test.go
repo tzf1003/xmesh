@@ -20,33 +20,33 @@ import (
 // The fs tools additionally accept `cwd`, the base directory that CTR-CWD-01
 // defines for relative paths.
 var contractTools = map[string]struct{ required, params []string }{
-	"sys.info":        {nil, nil},
-	"exec.run":        {[]string{"cmd"}, []string{"cmd", "args", "cwd", "env", "stdin", "timeout", "mode", "idempotency_key"}},
-	"exec.output":     {[]string{"output_ref"}, []string{"output_ref", "offset", "limit", "stream"}},
-	"pty.open":        {[]string{"cols", "rows"}, []string{"shell", "cwd", "env", "cols", "rows", "name"}},
-	"pty.write":       {[]string{"session_id", "data"}, []string{"session_id", "data"}},
-	"pty.read":        {[]string{"session_id"}, []string{"session_id", "cursor", "max_bytes", "wait_ms"}},
-	"pty.resize":      {[]string{"session_id", "cols", "rows"}, []string{"session_id", "cols", "rows"}},
-	"pty.signal":      {[]string{"session_id", "signal"}, []string{"session_id", "signal"}},
-	"pty.transfer":    {[]string{"session_id", "to_caller"}, []string{"session_id", "to_caller"}},
-	"pty.close":       {[]string{"session_id"}, []string{"session_id"}},
-	"pty.list":        {nil, nil},
-	"fs.download":     {[]string{"path"}, []string{"path", "transfer_id", "byte_offset", "chunk_size"}},
-	"fs.upload":       {[]string{"path", "data", "sha256"}, []string{"path", "data", "sha256", "force", "transfer_id", "byte_offset", "final"}},
-	"fs.read":         {[]string{"path"}, []string{"path", "offset", "limit"}},
-	"fs.write":        {[]string{"path", "content"}, []string{"path", "content", "expected_sha256"}},
-	"fs.edit":         {[]string{"path", "old_string", "new_string"}, []string{"path", "old_string", "new_string", "replace_all", "expected_sha256"}},
-	"fs.glob":         {[]string{"pattern"}, []string{"pattern", "path", "limit", "include_ignored"}},
-	"fs.grep":         {[]string{"pattern", "output_mode"}, []string{"pattern", "path", "glob", "type", "output_mode", "context", "ignore_case", "multiline", "head_limit"}},
-	"fs.list":         {[]string{"path"}, []string{"path", "depth", "show_hidden"}},
-	"fs.stat":         {[]string{"path"}, []string{"path"}},
-	"fs.sha256":       {[]string{"path"}, []string{"path"}},
-	"fs.mkdir":        {[]string{"path"}, []string{"path", "parents"}},
-	"fs.move":         {[]string{"from", "to"}, []string{"from", "to", "overwrite"}},
-	"fs.delete":       {[]string{"path"}, []string{"path", "recursive"}},
-	"backend.acquire": {[]string{"name", "ttl"}, []string{"name", "ttl"}},
-	"backend.renew":   {[]string{"name", "ttl", "_lease_token"}, []string{"name", "ttl", "_lease_token"}},
-	"backend.release": {[]string{"name", "_lease_token"}, []string{"name", "_lease_token"}},
+	"sys_info":        {nil, nil},
+	"exec_run":        {[]string{"cmd"}, []string{"cmd", "args", "cwd", "env", "stdin", "timeout", "mode", "idempotency_key"}},
+	"exec_output":     {[]string{"output_ref"}, []string{"output_ref", "offset", "limit", "stream"}},
+	"pty_open":        {[]string{"cols", "rows"}, []string{"shell", "cwd", "env", "cols", "rows", "name"}},
+	"pty_write":       {[]string{"session_id", "data"}, []string{"session_id", "data"}},
+	"pty_read":        {[]string{"session_id"}, []string{"session_id", "cursor", "max_bytes", "wait_ms"}},
+	"pty_resize":      {[]string{"session_id", "cols", "rows"}, []string{"session_id", "cols", "rows"}},
+	"pty_signal":      {[]string{"session_id", "signal"}, []string{"session_id", "signal"}},
+	"pty_transfer":    {[]string{"session_id", "to_caller"}, []string{"session_id", "to_caller"}},
+	"pty_close":       {[]string{"session_id"}, []string{"session_id"}},
+	"pty_list":        {nil, nil},
+	"fs_download":     {[]string{"path"}, []string{"path", "transfer_id", "byte_offset", "chunk_size"}},
+	"fs_upload":       {[]string{"path", "data", "sha256"}, []string{"path", "data", "sha256", "force", "transfer_id", "byte_offset", "final"}},
+	"fs_read":         {[]string{"path"}, []string{"path", "offset", "limit"}},
+	"fs_write":        {[]string{"path", "content"}, []string{"path", "content", "expected_sha256"}},
+	"fs_edit":         {[]string{"path", "old_string", "new_string"}, []string{"path", "old_string", "new_string", "replace_all", "expected_sha256"}},
+	"fs_glob":         {[]string{"pattern"}, []string{"pattern", "path", "limit", "include_ignored"}},
+	"fs_grep":         {[]string{"pattern", "output_mode"}, []string{"pattern", "path", "glob", "type", "output_mode", "context", "ignore_case", "multiline", "head_limit"}},
+	"fs_list":         {[]string{"path"}, []string{"path", "depth", "show_hidden"}},
+	"fs_stat":         {[]string{"path"}, []string{"path"}},
+	"fs_sha256":       {[]string{"path"}, []string{"path"}},
+	"fs_mkdir":        {[]string{"path"}, []string{"path", "parents"}},
+	"fs_move":         {[]string{"from", "to"}, []string{"from", "to", "overwrite"}},
+	"fs_delete":       {[]string{"path"}, []string{"path", "recursive"}},
+	"backend_acquire": {[]string{"name", "ttl"}, []string{"name", "ttl"}},
+	"backend_renew":   {[]string{"name", "ttl", "_lease_token"}, []string{"name", "ttl", "_lease_token"}},
+	"backend_release": {[]string{"name", "_lease_token"}, []string{"name", "_lease_token"}},
 }
 
 func sorted(in []string) []string {
@@ -101,7 +101,7 @@ func Test_CONARCH06_NoWorktreeTools_SurfaceMatchesContract(t *testing.T) {
 			props = append(props, name)
 		}
 		allowed := append([]string{}, want.params...)
-		if strings.HasPrefix(tool.Name, "fs.") {
+		if strings.HasPrefix(tool.Name, "fs_") {
 			allowed = append(allowed, "cwd")
 		}
 		if !reflect.DeepEqual(sorted(props), sorted(allowed)) {

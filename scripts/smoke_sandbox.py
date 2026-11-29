@@ -67,7 +67,7 @@ def main():
                     while True:
                         try:
                             client = MCP(gateway, gateway_token)
-                            result = client.request("tools/call", {"name": "local/sys.info", "arguments": {}})
+                            result = client.request("tools/call", {"name": "local__sys_info", "arguments": {}})
                             if result.get("isError") and (result.get("structuredContent") or {}).get("error") == "not_found":
                                 client.close()
                                 client = None
@@ -125,7 +125,7 @@ def main():
                 try:
                     deadline = time.monotonic() + 45
                     while True:
-                        rows = observer.call("devices.list")["devices"]
+                        rows = observer.call("devices_list")["devices"]
                         if not any(row["id"] == name and row["online"] for row in rows):
                             break
                         assert time.monotonic() < deadline, "Exited sandbox is still online"

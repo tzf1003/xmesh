@@ -225,7 +225,7 @@
     },
     "PeerInfo": {
       "type": "object",
-      "description": "网关对该设备 sys.info 的后台读取结果（1.1 起）。本节点自己、离线设备、没有网关角色的节点上省略。",
+      "description": "网关对该设备 sys_info 的后台读取结果（1.1 起）。本节点自己、离线设备、没有网关角色的节点上省略。",
       "additionalProperties": false,
       "required": [
         "refreshed_at",

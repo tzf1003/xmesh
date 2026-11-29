@@ -194,7 +194,7 @@ func Test_CONCONC02_OneTransportIdentityEverywhere(t *testing.T) {
 			}
 		}
 	}
-	if !seen["pty.open"] || !seen["backend.acquire"] {
+	if !seen["pty_open"] || !seen["backend_acquire"] {
 		t.Fatalf("audit does not carry the same caller_id: %v", seen)
 	}
 }

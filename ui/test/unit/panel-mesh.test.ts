@@ -426,7 +426,7 @@ test("service: the matrix reports both layers and mismatches", async () => {
   if (all.ok) {
     const m = all.data as { cells: { src: string; mismatch?: string; allowedTools: string[] }[] };
     assert.equal(m.cells.length, 3);
-    assert.deepEqual(m.cells[0]!.allowedTools, ["exec.run", "fs.read"]);
+    assert.deepEqual(m.cells[0]!.allowedTools, ["exec_run", "fs_read"]);
   }
   const only = await svc.request({ op: "matrix", mismatchOnly: true });
   assert.ok(only.ok);

@@ -194,14 +194,14 @@ func Test_WindowsSystemServiceRuntime(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	defer client.Close()
-	info := scmTool(t, ctx, client, "sys.info", map[string]any{})
+	info := scmTool(t, ctx, client, "sys_info", map[string]any{})
 	if info["hostname"] != name || info["os"] != "windows" {
 		t.Fatal("SCM runtime identity", info)
 	}
 	if computerEnabled {
 		verifySCMComputer(t, ctx, client)
 	}
-	scmTool(t, ctx, client, "fs.write", map[string]any{"path": "service-proof.txt", "content": "SCM runtime proof"})
+	scmTool(t, ctx, client, "fs_write", map[string]any{"path": "service-proof.txt", "content": "SCM runtime proof"})
 	proof, err := os.ReadFile(filepath.Join(root, "service-proof.txt"))
 	if err != nil || string(proof) != "SCM runtime proof" {
 		t.Fatal("SCM file side effect", string(proof), err)

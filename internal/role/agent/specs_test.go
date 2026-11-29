@@ -16,21 +16,21 @@ func Test_ToolSchemasRejectUnknownArgs(t *testing.T) {
 		properties := s.schema["properties"].(map[string]any)
 		required, _ := s.schema["required"].([]string)
 		for _, key := range required {
-			if name == "computer.open" && key == "mode" {
+			if name == "computer_open" && key == "mode" {
 				args[key] = "observe"
 				continue
 			}
-			if name == "computer.act" && key == "actions" {
+			if name == "computer_act" && key == "actions" {
 				args[key] = []map[string]any{{"type": "wait", "duration_ms": 1}}
 				continue
 			}
-			if name == "computer.ref_read" {
+			if name == "computer_ref_read" {
 				if v, ok := map[string]string{"ref": "@s1:e1", "snapshot_id": "s1", "op": "get", "property": "text"}[key]; ok {
 					args[key] = v
 					continue
 				}
 			}
-			if name == "computer.ref_act" {
+			if name == "computer_ref_act" {
 				if v, ok := map[string]string{"ref": "@s1:e1", "snapshot_id": "s1", "op": "click"}[key]; ok {
 					args[key] = v
 					continue
@@ -89,11 +89,11 @@ func Test_ToolSchemasRejectUnknownArgsOverMCP(t *testing.T) {
 			t.Fatal("advertised schema is open", listed.Name, listed.InputSchema)
 		}
 	}
-	o := tool(t, client, "fs.stat", map[string]any{"path": "missing.txt", "recurse": true})
+	o := tool(t, client, "fs_stat", map[string]any{"path": "missing.txt", "recurse": true})
 	if !o.IsError || object(t, o)["error"] != "invalid_args" {
 		t.Fatal("misspelled optional argument accepted", o)
 	}
-	if o = tool(t, client, "fs.stat", map[string]any{"path": "missing.txt", "owner": "forged/owner"}); o.IsError {
+	if o = tool(t, client, "fs_stat", map[string]any{"path": "missing.txt", "owner": "forged/owner"}); o.IsError {
 		t.Fatal("forged identity must be ignored", object(t, o))
 	}
 }

@@ -54,7 +54,7 @@ func Test_FileTransferDisabledTools(t *testing.T) {
 	})
 	client := connect(t, url)
 	names := listedToolNames(t, client)
-	for _, name := range []string{"fs.upload", "fs.download"} {
+	for _, name := range []string{"fs_upload", "fs_download"} {
 		if slices.Contains(names, name) {
 			t.Fatal("disabled transfer listed", name)
 		}

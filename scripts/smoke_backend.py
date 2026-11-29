@@ -116,37 +116,37 @@ def main():
                 # The backend starts with the Agent; remember which process it is.
                 first_pid = wait_until(lambda: next((r["pid"] for r in records(log) if r["event"] == "start"), None),
                                        "the backend to start")
-                wanted = {"local/ida.echo", "local/backend.acquire", "local/backend.renew", "local/backend.release"}
+                wanted = {"local__ida_echo", "local__backend_acquire", "local__backend_renew", "local__backend_release"}
                 # The Gateway fills its catalog from the Agent shortly after it starts listening.
                 wait_until(lambda: wanted <= {tool["name"] for tool in first.request("tools/list", {})["tools"]},
                            "the Gateway to list the backend tools")
 
                 # Lease: the first session holds it, the second one cannot use or take it.
-                lease = first.call("local/backend.acquire", {"name": "ida", "ttl": "5m"})
+                lease = first.call("local__backend_acquire", {"name": "ida", "ttl": "5m"})
                 token = lease["token"]
                 assert lease["resource"] == "backend:ida" and token >= 1, lease
-                missing = error_of(second.request("tools/call", {"name": "local/ida.echo", "arguments": {}}))
+                missing = error_of(second.request("tools/call", {"name": "local__ida_echo", "arguments": {}}))
                 assert missing["error"] == "lease_required", missing
                 borrowed = error_of(second.request("tools/call", {
-                    "name": "local/ida.echo", "arguments": {"_lease_token": token}}))
+                    "name": "local__ida_echo", "arguments": {"_lease_token": token}}))
                 assert borrowed["error"] == "resource_busy" and borrowed["reason"] == "token_mismatch", borrowed
-                busy = error_of(second.request("tools/call", {"name": "local/backend.acquire",
+                busy = error_of(second.request("tools/call", {"name": "local__backend_acquire",
                                                               "arguments": {"name": "ida", "ttl": "5m"}}))
                 assert busy["error"] == "resource_busy" and busy["reason"] == "held", busy
                 assert not calls(log), "a rejected call reached the backend: %r" % calls(log)
 
                 # Calls with the token pass through, with the token removed and ordinary fields intact.
-                echoed = first.call("local/ida.echo", {"_lease_token": token, "token": "business-field", "value": 7})
+                echoed = first.call("local__ida_echo", {"_lease_token": token, "token": "business-field", "value": 7})
                 assert echoed["arguments"] == {"token": "business-field", "value": 7}, echoed
                 seen = calls(log)
                 assert len(seen) == 1 and "_lease_token" not in json.dumps(seen[0]), seen
-                assert first.call("local/backend.renew", {"name": "ida", "_lease_token": token, "ttl": "5m"})["token"] == token
+                assert first.call("local__backend_renew", {"name": "ida", "_lease_token": token, "ttl": "5m"})["token"] == token
 
                 # Kill the backend from outside the Agent.
                 kill(first_pid)
                 # The next call with the old token must fail. Besides the lease errors, not_found and
                 # unknown_tool are tolerated here: see settled() and attempt().
-                crashed = error_of(attempt(first, "local/ida.echo", {"_lease_token": token}))
+                crashed = error_of(attempt(first, "local__ida_echo", {"_lease_token": token}))
                 assert crashed["error"] in ("backend_unavailable", "resource_busy", "not_found", "unknown_tool"), crashed
                 if crashed["error"] == "resource_busy":
                     assert crashed["reason"] == "token_stale", crashed
@@ -158,19 +158,19 @@ def main():
                 assert second_pid != first_pid
 
                 def reacquire():
-                    result = settled(second, "local/backend.acquire", {"name": "ida", "ttl": "5m"})
+                    result = settled(second, "local__backend_acquire", {"name": "ida", "ttl": "5m"})
                     return None if result.get("isError") else result["structuredContent"]
 
                 fresh = wait_until(reacquire, "a new lease after the crash")
                 assert fresh["token"] > token, (fresh, token)
-                stale = error_of(settled(first, "local/ida.echo", {"_lease_token": token}))
+                stale = error_of(settled(first, "local__ida_echo", {"_lease_token": token}))
                 assert stale["error"] == "resource_busy" and stale["reason"] in ("token_stale", "token_mismatch"), stale
-                after = settled(second, "local/ida.echo", {"_lease_token": fresh["token"], "value": "after-restart"})
+                after = settled(second, "local__ida_echo", {"_lease_token": fresh["token"], "value": "after-restart"})
                 assert not after.get("isError"), after
                 after = after["structuredContent"]
                 assert after["pid"] == second_pid and after["arguments"] == {"value": "after-restart"}, after
                 assert all("_lease_token" not in json.dumps(item) for item in calls(log))
-                assert second.call("local/backend.release", {"name": "ida", "_lease_token": fresh["token"]})["released"]
+                assert second.call("local__backend_release", {"name": "ida", "_lease_token": fresh["token"]})["released"]
                 first.close()
                 second.close()
             finally:

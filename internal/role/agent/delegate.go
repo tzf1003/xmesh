@@ -33,7 +33,7 @@ func (a *Agent) delegateEnded(end delegate.End) {
 		"event":       "task_complete",
 		"caller":      end.Caller,
 		"device":      a.store.Get().Node.Name,
-		"tool":        "delegate.run",
+		"tool":        "delegate_run",
 		"args_digest": map[string]any{"runner": end.Runner, "resolved_path": end.ResolvedPath, "mode": end.Mode},
 		"run_id":      end.TaskID,
 		"task_status": taskStatus,

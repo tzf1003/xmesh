@@ -113,7 +113,7 @@ func TestOnboardingNativeService(t *testing.T) {
 		t.Fatal("no MCP tools", e)
 	}
 	for _, tool := range tools.Tools {
-		if strings.Contains(tool.Name, "exec.") || strings.Contains(tool.Name, "fs.write") {
+		if strings.Contains(tool.Name, "exec_") || strings.Contains(tool.Name, "fs_write") || strings.Contains(tool.Name, "exec.") || strings.Contains(tool.Name, "fs.write") {
 			t.Fatal("read-only advertised write tool", tool.Name)
 		}
 	}

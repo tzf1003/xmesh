@@ -113,7 +113,7 @@ func TestRunPersistsWaitAndResumeWithoutReinstall(t *testing.T) {
 	if j.Status != "succeeded" || !j.Readiness.ClientVerified {
 		t.Fatal(j.Status)
 	}
-	if !strings.Contains(j.VerificationPath, j.ID) || j.VerificationTool != "local/fs.stat" {
+	if !strings.Contains(j.VerificationPath, j.ID) || j.VerificationTool != "local__fs_stat" {
 		t.Fatal("missing unique challenge")
 	}
 }
@@ -277,7 +277,7 @@ func TestNetworkWaitResumesIdentityAndCloudHasScopedIngress(t *testing.T) {
 	if !cfg.HasRole("ingress") || len(cfg.Ingress.OAuth.DynamicClientScopes) != 3 {
 		t.Fatal("ingress scope missing")
 	}
-	if !strings.HasPrefix(j.VerificationTool, "test-node/") {
+	if !strings.HasPrefix(j.VerificationTool, "test-node__") {
 		t.Fatal(j.VerificationTool)
 	}
 }

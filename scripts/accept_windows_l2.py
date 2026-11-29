@@ -34,7 +34,7 @@ SECRET = "host-only-secret"
 
 
 def run(client, *args):
-    result = client.request("tools/call", {"name": "local/exec.run", "arguments": {"cmd": "cmd.exe", "args": ["/d", "/c", *args]}})
+    result = client.request("tools/call", {"name": "local__exec_run", "arguments": {"cmd": "cmd.exe", "args": ["/d", "/c", *args]}})
     content = result.get("structuredContent") or {}
     return {"is_error": bool(result.get("isError")), "exit_code": content.get("exit_code"), "error": content.get("error"),
             "rule": content.get("rule"), "reason": content.get("reason"), "text": f"{content.get('stdout', '')}{content.get('stderr', '')}"}
@@ -71,7 +71,7 @@ def main(argv=None):
     marker = f"l2-accept-{uuid.uuid4().hex[:8]}.txt"
     client = MCP(options.gateway, token)
     try:
-        info = client.call("local/sys.info")
+        info = client.call("local__sys_info")
         warnings = "\n".join(str(item) for item in info.get("warnings") or [])
         if options.expect_refused:
             checks.extend(judge_refusal(warnings, run(client, "echo", "x")))

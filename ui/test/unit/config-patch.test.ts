@@ -12,7 +12,7 @@ test("a patch with set and delete edits passes unchanged", () => {
 });
 
 test("values may be any JSON: arrays, strings, null and nested maps", () => {
-  for (const value of [["exec.run"], "x", null, false, 0, { a: { b: [1, { c: null }] } }, []]) {
+  for (const value of [["exec_run"], "x", null, false, 0, { a: { b: [1, { c: null }] } }, []]) {
     assert.ok(parseConfigPatch({ edits: [{ path: "/agent/x", value }], etag: ETAG, dryRun: false }), JSON.stringify(value));
   }
 });

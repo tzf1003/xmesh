@@ -19,7 +19,11 @@ export function initialArgs(tool: ToolDescriptor): Record<string, unknown> {
   return Object.fromEntries(Object.entries(props ?? {}).filter(([, p]) => p.default !== undefined).map(([k, p]) => [k, p.default]));
 }
 
-export function toolGroup(name: string): string { return name.split("/").at(-1)!.split(".")[0]!; }
+export function toolGroup(name: string): string {
+  const local = name.includes("__") ? name.slice(name.indexOf("__") + 2) : name.split("/").at(-1)!;
+  const sep = local.includes(".") ? "." : "_";
+  return local.split(sep)[0]!;
+}
 
 // A CSP-safe form check. Full JSON Schema validation remains the remote tool's responsibility.
 function validateBasic(schema: Record<string, unknown>, value: unknown, path: string, depth: number): string | undefined {

@@ -45,7 +45,7 @@ def burst(endpoints, tokens, device, attempts):
     def attempt(index):
         endpoint = endpoints[index % len(endpoints)]
         session = accept_net.Session(endpoint, tokens[endpoint.issuer])
-        ok, content = session.call(device + "/pty.open", {"cols": 80, "rows": 24})
+        ok, content = session.call(device + "__pty_open", {"cols": 80, "rows": 24})
         return classify(ok, content), session, content.get("session_id"), content
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=attempts) as pool:
@@ -95,7 +95,7 @@ def main(argv=None):
             report = {"mode": "authority-down", "outcomes": names}
         else:
             ours = {outcome[2] for outcome in outcomes if outcome[2]}
-            ok, listing = outcomes[0][1].call(options.device + "/pty.list")
+            ok, listing = outcomes[0][1].call(options.device + "__pty_list")
             live = None
             if ok:
                 live = len([row for row in listing.get("sessions", [])
@@ -116,7 +116,7 @@ def main(argv=None):
         for _, session, session_id, _ in held:
             try:
                 if session_id:
-                    session.call(options.device + "/pty.close", {"session_id": session_id})
+                    session.call(options.device + "__pty_close", {"session_id": session_id})
             except (OSError, RuntimeError):
                 pass
             session.close()

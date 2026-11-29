@@ -154,8 +154,11 @@ func (l *Logger) recordSessionOrigin(x *Execution, origin, oauthSession, caller,
 	_ = json.Unmarshal(b, &out)
 	resolved, _ := out["resolved_path"].(string)
 	localTool := tool[strings.LastIndex(tool, "/")+1:]
+	if _, rest, ok := strings.Cut(localTool, "__"); ok {
+		localTool = rest
+	}
 	event := "tool_call"
-	if strings.HasPrefix(localTool, "pty.") {
+	if strings.HasPrefix(localTool, "pty.") || strings.HasPrefix(localTool, "pty_") {
 		event = strings.Replace(localTool, ".", "_", 1)
 	}
 	if event == "pty_list" || event == "pty_resize" || event == "pty_read" {
@@ -180,7 +183,7 @@ func (l *Logger) recordSessionOrigin(x *Execution, origin, oauthSession, caller,
 			record["run_id"], record["task_status"] = row.RunID, row.TaskStatus
 		}
 	}
-	if strings.HasPrefix(localTool, "computer.") {
+	if strings.HasPrefix(localTool, "computer.") || strings.HasPrefix(localTool, "computer_") {
 		// A digest of a short typed secret can be guessed. Desktop audit keeps only sizes,
 		// key names and opaque operation identifiers, including at forwarding layers.
 		digest := record["args_digest"].(map[string]any)
@@ -198,7 +201,7 @@ func (l *Logger) recordSessionOrigin(x *Execution, origin, oauthSession, caller,
 			digest["session_id"] = meta.SessionID
 		}
 	}
-	if strings.HasPrefix(localTool, "delegate.") {
+	if strings.HasPrefix(localTool, "delegate.") || strings.HasPrefix(localTool, "delegate_") {
 		delegateDigest(record, args, out)
 	}
 	if origin == "panel" {
@@ -214,12 +217,12 @@ func (l *Logger) recordSessionOrigin(x *Execution, origin, oauthSession, caller,
 		Session string `json:"session_id"`
 	}
 	_ = json.Unmarshal(args, &params)
-	if localTool == "pty.close" {
+	if localTool == "pty.close" || localTool == "pty_close" {
 		if e := l.flush(time.Now(), true, caller, params.Session); e != nil {
 			return e
 		}
 	}
-	if localTool == "pty.read" && !isError {
+	if (localTool == "pty.read" || localTool == "pty_read") && !isError {
 		data, _ := out["data"].(string)
 		if x != nil {
 			// Execution history correlates every completed read by its opaque

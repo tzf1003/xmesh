@@ -20,7 +20,7 @@
 | CON-ARCH-02：六个发布目标交叉编译 | `Test_CONARCH02_*`，`XMESH_TEST_CROSSBUILD=1`，在 `go.yml` 的 ubuntu 扩展检查中运行（发布标签、手动或每周定时）；`release.yml` 打包时再构建一次 |
 | 门 1、门 2 的进程级冒烟 | `scripts/smoke_local.py`（L1 与 `--pat`）、`scripts/smoke_backend.py`，在 `go.yml` 三个系统的矩阵里运行 |
 | 门 3 的 tailnet 互联（仅直连路径） | `headscale.yml`：一次性 Headscale、两个 tsnet 节点互调、`Test_TailnetPeerConnectivity` |
-| 门 4 的 OAuth 协议路径 | `headscale.yml` 里的 `scripts/oauth_client.py`：动态注册、PKCE、登录、`tools/list`、`exec.run`；证明协议，不证明 claude.ai 的展示 |
+| 门 4 的 OAuth 协议路径 | `headscale.yml` 里的 `scripts/oauth_client.py`：动态注册、PKCE、登录、`tools/list`、`exec_run`；证明协议，不证明 claude.ai 的展示 |
 | 发布门禁 | `release.yml` 等待同一提交、同一发布标签触发的完整 `go.yml` CI 成功，包含三平台、契约、UI、Headscale 和桌面执行器验收 |
 | L2 沙箱的真实拒绝 | `go.yml` 的 `l2-unix`（ubuntu 装 bubblewrap 并放开 user namespace，macOS 用 sandbox-exec）：`XMESH_TEST_L2=1 go test -race ./internal/policy ./internal/pty ./internal/exec -run L2`，其中 `Test_L2CannotConnectToControlSocket` 证明沙箱连不上控制套接字 |
 | Windows L2 联合验证 | `windows-diagnostics.yml` 的 `joint` 手动任务：开关打开的 `serve`（`Test_WindowsL2Serve*`，含 `Test_WindowsL2ServeSandboxCannotOpenControlPipe`）、`Test_WindowsManagedRunner*` 与全部 `WindowsAppContainer` 反例连续三轮 |
@@ -42,15 +42,15 @@
 | CON-IMPL-01 CON-IMPL-03 CON-IMPL-04 CON-IMPL-05 | 包顺序可在本机测；锁分离；Windows shell；grep 两路同构 |
 | INV-02 INV-05 INV-06 INV-07 | `closed` 不占名额；`pty_limit.in_use` 不含 closed；拒绝无副作用；原子写；cursor 覆写 |
 | CTR-ERR-01 CTR-ID-01 CTR-CWD-01 | 错误模式、身份、路径 |
-| CTR-SYS-01 | `sys.info` 字段与配置一致 |
+| CTR-SYS-01 | `sys_info` 字段与配置一致 |
 | CTR-EXEC-01 CTR-EXEC-02 | 不经 shell、截断与分页、超时不留下失控进程 |
 | CTR-PTY-01 CTR-PTY-02 | 四状态、long-poll、关闭顺序、列表不含缓冲文本 |
 | CTR-FS-01 CTR-FS-02 CTR-FS-03 CTR-FS-04 CTR-FS-05 CTR-FS-06 CTR-FS-07 CTR-FS-08 | 各文件工具的错误码与成功字段 |
 | CTR-CFG-01 | `examples/xmesh.config.json` 通过模式；Funnel 配了 domain 的反例失败；非法配置拒绝启动 |
-| CTR-CFG-02 | 对应 [CTR-CFG-01](contracts/config.md#ctr-cfg-01) 的“热加载与冷加载”一节（该节尚未单独编号，测试以 `Test_CTRCFG02_*` 命名）：热加载失败保持上一份有效配置，写入 `policy_reload_failed` 审计事件并累计到 `sys.info` 的 `policy_reload_failures`；`node.name`、`node.roles` 里 `agent` 的增减、`mesh`、`audit` 变更只置 `restart_required`、不改变运行中的值；`gateway.listen`、`ingress` 段与 `node.roles` 里 `gateway`、`ingress` 的增减在运行中生效，没能应用的部分留在 `apply_errors` 与 `policy_reload_failed` 警告里，运行中的状态不变；禁止目录文件无法加载时沿用上一份；后端监督循环随配置增删后端 |
+| CTR-CFG-02 | 对应 [CTR-CFG-01](contracts/config.md#ctr-cfg-01) 的“热加载与冷加载”一节（该节尚未单独编号，测试以 `Test_CTRCFG02_*` 命名）：热加载失败保持上一份有效配置，写入 `policy_reload_failed` 审计事件并累计到 `sys_info` 的 `policy_reload_failures`；`node.name`、`node.roles` 里 `agent` 的增减、`mesh`、`audit` 变更只置 `restart_required`、不改变运行中的值；`gateway.listen`、`ingress` 段与 `node.roles` 里 `gateway`、`ingress` 的增减在运行中生效，没能应用的部分留在 `apply_errors` 与 `policy_reload_failed` 警告里，运行中的状态不变；禁止目录文件无法加载时沿用上一份；后端监督循环随配置增删后端 |
 | RUL-01 RUL-04 RUL-05 RUL-07 RUL-08 RUL-10 RUL-11 RUL-12 | 排队含 `retry_after_ms`；缓存；内联阈值；状态名；MCP 承载；编辑错误码；规范化命令行；closed 配额 |
 
-Claude Code 连上本机 URL，完成一次 `fs.read`、一次 `fs.write`、一次 `pty.open` + `pty.write` + `pty.read`。这是门 1 的人工观察，不代替上表的单元测试。
+Claude Code 连上本机 URL，完成一次 `fs_read`、一次 `fs_write`、一次 `pty_open` + `pty_write` + `pty_read`。这是门 1 的人工观察，不代替上表的单元测试。
 
 Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通过，证据见 [Windows 验收记录](validation/2026-10-15-windows.md)。Claude Code 连接与目标用户登录会话仍按各自场景验收。
 
@@ -91,12 +91,12 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | --- | --- |
 | CON-ARCH-01 CON-ARCH-04 CON-ARCH-07 | 云端只有 MCP + OAuth；Gateway 重启不丢 Agent 上的租约；单主体登录 |
 | CON-SEC-02 CON-SEC-09 CON-SEC-11 | 入口不能关认证；PKCE 与动态注册可用；注册和登录口令超限返回 429 |
-| INV-03 INV-08 | Gateway 无设备状态；云端工具名没有 `local/` |
+| INV-03 INV-08 | Gateway 无设备状态；云端工具名没有 `local__`（也不含 `local/`） |
 | CTR-GW-01 CTR-GW-02 CTR-GW-03 | 前缀、搜索、会话默认值只活在当前连接 |
 | CTR-OAUTH-01 CTR-OAUTH-02 | 发现文档、授权码、scope 展开与 `tools/list` 过滤 |
 | RUL-02 RUL-09 RUL-13 | 入网后本机环回用本节点 ID；入口会话带 oauth client 头；`fs:*` 展开；orphaned 接管要求同一个 oauth client；active 的 transfer 是 owner 自愿交接 |
 
-claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-dev-01/exec.run` 并成功调用一次。连接器只显示已连接、对话里没有工具，视为门 4 失败。
+claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-dev-01__exec_run`（或 `unified` 模式下的 `exec_run`）并成功调用一次。连接器只显示已连接、对话里没有工具，视为门 4 失败。
 
 ## 阶段 5 · 治理与硬化
 
@@ -109,7 +109,7 @@ claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-
 | CTR-AUD-01 | 正例通过模式；含 stdout 的反例失败 |
 | CTR-GW-05 | `drain: keep` 拒绝新调用并保留旧 PTY；`drain: kill` 终止会话 |
 | CTR-GW-07 | 每个请求都要令牌（含回环）；来源、Host、令牌任一层拒绝即 401；地址列表只列真正可达的地址 |
-| CTR-GW-08 | `unified` 去重并注入 `device`；`device` 改写与 `tools.call` 在审计、配额、授权之前完成，与直接调用一致；列表长度不随设备数增长 |
+| CTR-GW-08 | `unified` 去重并注入 `device`；`device` 改写与 `tools_call` 在审计、配额、授权之前完成，与直接调用一致；列表长度不随设备数增长 |
 | CON-SEC-10 | L2 沙箱在 Linux 上用 bwrap 或 nsjail 跑一条被允许的命令，并挡住网络与凭证目录 |
 
 云沙箱加入 tailnet 是实验：Codex Cloud 与 Claude Code 云沙箱至少一家用 ephemeral pre-auth key 连上并调用一次对端工具。失败时写下出站限制，主路径（公网入口）的门 4 结果仍然有效。
@@ -164,12 +164,12 @@ claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-
 
 | 编号 | 观察点 |
 | --- | --- |
-| CTR-DLG-01 | `delegate.list` 的字段；`enabled: false` 时五个工具不出现在 `tools/list`，调用返回 `policy_denied`、`rule: delegate.disabled`；`allow_sessions: false` 时 `sessions[]` 为空 |
-| CTR-DLG-02 | `delegate.run` 的参数校验与执行顺序；`mode: write` 被拒（`delegate.write_disabled`）；超过 `max_timeout` 按上限执行；`wait_ms` 内结束则直接带回结果；幂等重试返回原任务，参数不同返回 `invalid_args` |
-| CTR-DLG-03 | `delegate.output` 按序号分页与长轮询；`delegate.cancel` 终止进程树且幂等；并发达到上限返回 `delegate_saturated`；他人的 `task_id` 返回 `not_found`；已结束任务按保留时长与 64 个上限淘汰 |
+| CTR-DLG-01 | `delegate_list` 的字段；`enabled: false` 时五个工具不出现在 `tools/list`，调用返回 `policy_denied`、`rule: delegate.disabled`；`allow_sessions: false` 时 `sessions[]` 为空 |
+| CTR-DLG-02 | `delegate_run` 的参数校验与执行顺序；`mode: write` 被拒（`delegate.write_disabled`）；超过 `max_timeout` 按上限执行；`wait_ms` 内结束则直接带回结果；幂等重试返回原任务，参数不同返回 `invalid_args` |
+| CTR-DLG-03 | `delegate_output` 按序号分页与长轮询；`delegate_cancel` 终止进程树且幂等；并发达到上限返回 `delegate_saturated`；他人的 `task_id` 返回 `not_found`；已结束任务按保留时长与 64 个上限淘汰 |
 | CTR-DLG-04 | 会话发现：cwd 不在允许范围或进程已退出的会话不列出、不可寻址；注入帧的框定与转义，对端文本不能闭合或伪造框；收件 socket 不存在或写失败返回 `delegate_unavailable` 并带 `reason` |
 | CTR-DLG-05 | 运行器参数拼接（续聊替代、模式追加、末尾 `-` 之前插入、提示词只经标准输入）；Claude 的会话 id 与最终答复；非 JSON 行记为 `raw`；非零退出为 `failed`；超时终止进程树为 `timeout` |
-| CTR-DLG-06 | draining 时 `delegate.run` 与 `delegate.send` 被拒（`mesh.draining`）；`enabled` 关闭或 Agent 关闭时终止全部任务；审计不含提示词与输出正文；`agent.delegate` 的缺省值与校验（`max_timeout` 不小于 `default_timeout`；后端不得叫 `delegate`） |
+| CTR-DLG-06 | draining 时 `delegate_run` 与 `delegate_send` 被拒（`mesh.draining`）；`enabled` 关闭或 Agent 关闭时终止全部任务；审计不含提示词与输出正文；`agent.delegate` 的缺省值与校验（`max_timeout` 不小于 `default_timeout`；后端不得叫 `delegate`） |
 
 ## 模式夹具
 

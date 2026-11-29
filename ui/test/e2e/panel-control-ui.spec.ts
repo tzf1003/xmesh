@@ -69,9 +69,9 @@ test("role search preserves configuration drafts and opens settings after discar
 
 test("live tools and asynchronous tasks retain their states; history paginates and exposes audit metadata",async()=>{
  h=await launch({kernel:{capabilities:CAPS}});const start=new Date().toISOString();
- const calls:ToolExecution[]=[{id:"x-call-001",tool:"fs.read",device:"node-a",caller:"gateway/a",oauth_client:"client-a",layer:"agent",state:"running",started_at:start,updated_at:start},{id:"x-call-002",tool:"ui.run",device:"node-b",caller:"gateway/a",oauth_client:"client-a",layer:"gateway",state:"async",started_at:start,updated_at:start,run_id:"run-ui-1",task_status:"running"}];
+ const calls:ToolExecution[]=[{id:"x-call-001",tool:"fs_read",device:"node-a",caller:"gateway/a",oauth_client:"client-a",layer:"agent",state:"running",started_at:start,updated_at:start},{id:"x-call-002",tool:"ui.run",device:"node-b",caller:"gateway/a",oauth_client:"client-a",layer:"gateway",state:"async",started_at:start,updated_at:start,run_id:"run-ui-1",task_status:"running"}];
  h.kernel.panel.sessions.executions=calls;
- h.kernel.panel.audit=Array.from({length:105},(_,i)=>({time:new Date(Date.now()-i*1000).toISOString(),event:"tool_call" as const,tool:"fs.read",device:"node-a",caller:"gateway/a",status:i===0?"error" as const:"ok" as const,error:i===0?"permission_denied":null,duration_ms:i+1,execution_id:`execution-${i}`,layer:"agent" as const}));
+ h.kernel.panel.audit=Array.from({length:105},(_,i)=>({time:new Date(Date.now()-i*1000).toISOString(),event:"tool_call" as const,tool:"fs_read",device:"node-a",caller:"gateway/a",status:i===0?"error" as const:"ok" as const,error:i===0?"permission_denied":null,duration_ms:i+1,execution_id:`execution-${i}`,layer:"agent" as const}));
  const page=await h.openPanel();await navigate(page,"sessions");await expect(page.getByTestId("execution-row")).toHaveCount(2);
  await page.getByTestId("execution-row").filter({hasText:"ui.run"}).click();
  const detail=page.getByTestId("execution-details-dialog");if(await detail.isVisible())await expect(detail).toContainText("后台任务仍在执行");else await expect(page.locator(".execution-inspector")).toContainText("后台任务仍在执行");

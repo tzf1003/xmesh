@@ -137,7 +137,7 @@ func Test_CTRGW01_03_SessionDefaults(t *testing.T) {
 	}
 	found := false
 	for _, tool := range list.Tools {
-		if tool.Name == "local/fs.read" {
+		if tool.Name == "local__fs_read" {
 			found = true
 		}
 	}
@@ -186,7 +186,7 @@ func Test_INV08_IngressScopes(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, tool := range list.Tools {
-		if strings.HasPrefix(tool.Name, "local/") || strings.HasSuffix(tool.Name, "fs.write") {
+		if strings.HasPrefix(tool.Name, "local__") || strings.HasSuffix(tool.Name, "fs_write") {
 			t.Fatal("scope or prefix", tool.Name)
 		}
 	}
@@ -218,7 +218,7 @@ func Test_INV09_OfflineRoutesRemoved(t *testing.T) {
 	}
 	found := false
 	for _, tool := range list.Tools {
-		if tool.Name == "remote/sys.info" {
+		if tool.Name == "remote__sys_info" {
 			found = true
 		}
 	}
@@ -311,7 +311,7 @@ func Test_CTRGW02_CatalogRefreshAndFavorite(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, tool := range list.Tools {
-		if tool.Name == "local/ida.echo" {
+		if tool.Name == "local__ida_echo" {
 			t.Fatal("non-favorite exposed")
 		}
 	}
@@ -346,7 +346,7 @@ func Test_CTRGW02_CatalogRefreshAndFavorite(t *testing.T) {
 				t.Fatal(e)
 			}
 			for _, tool := range list.Tools {
-				if tool.Name == "local/sys.echo" && tool.Description == "updated" {
+				if tool.Name == "local__sys_echo" && tool.Description == "updated" {
 					b, _ := json.Marshal(tool.InputSchema)
 					if !strings.Contains(string(b), `"updated"`) {
 						t.Fatal("upstream schema remained stale", string(b))

@@ -15,7 +15,7 @@ func TestRevokedObservationCannotMaterializeCachedActionImages(t *testing.T) {
 			m, p := manager(t)
 			var allowed atomic.Bool
 			allowed.Store(true)
-			m.SetAuthorization(func(_ string, tool string) bool { return tool != "computer.observe" || allowed.Load() })
+			m.SetAuthorization(func(_ string, tool string) bool { return tool != "computer_observe" || allowed.Load() })
 			s := open(t, m, "owner", "control")
 			r := ActRequest{SessionRequest: request(s), ActionID: "with-frame", Actions: []Action{{Type: "wait", DurationMS: 1}}, ObserveAfter: true}
 			out, err := m.Act(context.Background(), "owner", r)
@@ -121,7 +121,7 @@ func TestObservationRevocationFencesPreflightCaptureAndSessionCreation(t *testin
 			}
 			m := New(p, Settings{Enabled: true})
 			t.Cleanup(func() { _ = m.Close() })
-			m.SetAuthorization(func(_ string, tool string) bool { return tool != "computer.observe" || observe.Load() })
+			m.SetAuthorization(func(_ string, tool string) bool { return tool != "computer_observe" || observe.Load() })
 			s := open(t, m, "viewer/session", "observe")
 			block.Store(true)
 			result := make(chan error, 1)

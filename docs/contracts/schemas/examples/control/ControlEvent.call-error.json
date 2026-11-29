@@ -4,7 +4,7 @@
   "time": "2026-10-16T15:30:00.123Z",
   "type": "call",
   "data": {
-    "tool": "pty.open",
+    "tool": "pty_open",
     "device": "win-dev-01",
     "caller": "node-abc/s7f",
     "oauth_client": null,

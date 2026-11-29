@@ -272,7 +272,7 @@ func Test_CONSEC06_ReloadNextCall(t *testing.T) {
 		t.Fatal("denied mutation happened")
 	}
 	list, e := client.ListTools(context.Background(), nil)
-	if e != nil || len(list.Tools) != 1 || list.Tools[0].Name != "sys.info" {
+	if e != nil || len(list.Tools) != 1 || list.Tools[0].Name != "sys_info" {
 		t.Fatal(list, e)
 	}
 	if e = os.WriteFile(path, []byte("broken: ["), 0600); e != nil {

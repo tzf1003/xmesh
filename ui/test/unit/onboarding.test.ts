@@ -8,7 +8,7 @@ import { onboardingDiagnostics, validIngressPassword, parseOnboarding, parseOnbo
 import { quickZh, quickEn } from "../../src/renderer/onboarding-copy";
 
 const input: OnboardingInput = { schema_version: 1, purpose: "local", node_name: "my-node", workspace: "/work", permission: "development", clients: ["codex"], autostart: true, network: { mode: "lan" } };
-const job: OnboardingJob = { schema_version: 1, id: "job-1", plan_id: "plan-1", node_name: "my-node", purpose: "local", status: "waiting_user", steps: [], readiness: { installed: true, service_ready: true, client_verified: false }, created_at: "", updated_at: "", next_action: "", verification_tool: "local/fs.stat", verification_path: "/work/.xmesh-verify-1" };
+const job: OnboardingJob = { schema_version: 1, id: "job-1", plan_id: "plan-1", node_name: "my-node", purpose: "local", status: "waiting_user", steps: [], readiness: { installed: true, service_ready: true, client_verified: false }, created_at: "", updated_at: "", next_action: "", verification_tool: "local__fs_stat", verification_path: "/work/.xmesh-verify-1" };
 test("setup input validates purpose, paths, clients and network at the IPC boundary", () => {
   assert.deepEqual(parseOnboardingInput(input), input);
   for (const patch of [{ node_name: "../x" }, { workspace: "relative" }, { workspace: "/work\nnext" }, { clients: ["codex", "codex"] }, { clients: ["other"] }, { purpose: "cloud" }, { network: { mode: "tailnet", auth_method: "key" } }, { network: { mode: "lan", auth_method: "browser", shell: true } }, { schema_version: 2 }]) assert.equal(parseOnboardingInput({ ...input, ...patch }), undefined);
@@ -43,7 +43,7 @@ test("browser authorization is checked against the durable job control plane", a
   assert.equal(opened.length, 1);
 });
 test("verification prompt is derived from job evidence and copied in the main process", async () => {
-  assert.equal(verificationPrompt(job), 'Call xmesh tool local/fs.stat with {"path":"/work/.xmesh-verify-1"}. Setup job: job-1.');
+  assert.equal(verificationPrompt(job), 'Call xmesh tool local__fs_stat with {"path":"/work/.xmesh-verify-1"}. Setup job: job-1.');
   let copied = "";
   const service = createOnboardingService("/root", async () => undefined, async () => ({ ok: true, data: job }), (text) => { copied = text; });
   await service({ op: "status", job: job.id, copy_prompt: true });

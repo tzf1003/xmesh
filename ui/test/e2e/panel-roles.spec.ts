@@ -185,24 +185,24 @@ test("role saves retain the current transfer draft", async () => {
 test("authorization edits use the config version saved by the role switch", async () => {
   const page = await open();
   await navigate(page, "authz");
-  await expect(page.getByTestId("tool-fs.read")).toBeChecked();
+  await expect(page.getByTestId("tool-fs_read")).toBeChecked();
   await page.getByTestId("role-gateway").click();
   await page.getByTestId("role-menu-toggle").click();
   await page.getByTestId("confirm-ok").click();
   await expect(page.getByTestId("role-gateway")).toHaveAttribute("data-enabled", "false");
-  await page.getByTestId("tool-fs.read").click();
-  await expect(page.getByTestId("tool-fs.read")).not.toBeChecked();
+  await page.getByTestId("tool-fs_read").click();
+  await expect(page.getByTestId("tool-fs_read")).not.toBeChecked();
   await expect.poll(() => h.kernel.panel.writes.length).toBe(2);
   const config = JSON.parse(h.kernel.panel.content);
   expect(config.node.roles).toEqual(["agent"]);
-  expect(config.agent.disabled_tools).toContain("fs.read");
+  expect(config.agent.disabled_tools).toContain("fs_read");
   await expect(page.locator(".toast.error")).toHaveCount(0);
 });
 
 test("role menu keyboard navigation returns focus and waits for running calls before disabling", async () => {
   const page=await open(); const role=page.getByTestId("role-gateway"); await role.focus(); await page.keyboard.press("ArrowDown");
   await expect(page.getByTestId("role-menu-toggle")).toBeFocused(); await page.keyboard.press("ArrowDown"); await expect(page.getByTestId("role-menu-settings")).toBeFocused(); await page.keyboard.press("Escape"); await expect(role).toBeFocused();
-  const now=new Date().toISOString(); h.kernel.panel.sessions.executions=[{id:"call-in-flight",tool:"fs.read",device:"node-a",caller:"client",layer:"gateway",state:"running",started_at:now,updated_at:now}];
+  const now=new Date().toISOString(); h.kernel.panel.sessions.executions=[{id:"call-in-flight",tool:"fs_read",device:"node-a",caller:"client",layer:"gateway",state:"running",started_at:now,updated_at:now}];
   await role.click(); await page.getByTestId("role-menu-toggle").click(); await page.getByTestId("confirm-ok").click(); await expect(page.getByTestId("confirm")).toContainText("正在等待执行完成"); expect(h.kernel.panel.writes).toHaveLength(0);
   h.kernel.panel.sessions.executions=[]; await expect(role).toHaveAttribute("data-enabled","false"); expect(h.kernel.panel.writes).toHaveLength(1);
 });

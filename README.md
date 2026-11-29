@@ -50,10 +50,10 @@ flowchart LR
 
 | | 能力 | 说明 |
 | --- | --- | --- |
-| 🖥️ | **终端与命令** | `exec.*` 一次性执行命令，`pty.*` 提供可交互的伪终端会话 |
-| 📁 | **文件读写与互传** | `fs.*` 浏览、读写文件；`fs.upload` / `fs.download` 分块传输并校验 SHA-256，默认单文件上限 1 GiB |
-| 🔌 | **本机 MCP 聚合** | 把设备上已有的 MCP 服务（如 IDA MCP）挂载进来，统一以 `<设备名>/<工具>` 暴露 |
-| 🌐 | **多设备网格** | LAN 与 Tailnet 共存，设备只在私网内可达，Gateway 聚合全部设备并提供 `devices.list` |
+| 🖥️ | **终端与命令** | `exec_*`（如 `exec_run`）一次性执行命令，`pty_*`（如 `pty_open`）提供可交互的伪终端会话 |
+| 📁 | **文件读写与互传** | `fs_*` 浏览、读写文件；`fs_upload` / `fs_download` 分块传输并校验 SHA-256，默认单文件上限 1 GiB |
+| 🔌 | **本机 MCP 聚合** | 把设备上已有的 MCP 服务（如 IDA MCP）挂载进来，统一以 `<设备名>__<工具>` 暴露 |
+| 🌐 | **多设备网格** | LAN 与 Tailnet 共存，设备只在私网内可达，Gateway 聚合全部设备并提供 `devices_list` |
 | ☁️ | **云端入口** | `--ingress` 提供公网 MCP 端点，内置 OAuth 2.1，令牌有效期与 scope 上限可配 |
 | 🔒 | **权限边界** | 按目录 allow / deny，分「开发」与「只读」两档权限，并发操作有租约与排他规则 |
 | 🧭 | **图形化管理** | Windows / macOS 桌面托盘应用与设置向导；Linux 提供同款网页管理面板 |
@@ -143,7 +143,7 @@ Agent 会使用 `xmesh setup inspect → plan → apply → status → verify` �
 ```bash
 go run ./cmd/xmesh serve --local --config xmesh.local.yaml   # 启动本机 Agent + Gateway
 go run ./cmd/xmesh status                                    # 查看运行状态
-go run ./cmd/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool local/sys.info
+go run ./cmd/xmesh status --endpoint http://127.0.0.1:8080/mcp --tool local__sys_info
 go test -race ./...                                          # 运行测试
 ```
 
@@ -151,8 +151,8 @@ go test -race ./...                                          # 运行测试
 
 | 角色 | 地址 | 提供的工具 |
 | --- | --- | --- |
-| Agent | `http://127.0.0.1:7433/mcp` | `sys.info`、`fs.*`、`pty.*`、`exec.*` |
-| Gateway | `http://127.0.0.1:8080/mcp` | 同一批工具加 `local/` 前缀（如 `local/exec.run`），并聚合已入网设备（`<设备名>/exec.run`）以及 `devices.list` 等 |
+| Agent | `http://127.0.0.1:7433/mcp` | `sys_info`、`fs_*`、`pty_*`、`exec_*` |
+| Gateway | `http://127.0.0.1:8080/mcp` | `full` 模式下带 `local__` 前缀（如 `local__exec_run`）与 `<设备名>__<工具>`，`unified`（默认）按工具名去重并附带 `devices_list`、`tools_search`、`tools_call`、`session_set_defaults`（调用侧仍兼容旧的点号与 `/` 前缀写法） |
 
 客户端使用带会话的 Streamable HTTP MCP 连接。`--local` 是显式的开发模式。桌面应用（Electron）的开发方式见 [`ui/README.md`](ui/README.md)。
 
@@ -166,7 +166,7 @@ go test -race ./...                                          # 运行测试
 | `xmesh setup …` / `xmesh doctor` | 引导式配置：`inspect`、`plan`、`apply`、`status`、`resume`、`verify`；`doctor` 诊断并给出修复建议 |
 | `xmesh install --config xmesh.yaml` | 安装为用户级常驻服务：macOS LaunchAgent、Linux systemd 用户服务、Windows 登录计划任务（`--system` 改为管理员 SCM 服务） |
 | `xmesh pair --export 文件` / `--import 文件 --fingerprint 指纹` | 导出本机公钥、导入并核对对端指纹，建立设备信任 |
-| `xmesh status` | 读取运行中节点的 `sys.info`；`--json` 输出原始 JSON |
+| `xmesh status` | 读取运行中节点的 `sys_info`；`--json` 输出原始 JSON |
 | `xmesh migrate --config xmesh.yaml` | 备份并把旧配置转换为 `schema_version: 2` |
 | `xmesh version` | 打印版本号 |
 
@@ -175,7 +175,7 @@ go test -race ./...                                          # 运行测试
 
 - **Windows**：发行包同时提供命令行 `xmesh.exe` 和无控制台的 `xmesh-background.exe`。登录任务使用后者，不会弹出黑框；两份内核须放在同一目录。
 - **配置版本**：新版配置使用 `schema_version: 2`，通过 `mesh.lan.enabled` 与 `mesh.tailnet.enabled` 开启 LAN / Tailnet 共存。旧节点停止后运行 `xmesh migrate`，再按新版重新配对。
-- **文件互传**：调用 `<设备名>/fs.upload` / `fs.download`；上传完成前保留原文件，同名冲突默认拒绝，`force: true` 才原子覆盖。单文件上限可在「设置 → 文件互传」或 `agent.fs.max_file_size`（如 `2GiB`、`unlimited`）中修改。参数见[文件互传契约](docs/contracts/fs.md#ctr-fs-08)，示例客户端见 [`scripts/file_transfer.py`](scripts/file_transfer.py)。
+- **文件互传**：调用 `<设备名>__fs_upload` / `fs_download`（或统一名称加 `device` 参数；兼容旧 `<设备名>/fs.upload`）；上传完成前保留原文件，同名冲突默认拒绝，`force: true` 才原子覆盖。单文件上限可在「设置 → 文件互传」或 `agent.fs.max_file_size`（如 `2GiB`、`unlimited`）中修改。参数见[文件互传契约](docs/contracts/fs.md#ctr-fs-08)，示例客户端见 [`scripts/file_transfer.py`](scripts/file_transfer.py)。
 
 </details>
 

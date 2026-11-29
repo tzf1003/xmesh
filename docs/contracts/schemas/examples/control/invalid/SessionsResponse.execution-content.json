@@ -7,7 +7,7 @@
       "id": "x-example-call",
       "caller": "gateway/session",
       "device": "workstation",
-      "tool": "fs.read",
+      "tool": "fs_read",
       "layer": "agent",
       "state": "running",
       "started_at": "2026-10-20T08:00:00.000Z",

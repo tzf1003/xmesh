@@ -71,7 +71,7 @@
       "additionalProperties": false,
       "required": ["tool", "device", "caller", "oauth_client", "status", "error", "duration_ms"],
       "properties": {
-        "tool": { "type": "string", "minLength": 1, "description": "对外工具名，如 exec.run。" },
+        "tool": { "type": "string", "minLength": 1, "description": "对外工具名，如 exec_run。" },
         "device": { "$ref": "urn:xmesh:schema:control-common:2#/$defs/NodeName", "description": "工具实际执行的节点。" },
         "caller": { "type": "string", "minLength": 1 },
         "oauth_client": { "type": ["string", "null"] },

@@ -131,8 +131,10 @@ func (x *Execution) FinishCall(args json.RawMessage, result any, isError bool) {
 	_ = json.Unmarshal(args, &input)
 	x.mu.Lock()
 	local := x.row.Tool[strings.LastIndex(x.row.Tool, "/")+1:]
-	_, suffix, _ := strings.Cut(local, ".")
-	isTask := !isError && input.Protocol == 1 && (suffix == "run" || suffix == "script")
+	if _, rest, ok := strings.Cut(local, "__"); ok {
+		local = rest
+	}
+	isTask := !isError && input.Protocol == 1 && (strings.HasSuffix(local, ".run") || strings.HasSuffix(local, ".script") || strings.HasSuffix(local, "_run") || strings.HasSuffix(local, "_script"))
 	if !isTask {
 		x.closed = true
 		x.mu.Unlock()

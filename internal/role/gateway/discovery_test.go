@@ -98,7 +98,7 @@ func Test_DefaultRemoteDeviceToolsWaitForDiscovery(t *testing.T) {
 			for _, tool := range result.list.Tools {
 				seen[tool.Name] = tool
 			}
-			for _, want := range []string{"local/sys.info", "remote/fs.read", "remote/fs.write", "remote/exec.run", "remote/pty.open", "remote/sys.info"} {
+			for _, want := range []string{"local__sys_info", "remote__fs_read", "remote__fs_write", "remote__exec_run", "remote__pty_open", "remote__sys_info"} {
 				if tool := seen[want]; tool == nil || tool.InputSchema == nil {
 					t.Errorf("default catalogue missing %s or its schema", want)
 				}
@@ -193,11 +193,11 @@ func Test_DefaultDeviceDiscoveryReplacement(t *testing.T) {
 					t.Fatal(result.err)
 				}
 				for _, tool := range result.list.Tools {
-					if tool.Name == "remote/sys.info" && tool.InputSchema != nil {
+					if tool.Name == "remote__sys_info" && tool.InputSchema != nil {
 						return
 					}
 				}
-				t.Fatal("replacement catalogue missing remote/sys.info")
+				t.Fatal("replacement catalogue missing remote__sys_info")
 			case <-ctx.Done():
 				t.Fatal("tools/list did not finish replacement discovery")
 			}
@@ -223,16 +223,16 @@ func Test_DefaultDeviceToolsListed(t *testing.T) {
 	seen := map[string]bool{}
 	for _, tool := range list.Tools {
 		seen[tool.Name] = true
-		if tool.Name == "local/fs.read" {
+		if tool.Name == "local__fs_read" {
 			if tool.InputSchema == nil {
-				t.Fatal("fs.read listed without schema")
+				t.Fatal("fs_read listed without schema")
 			}
 			if props, ok := tool.InputSchema.(map[string]any)["properties"].(map[string]any); !ok || props["path"] == nil {
-				t.Fatalf("fs.read schema lacks path: %v", tool.InputSchema)
+				t.Fatalf("fs_read schema lacks path: %v", tool.InputSchema)
 			}
 		}
 	}
-	for _, want := range []string{"local/fs.read", "local/fs.write", "local/exec.run", "local/pty.open", "local/sys.info"} {
+	for _, want := range []string{"local__fs_read", "local__fs_write", "local__exec_run", "local__pty_open", "local__sys_info"} {
 		if !seen[want] {
 			t.Fatalf("default device tool %s missing from tools/list", want)
 		}
@@ -258,7 +258,7 @@ func Test_SearchStarListsEverything(t *testing.T) {
 	for _, raw := range tools {
 		row, _ := raw.(map[string]any)
 		name, _ := row["name"].(string)
-		if !strings.Contains(name, "/") {
+		if !strings.Contains(name, "__") {
 			continue
 		}
 		if row["inputSchema"] == nil {

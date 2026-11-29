@@ -18,7 +18,7 @@ func (a *Agent) ingressBudgetCaller(req *mcp.ReadResourceRequest, principal Prin
 	caller := a.bind(req.Session, principal)
 	current, exists := a.Callers.Get(caller.ID)
 	cfg := a.store.Get()
-	if !exists || !slices.Contains(current.Tags, "tag:ingress") || current.OAuthClient == "" || (!Allowed(cfg, current, "pty.open", "") && !Allowed(cfg, current, "pty.transfer", "")) {
+	if !exists || !slices.Contains(current.Tags, "tag:ingress") || current.OAuthClient == "" || (!Allowed(cfg, current, "pty_open", "") && !Allowed(cfg, current, "pty_transfer", "")) {
 		return toolerr.New("unauthorized", "PTY 预算只允许已授权的入口查询")
 	}
 	return nil

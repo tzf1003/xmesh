@@ -80,14 +80,15 @@ func New(cfg config.PTY, callers *identity.Registry) *Manager {
 }
 func (m *Manager) Configure(cfg config.PTY) { m.mu.Lock(); m.cfg = cfg; m.mu.Unlock() }
 func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, p *policy.Engine, name string, raw json.RawMessage) (Object, error) {
+	op := strings.ReplaceAll(name, ".", "_")
 	a := Args{MaxBytes: 32768, WaitMS: 1000}
 	if e := json.Unmarshal(raw, &a); e != nil {
 		return nil, toolerr.Args("arguments")
 	}
-	if name == "pty.open" {
+	if op == "pty_open" {
 		return m.open(c, r, p, a)
 	}
-	if name == "pty.list" {
+	if op == "pty_list" {
 		return Object{"sessions": m.List(), "caller_id": c.ID}, nil
 	}
 	m.mu.Lock()
@@ -96,7 +97,7 @@ func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, 
 		m.mu.Unlock()
 		return nil, toolerr.New("session_not_found", "终端会话不存在", "session_id", a.SessionID)
 	}
-	if name == "pty.read" {
+	if op == "pty_read" {
 		m.mu.Unlock()
 		return s.read(ctx, a.Cursor, a.MaxBytes, time.Duration(a.WaitMS)*time.Millisecond)
 	}
@@ -108,12 +109,12 @@ func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, 
 		m.mu.Unlock()
 		return nil, toolerr.New("session_not_found", "终端会话不存在", "session_id", a.SessionID)
 	}
-	if name == "pty.transfer" {
+	if op == "pty_transfer" {
 		out, e := m.transferLocked(s, c, a.ToCaller)
 		m.mu.Unlock()
 		return out, e
 	}
-	if name == "pty.close" && s.State == "closed" {
+	if op == "pty_close" && s.State == "closed" {
 		if c.ID != s.Owner {
 			e := notOwner(s)
 			m.mu.Unlock()
@@ -132,8 +133,8 @@ func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, 
 	if term == nil {
 		return nil, toolerr.New("internal", "终端尚未就绪", "op", name)
 	}
-	switch name {
-	case "pty.write":
+	switch op {
+	case "pty_write":
 		if len(a.Data) > 65536 {
 			return nil, toolerr.Args("data")
 		}
@@ -143,7 +144,7 @@ func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, 
 		}
 		s.touch()
 		return Object{"written": n}, nil
-	case "pty.resize":
+	case "pty_resize":
 		if !size(a.Cols, a.Rows) {
 			return nil, toolerr.Args("cols/rows")
 		}
@@ -156,7 +157,7 @@ func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, 
 		m.mu.Unlock()
 		s.touch()
 		return Object{"cols": a.Cols, "rows": a.Rows}, nil
-	case "pty.signal":
+	case "pty_signal":
 		if a.Signal != "INT" && a.Signal != "TERM" && a.Signal != "KILL" {
 			return nil, toolerr.Args("signal")
 		}
@@ -165,7 +166,7 @@ func (m *Manager) Call(ctx context.Context, c identity.Caller, r *cwd.Resolver, 
 		}
 		s.touch()
 		return Object{"sent": true}, nil
-	case "pty.close":
+	case "pty_close":
 		_ = term.Signal("TERM")
 		timer := time.NewTimer(250 * time.Millisecond)
 		defer timer.Stop()

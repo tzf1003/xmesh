@@ -409,16 +409,16 @@ func Test_INV08_LocalPrefixOnlyOnTheLocalGatewayView(t *testing.T) {
 	}
 	g, _ := fixture(t, false)
 	local := names(g, Principal{Local: true})
-	if !has(local, "local/fs.read") || has(local, "test-node/fs.read") {
+	if !has(local, "local__fs_read") || has(local, "test-node__fs_read") {
 		t.Fatalf("local view: %v", local)
 	}
 	ingress, _ := fixture(t, true)
 	cloud := names(ingress, Principal{ClientID: "cloud", Scopes: allScopes})
-	if !has(cloud, "test-node/fs.read") {
+	if !has(cloud, "test-node__fs_read") {
 		t.Fatalf("ingress view lacks the node-prefixed tools: %v", cloud)
 	}
 	for _, name := range cloud {
-		if strings.HasPrefix(name, "local/") || strings.Contains(name, "local/") {
+		if strings.HasPrefix(name, "local__") || strings.Contains(name, "local__") || strings.HasPrefix(name, "local/") || strings.Contains(name, "local/") {
 			t.Fatalf("ingress exposes %q", name)
 		}
 	}
@@ -507,7 +507,7 @@ func Test_INV09_VanishedPeerIsNotListedRoutedOrReplaced(t *testing.T) {
 	if d, ok := who("beta"); !ok || d != "beta" {
 		t.Fatal(d, ok)
 	}
-	waitFor(t, "alpha tools listed", 5*time.Second, func() bool { return hasTool(t, client, "alpha/sys.whoami") })
+	waitFor(t, "alpha tools listed", 5*time.Second, func() bool { return hasTool(t, client, "alpha__sys_whoami") })
 
 	// An in-flight call on alpha when alpha disappears from the mesh: it may fail
 	// with a transport error, but it must not be answered by beta.
@@ -531,8 +531,8 @@ func Test_INV09_VanishedPeerIsNotListedRoutedOrReplaced(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("in-flight call to a vanished device is still pending")
 	}
-	waitFor(t, "alpha tools withdrawn", 5*time.Second, func() bool { return !hasTool(t, client, "alpha/sys.whoami") })
-	if !hasTool(t, client, "beta/sys.whoami") {
+	waitFor(t, "alpha tools withdrawn", 5*time.Second, func() bool { return !hasTool(t, client, "alpha__sys_whoami") })
+	if !hasTool(t, client, "beta__sys_whoami") {
 		t.Fatal("remaining peer lost its tools")
 	}
 	if d, ok := who("alpha"); ok {
@@ -556,7 +556,7 @@ func Test_INV09_VanishedPeerIsNotListedRoutedOrReplaced(t *testing.T) {
 		out, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "beta/sys.whoami", Arguments: map[string]any{}})
 		return err == nil && out.IsError && object(t, out)["error"] == "not_found"
 	})
-	if hasTool(t, client, "beta/sys.whoami") {
+	if hasTool(t, client, "beta__sys_whoami") {
 		t.Fatal("tools of a disconnected peer are still listed")
 	}
 }
@@ -651,7 +651,7 @@ func Test_CTRGW02_DevicesListScopeAndSearchArguments(t *testing.T) {
 	}
 	found := object(t, call(t, client, "tools.search", map[string]any{"device": "test-node", "pattern": "FS.READ"}))
 	tools := found["tools"].([]any)
-	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "test-node/fs.read" || found["truncated"] != false {
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "test-node__fs_read" || found["truncated"] != false {
 		t.Fatalf("case-insensitive prefixed search: %v", found)
 	}
 }
@@ -825,10 +825,10 @@ func Test_CONARCH01_IngressServesOnlyMCPAndOAuthAndNeverWithoutAuth(t *testing.T
 		}
 	}
 	somebody := connectWith(full)
-	if !hasTool(t, somebody, "test-node/fs.read") || hasTool(t, somebody, "test-node/fs.write") == false {
+	if !hasTool(t, somebody, "test-node__fs_read") || hasTool(t, somebody, "test-node__fs_write") == false {
 		t.Fatal("fs:* did not expand to read and write")
 	}
-	if hasTool(t, somebody, "test-node/exec.run") {
+	if hasTool(t, somebody, "test-node__exec_run") {
 		t.Fatal("exec offered without exec scope")
 	}
 }

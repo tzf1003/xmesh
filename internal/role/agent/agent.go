@@ -17,6 +17,7 @@ import (
 	toolsfs "github.com/tzf1003/xmesh/internal/fs"
 	"github.com/tzf1003/xmesh/internal/identity"
 	"github.com/tzf1003/xmesh/internal/lease"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/policy"
 	"github.com/tzf1003/xmesh/internal/pty"
 	"github.com/tzf1003/xmesh/internal/quota"
@@ -27,7 +28,6 @@ import (
 	"os"
 	"path"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -143,7 +143,7 @@ func New(store *config.Store, options ...Option) (*Agent, error) {
 	a.Computer.SetAuthorization(func(owner, tool string) bool {
 		caller, ok := a.Callers.Get(owner)
 		cfg := a.store.Get()
-		return ok && cfg.Agent.Computer.Enabled && !slices.Contains(cfg.Agent.DisabledTools, tool) && Allowed(cfg, caller, tool, "")
+		return ok && cfg.Agent.Computer.Enabled && !toolDisabled(cfg.Agent.DisabledTools, tool) && Allowed(cfg, caller, tool, "")
 	})
 	var backendOptions []backend.Option
 	if a.backendEnv != nil {
@@ -335,7 +335,18 @@ func grantsFor(c *config.Config, caller identity.Caller) []config.Grant {
 	}
 	return grants
 }
+func toolDisabled(disabled []string, name string) bool {
+	norm := mcpmux.CanonicalToolBase(name)
+	for _, entry := range disabled {
+		if entry == name || mcpmux.CanonicalToolBase(entry) == norm {
+			return true
+		}
+	}
+	return false
+}
+
 func Allowed(c *config.Config, caller identity.Caller, tool, backend string) bool {
+	normTool := mcpmux.CanonicalToolBase(tool)
 	for _, grant := range grantsFor(c, caller) {
 		if backend != "" {
 			for _, pattern := range grant.Backends {
@@ -345,7 +356,11 @@ func Allowed(c *config.Config, caller identity.Caller, tool, backend string) boo
 			}
 		} else {
 			for _, pattern := range grant.Tools {
+				normPattern := mcpmux.CanonicalToolBase(pattern)
 				if ok, _ := path.Match(pattern, tool); ok {
+					return true
+				}
+				if ok, _ := path.Match(normPattern, normTool); ok {
 					return true
 				}
 			}
@@ -436,8 +451,8 @@ func (a *Agent) HTTP(authenticate Authenticate) http.Handler {
 func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 	disabled := a.store.Get().Agent.DisabledTools
 	for name, spec := range builtinSpecs() {
-		computerHidden := strings.HasPrefix(name, "computer.") && (!a.store.Get().Agent.Computer.Enabled || !a.Computer.ToolListed(name))
-		if slices.Contains(disabled, name) || computerHidden {
+		computerHidden := strings.HasPrefix(name, "computer_") && (!a.store.Get().Agent.Computer.Enabled || !a.Computer.ToolListed(name))
+		if toolDisabled(disabled, name) || computerHidden {
 			server.RemoveTools(name)
 			continue
 		}
@@ -451,19 +466,19 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			// task when it registers (CTR-DLG-06).
 			delegateGen := a.Delegate.Generation()
 			cfg := a.store.Get()
-			if strings.HasPrefix(name, "computer.") {
+			if strings.HasPrefix(name, "computer_") {
 				a.Computer.Configure(cfg.Agent.Computer)
 				if !cfg.Agent.Computer.Enabled {
 					return Result(nil, toolerr.New("policy_denied", "桌面能力已关闭", "rule", "computer.disabled")), nil
 				}
 			}
-			if slices.Contains(cfg.Agent.DisabledTools, name) {
+			if toolDisabled(cfg.Agent.DisabledTools, name) {
 				return Result(nil, toolerr.New("policy_denied", "工具已在配置中关闭", "rule", "tool.disabled", "tool", name)), nil
 			}
-			if strings.HasPrefix(name, "delegate.") && !cfg.Agent.Delegate.Enabled {
+			if strings.HasPrefix(name, "delegate_") && !cfg.Agent.Delegate.Enabled {
 				return Result(nil, toolerr.New("policy_denied", "Agent 委托已关闭", "rule", "delegate.disabled", "reason", "agent.delegate.enabled 为 false")), nil
 			}
-			if a.draining.Load() && (name == "exec.run" || name == "delegate.run" || name == "delegate.send" || name == "pty.open" || name == "backend.acquire" || name == "computer.open" || name == "computer.act" || name == "computer.ref_act") {
+			if a.draining.Load() && (name == "exec_run" || name == "delegate_run" || name == "delegate_send" || name == "pty_open" || name == "backend_acquire" || name == "computer_open" || name == "computer_act" || name == "computer_ref_act") {
 				return Result(nil, toolerr.New("policy_denied", "节点正在下线", "rule", "mesh.draining", "reason", "停止接受新的资源调用")), nil
 			}
 			if !Allowed(cfg, caller, name, "") {
@@ -477,7 +492,7 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			if e := spec.validate(raw); e != nil {
 				return Result(nil, e), nil
 			}
-			if strings.HasPrefix(name, "computer.") {
+			if strings.HasPrefix(name, "computer_") {
 				return a.callComputer(ctx, cfg, caller, name, raw), nil
 			}
 			resolver, e := cwd.New(cfg.Agent.DefaultCWD, cfg.Agent.Workspaces, cfg.Agent.CWDPolicy)
@@ -493,35 +508,35 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			a.Exec.Configure(cfg.Agent.Exec)
 			var out any
 			switch {
-			case name == "sys.info":
+			case name == "sys_info":
 				out = a.info(cfg, caller, resolver)
-			case strings.HasPrefix(name, "fs."):
+			case strings.HasPrefix(name, "fs_"):
 				// Keep optimistic file mutations synchronized across configuration generations.
 				a.fileMu.Lock()
 				service := toolsfs.Service{Resolver: resolver, Transfers: a.transfers, Caller: caller.ID, TransferConfig: cfg.Agent.FS}
 				out, e = service.Call(ctx, name, raw)
 				a.fileMu.Unlock()
-			case name == "exec.run":
+			case name == "exec_run":
 				out, e = a.Exec.Run(ctx, caller.ID, resolver, engine, raw)
-			case name == "exec.output":
+			case name == "exec_output":
 				out, e = a.Exec.Output(caller.ID, raw)
-			case strings.HasPrefix(name, "delegate."):
+			case strings.HasPrefix(name, "delegate_"):
 				out, e = a.Delegate.Tool(ctx, delegate.Request{Caller: caller.ID, Settings: cfg.Agent.Delegate, Resolver: resolver, Policy: engine, Gen: delegateGen}, name, raw)
-			case strings.HasPrefix(name, "pty."):
+			case strings.HasPrefix(name, "pty_"):
 				out, e = a.PTY.Call(ctx, caller, resolver, engine, name, raw)
-			case strings.HasPrefix(name, "backend."):
+			case strings.HasPrefix(name, "backend_"):
 				var args struct {
 					Name string `json:"name"`
 				}
 				_ = json.Unmarshal(raw, &args)
-				if !Allowed(cfg, caller, args.Name+".*", args.Name) || !backendToolAllowed(cfg, caller, args.Name) {
+				if !Allowed(cfg, caller, args.Name+"_*", args.Name) || !backendToolAllowed(cfg, caller, args.Name) {
 					return Result(nil, toolerr.New("unauthorized", "调用方不允许访问此后端", "tag", strings.Join(caller.Tags, ","), "tool", name)), nil
 				}
 				if strings.HasSuffix(caller.ID, "/init") {
 					return Result(nil, toolerr.New("unauthenticated", "租约需要已建立的 MCP 会话")), nil
 				}
 				out, e = a.Backends.Control(ctx, caller.ID, name, raw)
-				if e == nil && name == "backend.acquire" {
+				if e == nil && name == "backend_acquire" {
 					// A ready lease must expose the restarted backend's tool catalog
 					// before its caller can send the next tools/call request.
 					a.refreshBackends()
@@ -530,6 +545,22 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			return Result(out, e), nil
 		})
 	}
+}
+
+func (a *Agent) normalizeCallName(name string) string {
+	if _, ok := builtinSpecs()[name]; ok {
+		return name
+	}
+	if strings.Contains(name, ".") {
+		cand := mcpmux.CanonicalToolBase(name)
+		if _, ok := builtinSpecs()[cand]; ok {
+			return cand
+		}
+		if exposed, ok := a.Backends.LookupExposed(name); ok {
+			return exposed
+		}
+	}
+	return name
 }
 
 func (a *Agent) server(p Principal) *mcp.Server {
@@ -545,6 +576,10 @@ func (a *Agent) server(p Principal) *mcp.Server {
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, e error) {
 			started := time.Now()
+			if method == "tools/call" {
+				call := req.(*mcp.CallToolRequest)
+				call.Params.Name = a.normalizeCallName(call.Params.Name)
+			}
 			if log := a.auditLog.Load(); method == "tools/call" && log != nil {
 				call := req.(*mcp.CallToolRequest)
 				caller := a.bind(call.Session, p)
@@ -565,7 +600,7 @@ func (a *Agent) server(p Principal) *mcp.Server {
 			}
 			if method == "tools/call" {
 				call := req.(*mcp.CallToolRequest)
-				if call.Params.Name != "sys.info" {
+				if call.Params.Name != "sys_info" {
 					caller := a.bind(call.Session, p)
 					cfg := a.store.Get()
 					a.syncQuota(cfg.Agent.Quota)

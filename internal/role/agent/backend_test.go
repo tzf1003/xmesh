@@ -106,12 +106,12 @@ func Test_Gate2_TwoMCPClients(t *testing.T) {
 	}
 	readyEcho := false
 	for _, advertised := range ready.Tools {
-		readyEcho = readyEcho || advertised.Name == "ida.echo"
+		readyEcho = readyEcho || advertised.Name == "ida_echo"
 	}
 	if !readyEcho {
 		t.Fatal("successful acquire did not publish the restarted catalog")
 	}
-	denied = tool(t, one, "ida.echo", map[string]any{"_lease_token": token})
+	denied = tool(t, one, "ida_echo", map[string]any{"_lease_token": token})
 	if !denied.IsError || object(t, denied)["reason"] != "token_stale" {
 		t.Fatal(denied)
 	}
@@ -121,7 +121,7 @@ func Test_Gate2_TwoMCPClients(t *testing.T) {
 	}
 	found := false
 	for _, v := range list.Tools {
-		if strings.HasPrefix(v.Name, "ida.") {
+		if strings.HasPrefix(v.Name, "ida_") {
 			found = true
 		}
 	}
@@ -160,7 +160,7 @@ func Test_CTRCFG02_BackendSupervisionReload(t *testing.T) {
 			}
 			found := false
 			for _, tool := range list.Tools {
-				if tool.Name == "ida.echo" {
+				if tool.Name == "ida_echo" {
 					found = true
 				}
 			}

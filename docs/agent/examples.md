@@ -16,7 +16,7 @@ Expected apply response: `ok: true`, `data.id` holds the durable job ID. Status 
 {"schema_version":1,"purpose":"multi-device","node_name":"my-laptop","workspace":"/absolute/project","permission":"readonly","clients":["claude-code"],"autostart":true,"network":{"mode":"lan"}}
 ```
 
-After service startup, open the Devices page and pair another xmesh computer using its connection password or certificate fingerprint. Perform the returned nonce request from Claude Code, then verify. Expected final success additionally requires the gateway to discover an online paired device and complete its `sys.info` call. For different networks use `network: {"mode":"tailnet","auth_method":"browser"}` and finish browser authorization on both devices.
+After service startup, open the Devices page and pair another xmesh computer using its connection password or certificate fingerprint. Perform the returned nonce request from Claude Code, then verify. Expected final success additionally requires the gateway to discover an online paired device and complete its `sys_info` call. For different networks use `network: {"mode":"tailnet","auth_method":"browser"}` and finish browser authorization on both devices.
 
 ## Cloud AI
 
@@ -24,4 +24,4 @@ After service startup, open the Devices page and pair another xmesh computer usi
 {"schema_version":1,"purpose":"cloud","node_name":"my-cloud-device","workspace":"/absolute/project","permission":"readonly","clients":[],"autostart":true,"network":{"mode":"tailnet","auth_method":"browser"}}
 ```
 
-Status may report `waiting_user` with a browser challenge or administrator approval. After tags/Funnel/HTTPS are ready, the job exposes `ingress_url` and asks for an OAuth login password. Set it privately, add that URL to the cloud client's connector settings, complete OAuth, and call the returned `<node>/fs.stat` nonce request. Verify succeeds only with the matching OAuth-authenticated audit evidence. Local health checks leave this flow pending.
+Status may report `waiting_user` with a browser challenge or administrator approval. After tags/Funnel/HTTPS are ready, the job exposes `ingress_url` and asks for an OAuth login password. Set it privately, add that URL to the cloud client's connector settings, complete OAuth, and call the returned `<node>__fs_stat` nonce request. Verify succeeds only with the matching OAuth-authenticated audit evidence. Local health checks leave this flow pending.

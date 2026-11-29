@@ -13,17 +13,17 @@ export class FakeWorkspace {
   chunked = true;
   tools(): ToolDescriptor[] {
     const defs: Record<string, string[]> = {
-      "pty.open": ["shell", "cwd", "env", "cols", "rows", "name"],
-      "pty.list": [],
-      "pty.read": ["session_id", "cursor", "wait_ms", "max_bytes"],
-      "pty.write": ["session_id", "data"],
-      "pty.resize": ["session_id", "cols", "rows"],
-      "pty.signal": ["session_id", "signal"],
-      "pty.transfer": ["session_id", "to_caller"],
-      "pty.close": ["session_id"],
-      "fs.stat": ["path", "cwd"],
-      "fs.list": ["path", "cwd", "depth"],
-      "fs.upload": [
+      pty_open: ["shell", "cwd", "env", "cols", "rows", "name"],
+      pty_list: [],
+      pty_read: ["session_id", "cursor", "wait_ms", "max_bytes"],
+      pty_write: ["session_id", "data"],
+      pty_resize: ["session_id", "cols", "rows"],
+      pty_signal: ["session_id", "signal"],
+      pty_transfer: ["session_id", "to_caller"],
+      pty_close: ["session_id"],
+      fs_stat: ["path", "cwd"],
+      fs_list: ["path", "cwd", "depth"],
+      fs_upload: [
         "path",
         "cwd",
         "data",
@@ -31,10 +31,10 @@ export class FakeWorkspace {
         "force",
         ...(this.chunked ? ["transfer_id", "byte_offset", "final"] : []),
       ],
-      "fs.download": ["path", "cwd", ...(this.chunked ? ["transfer_id", "byte_offset", "chunk_size"] : [])],
+      fs_download: ["path", "cwd", ...(this.chunked ? ["transfer_id", "byte_offset", "chunk_size"] : [])],
     };
     return Object.entries(defs).map(([name, fields]) => ({
-      name: `local/${name}`,
+      name: `local__${name}`,
       description: name,
       inputSchema: { type: "object", properties: Object.fromEntries(fields.map((f) => [f, { type: "string" }])) },
     }));
@@ -45,6 +45,7 @@ export class FakeWorkspace {
     owner: string,
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
+    const op = name.replaceAll(".", "_");
     const wait = async (ms: number) =>
       new Promise<void>((resolve, reject) => {
         const end = () => {
@@ -59,17 +60,17 @@ export class FakeWorkspace {
         signal.addEventListener("abort", abort, { once: true });
       });
     const p = String(a.path);
-    if (name.startsWith("fs.") && this.delayMs) await wait(this.delayMs);
-    if (name === "fs.stat") {
+    if (op.startsWith("fs_") && this.delayMs) await wait(this.delayMs);
+    if (op === "fs_stat") {
       const b = this.files.get(p);
       return { exists: !!b, type: "file", size: b?.length ?? 0, resolved_path: p };
     }
-    if (name === "fs.list")
+    if (op === "fs_list")
       return {
         resolved_path: p === "." ? "/work" : p,
         entries: [...this.files].map(([file, b]) => ({ name: file.split("/").at(-1), type: "file", size: b.length })),
       };
-    if (name === "fs.upload") {
+    if (op === "fs_upload") {
       if (this.files.has(p) && !a.force) return { error: "conflict", op: "fs.upload", path: p };
       const id = String(a.transfer_id ?? randomUUID());
       const parts = this.uploads.get(id) ?? [];
@@ -90,7 +91,7 @@ export class FakeWorkspace {
       this.uploads.set(id, parts);
       return { transfer_id: id, next_offset: all.length, complete: false, bytes: all.length };
     }
-    if (name === "fs.download") {
+    if (op === "fs_download") {
       const all = this.files.get(p);
       if (!all) return { error: "not_found" };
       const start = Number(a.byte_offset ?? 0),
@@ -110,7 +111,7 @@ export class FakeWorkspace {
         ...(eof ? { file_sha256: hash(all) } : { transfer_id: String(a.transfer_id ?? randomUUID()) }),
       };
     }
-    if (name === "pty.open") {
+    if (op === "pty_open") {
       const id = `p-${randomUUID().slice(0, 8)}`;
       this.terminals.set(id, {
         id,
@@ -124,7 +125,7 @@ export class FakeWorkspace {
       });
       return { session_id: id, owner, pid: 123, resolved_path: "/work" };
     }
-    if (name === "pty.list")
+    if (op === "pty_list")
       return {
         caller_id: owner,
         sessions: [...this.terminals.values()].map(({ output: _output, ...s }) => ({
@@ -135,7 +136,7 @@ export class FakeWorkspace {
       };
     const terminal = this.terminals.get(String(a.session_id));
     if (!terminal) return { error: "session_not_found" };
-    if (name === "pty.read") {
+    if (op === "pty_read") {
       let data = terminal.output.slice(Number(a.cursor ?? 0));
       if (!data && terminal.state !== "closed") {
         await wait(100);
@@ -143,30 +144,30 @@ export class FakeWorkspace {
       }
       return { data, next_cursor: terminal.output.length, eof: terminal.state === "closed", truncated: false };
     }
-    if (name === "pty.transfer" && terminal.state === "orphaned") {
+    if (op === "pty_transfer" && terminal.state === "orphaned") {
       terminal.owner = String(a.to_caller);
       terminal.state = "active";
       return { owner: terminal.owner, state: "active" };
     }
     if (terminal.owner !== owner) return { error: "not_owner" };
-    if (name === "pty.write") {
+    if (op === "pty_write") {
       terminal.output += String(a.data).replace(/\r/g, "\r\n$ ");
       return { written: String(a.data).length };
     }
-    if (name === "pty.resize") {
+    if (op === "pty_resize") {
       terminal.cols = Number(a.cols);
       terminal.rows = Number(a.rows);
       return { cols: terminal.cols, rows: terminal.rows };
     }
-    if (name === "pty.close") {
+    if (op === "pty_close") {
       terminal.state = "closed";
       return { state: "closed" };
     }
-    if (name === "pty.signal") {
+    if (op === "pty_signal") {
       terminal.output += `\r\n[${String(a.signal)}]\r\n`;
       return { sent: true };
     }
-    if (name === "pty.transfer") {
+    if (op === "pty_transfer") {
       terminal.owner = String(a.to_caller);
       return { owner: terminal.owner, state: terminal.state };
     }

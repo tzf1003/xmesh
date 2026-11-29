@@ -314,23 +314,23 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
         # A 1 MiB upload or download over a forced DERP relay on a shared runner regularly takes longer than
         # the default 15 seconds; the transfer itself is checked by its digest, not by how fast it ran.
         client = MCP(gateways[a], token, timeout=120)
-        prefix = b + "/"
+        prefix = b + "__"
         call = lambda name, args=None: client.call(prefix + name, args)
         wait_for(
             "backend catalog",
             lambda: (
-                prefix + "session.echo"
+                prefix + "session_echo"
                 in {t["name"] for t in client.request("tools/list", {})["tools"]}
             ),
         )
-        terminal = call("pty.open", {"cols": 80, "rows": 24})
+        terminal = call("pty_open", {"cols": 80, "rows": 24})
         sid = terminal["session_id"]
-        backend_pid = call("session.echo")["pid"]
-        lease = call("backend.acquire", {"name": "exclusive", "ttl": "8s"})
+        backend_pid = call("session_echo")["pid"]
+        lease = call("backend_acquire", {"name": "exclusive", "ttl": "8s"})
         body = bytes([0, 255, 13, 10]) * 2**19
         digest = hashlib.sha256(body).hexdigest()
         upload = call(
-            "fs.upload",
+            "fs_upload",
             {
                 "path": "artifact.bin",
                 "byte_offset": 0,
@@ -349,7 +349,7 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
         executor = concurrent.futures.ThreadPoolExecutor(1)
         future = executor.submit(
             call,
-            "exec.run",
+            "exec_run",
             {"cmd": "sh", "args": ["-c", command], "idempotency_key": "live-once"},
         )
         wait_for("exec running", lambda: started.exists())
@@ -371,7 +371,7 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
         result = future.result(timeout=20)
         assert result["stdout"] == "EXEC_DONE", result
         assert count.read_text().count("execution") == 1
-        owner = call("pty.list")
+        owner = call("pty_list")
         assert any(
             (
                 p["id"] == sid
@@ -380,17 +380,17 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
                 for p in owner["sessions"]
             )
         ), owner
-        assert call("session.echo")["pid"] == backend_pid
+        assert call("session_echo")["pid"] == backend_pid
         time.sleep(9)
-        assert call("exclusive.echo", {"_lease_token": lease["token"]})["pid"]
+        assert call("exclusive_echo", {"_lease_token": lease["token"]})["pid"]
         # The short-TTL heartbeat check is done. Large transfers over a forced DERP relay can hold the
         # heartbeat back for longer than 8 seconds, so keep the lease valid for the rest of the run.
-        extended = call("backend.acquire", {"name": "exclusive", "ttl": "120s"})
+        extended = call("backend_acquire", {"name": "exclusive", "ttl": "120s"})
         assert (
             extended["token"] == lease["token"] and extended["owner"] == lease["owner"]
         ), extended
         final = call(
-            "fs.upload",
+            "fs_upload",
             {
                 "path": "artifact.bin",
                 "transfer_id": upload["transfer_id"],
@@ -401,7 +401,7 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
             },
         )
         assert final["sha256"] == digest, final
-        download = call("fs.download", {"path": "artifact.bin"})
+        download = call("fs_download", {"path": "artifact.bin"})
         for name in names:
             configure(name, "lan", True)
         wait_for(
@@ -443,8 +443,8 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
             lambda: remote(a).get("active_path") == "lan",
             50,  # a silent carrier is dropped after 30 s without data, then LAN takes over
         )
-        assert call("sys.info")["hostname"] == b
-        after = call("pty.list")
+        assert call("sys_info")["hostname"] == b
+        after = call("pty_list")
         assert any(
             (
                 p["id"] == sid and p["owner"] == terminal["owner"]
@@ -452,7 +452,7 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
             )
         ), after
         second = call(
-            "fs.download",
+            "fs_download",
             {
                 "path": "artifact.bin",
                 "transfer_id": download["transfer_id"],
@@ -464,8 +464,8 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
             == body
         )
         assert second["file_sha256"] == digest
-        call("backend.release", {"name": "exclusive", "_lease_token": lease["token"]})
-        call("pty.close", {"session_id": sid})
+        call("backend_release", {"name": "exclusive", "_lease_token": lease["token"]})
+        call("pty_close", {"session_id": sid})
         audit = control(a, "audit")["events"]
         assert any(
             (

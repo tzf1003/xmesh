@@ -173,11 +173,11 @@ data: {"id":"9f3c21aa.42","seq":42,"time":"2026-10-16T15:30:00.123Z","type":"pee
 
 响应 `PeersResponse`。`self` 为真的恰有一项（本机）。`connection` 是 `direct`、`derp`、`unknown`（离线或尚未探测）、`local`（本机自己）。数据来自 mesh 层，不触发任何工具调用。
 
-自 1.1 起，每个在线的对端可带 `info`（`PeerInfo`），即网关在后台对它读取 `sys.info` 的结果：`refreshed_at` 是最近一次成功读取的时间，`error` 是最近一次读取失败的原因。两者都为 null 表示第一次读取尚未完成，面板显示「正在获取设备信息」。本节点自己、离线设备，以及没有网关角色的节点上省略 `info`。网关每分钟对每个在线对端读取一次，读取失败后同样每分钟重试；这个读取与 `devices.list` 按 MCP 会话缓存的 `stale` 相互独立。
+自 1.1 起，每个在线的对端可带 `info`（`PeerInfo`），即网关在后台对它读取 `sys_info` 的结果：`refreshed_at` 是最近一次成功读取的时间，`error` 是最近一次读取失败的原因。两者都为 null 表示第一次读取尚未完成，面板显示「正在获取设备信息」。本节点自己、离线设备，以及没有网关角色的节点上省略 `info`。网关每分钟对每个在线对端读取一次，读取失败后同样每分钟重试；这个读取与 `devices_list` 按 MCP 会话缓存的 `stale` 相互独立。
 
 ### GET /v2/sessions
 
-响应 `SessionsResponse`：`pty`（[CTR-PTY-01](pty.md#ctr-pty-01) 里除 `released` 外的会话）、`exec`（排队中与运行中）、`leases`（后端租约，`token` 是 fencing 序号，不是密钥）。只读视图。PTY 的字段与 [`pty.list`](pty.md#ctr-pty-02) 对应，加上 `oauth_client` 与 `created_at`；`exec.cmd` 只有可执行文件基名。没有终端缓冲、参数、stdin、环境变量。
+响应 `SessionsResponse`：`pty`（[CTR-PTY-01](pty.md#ctr-pty-01) 里除 `released` 外的会话）、`exec`（排队中与运行中）、`leases`（后端租约，`token` 是 fencing 序号，不是密钥）。只读视图。PTY 的字段与 [`pty_list`](pty.md#ctr-pty-02) 对应，加上 `oauth_client` 与 `created_at`；`exec.cmd` 只有可执行文件基名。没有终端缓冲、参数、stdin、环境变量。
 
 控制接口 2.1 增加可选的 `executions` 与 `execution_limits`。每个接收层在配额与权限检查前分配执行编号，展示调用方、客户端、设备、工具、`layer`（`agent` 或 `gateway`）、开始/更新时间和 `queued`、`running`、`async`、`unknown` 状态。同一次转发在 Gateway 与目标 Agent 各有一条记录。已完成调用通过审计事件的 `execution_id`、`started_at`、`layer` 关联，历史由 `/v2/audit` 分页读取。
 
@@ -193,9 +193,9 @@ UI MCP `protocol_version: 1` 的 `.run`、`.script` 返回已知状态与 `run_i
 
 请求 `DrainRequest`（`mode` 缺省 `keep`），响应 `DrainResponse`。语义与 [CTR-GW-05](gateway.md#ctr-gw-05) 的 drain 相同，作用于本进程的 Agent 与同进程的 Gateway：
 
-- 进入 drain 后拒绝新的 `exec.run`、`pty.open`、`backend.acquire` 与后端工具，错误码 `policy_denied`，规则 `mesh.draining`。
+- 进入 drain 后拒绝新的 `exec_run`、`pty_open`、`backend_acquire` 与后端工具，错误码 `policy_denied`，规则 `mesh.draining`。
 - `keep`：现有 PTY 与租约按原超时结束。
-- `kill`：另按 `pty.close` 的顺序终止本机全部 PTY 并释放全部租约，数量返回在 `closed_pty` 与 `released_leases`。
+- `kill`：另按 `pty_close` 的顺序终止本机全部 PTY 并释放全部租约，数量返回在 `closed_pty` 与 `released_leases`。
 - `resume` 清除 drain，不恢复被 `kill` 终止的资源。
 - drain 状态只在内存，内核重启后复位。
 
@@ -437,7 +437,7 @@ PAT 是 `gateway.pats`（[CTR-CFG-01](config.md#ctr-cfg-01)）里的条目加上
 
 能力 `delegate` 表示节点有 Agent 角色，持有委托管理器。`GET /v2/delegate` 返回只读视图：`enabled`、`allow_write`、`allow_sessions`，并发上限 `max_concurrent` 与占用数 `running`，运行器（每项 `name`、`available`，找到时给出 `path`），可注入的活会话，以及各调用方的任务（`task_id`、`caller`、`runner`、`state`、`cwd`、`started_at`、`duration_ms`，运行器给出后才有 `session_id`）。没有 Agent 角色的节点不声明该能力，路由返回 `not_implemented`。
 
-与 `delegate.list` 不同，这个视图不按调用方过滤：控制通道属于节点本机用户，桌面端需要看到全部任务。它同样不含提示词、消息正文、最终答复和输出事件（见 [CTR-DLG-06](delegate.md#ctr-dlg-06) 的审计规则）。
+与 `delegate_list` 不同，这个视图不按调用方过滤：控制通道属于节点本机用户，桌面端需要看到全部任务。它同样不含提示词、消息正文、最终答复和输出事件（见 [CTR-DLG-06](delegate.md#ctr-dlg-06) 的审计规则）。
 
 `POST /v2/delegate/tasks/{task_id}/cancel`（API 2.8，能力 `delegate`）按 `task_id` 取消单个委托任务，不按调用方过滤。若任务仍在运行，终止其进程树并等待退出后返回 `DelegateTaskCancelResponse`（`task_id`、`state`）；对已结束的任务幂等，不改变状态，返回当前状态。`task_id` 格式无效返回 `invalid_args`（`field: task_id`），任务不存在或已被淘汰返回 `not_found`（404）。请求经本机控制通道身份校验并写 `control_call` 元数据审计（以及任务结束的 `task_complete` 审计）。
 

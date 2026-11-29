@@ -316,7 +316,7 @@ export interface AuditEvent {
     action_id?: string;
     signal?: "INT" | "TERM" | "KILL";
     /**
-     * exec.run 的 shared 或 exclusive；delegate.run 的 read 或 write。
+     * exec_run 的 shared 或 exclusive；delegate_run 的 read 或 write。
      */
     mode?: "shared" | "exclusive" | "read" | "write";
     backend?: string;
@@ -325,7 +325,7 @@ export interface AuditEvent {
      */
     runner?: string;
     /**
-     * delegate.send 的消息 id。
+     * delegate_send 的消息 id。
      */
     message_id?: string;
     token?: number;
@@ -1260,7 +1260,7 @@ export interface Peer {
   links?: PeerLink[];
 }
 /**
- * 网关对该设备 sys.info 的后台读取结果（1.1 起）。本节点自己、离线设备、没有网关角色的节点上省略。
+ * 网关对该设备 sys_info 的后台读取结果（1.1 起）。本节点自己、离线设备、没有网关角色的节点上省略。
  */
 export interface PeerInfo {
   /**
@@ -1338,7 +1338,7 @@ export interface PeerLink {
 }
 export interface CallEventData {
   /**
-   * 对外工具名，如 exec.run。
+   * 对外工具名，如 exec_run。
    */
   tool: string;
   /**
@@ -1363,7 +1363,7 @@ export interface PtySession {
   id: string;
   name: string | null;
   /**
-   * caller_id。orphaned 时为空字符串，与 pty.list 一致。
+   * caller_id。orphaned 时为空字符串，与 pty_list 一致。
    */
   owner: string;
   oauth_client: string | null;
@@ -1444,7 +1444,7 @@ export interface StatusResponse {
   os: "windows" | "darwin" | "linux";
   arch: string;
   /**
-   * 配置的 node.name，与 sys.info 一致。
+   * 配置的 node.name，与 sys_info 一致。
    */
   hostname: string;
   home: string;
@@ -1457,7 +1457,7 @@ export interface StatusResponse {
   policy_reload_failures: number;
   authkey_readable: boolean;
   /**
-   * 与 sys.info 的唯一差别：元素是带稳定 code 的对象，不是字符串。
+   * 与 sys_info 的唯一差别：元素是带稳定 code 的对象，不是字符串。
    */
   warnings: Warning[];
   path_sep: "\\" | "/";

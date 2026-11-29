@@ -60,18 +60,18 @@ func Test_DisabledBuiltinToolsLeaveTheList(t *testing.T) {
 	server := httptest.NewServer(a.HTTP(Local))
 	t.Cleanup(server.Close)
 	client := connect(t, server.URL+"/mcp")
-	if !slices.Contains(listedToolNames(t, client), "fs.stat") {
-		t.Fatal("fs.stat is not listed before it is switched off")
+	if !slices.Contains(listedToolNames(t, client), "fs_stat") {
+		t.Fatal("fs_stat is not listed before it is switched off")
 	}
 
 	rewriteConfigFile(t, path, func(agent map[string]any) { agent["disabled_tools"] = []string{"fs.stat"} })
-	waitUntil(t, func() bool { return !slices.Contains(listedToolNames(t, client), "fs.stat") })
+	waitUntil(t, func() bool { return !slices.Contains(listedToolNames(t, client), "fs_stat") })
 	if _, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "fs.stat", Arguments: map[string]any{"path": path}}); err == nil {
 		t.Fatal("call to a disabled tool was not refused")
 	}
 
 	rewriteConfigFile(t, path, func(agent map[string]any) { delete(agent, "disabled_tools") })
-	waitUntil(t, func() bool { return slices.Contains(listedToolNames(t, client), "fs.stat") })
+	waitUntil(t, func() bool { return slices.Contains(listedToolNames(t, client), "fs_stat") })
 	if o := tool(t, client, "fs.stat", map[string]any{"path": path}); o.IsError {
 		t.Fatal("re-enabled tool still refused", object(t, o))
 	}

@@ -38,9 +38,10 @@ func Allows(scopes []string, device, tool, backend string) bool {
 		if computerScope(scopes, device, "control") {
 			return true
 		}
-		return tool != "computer.act" && tool != "computer.ref_act" && computerScope(scopes, device, "observe")
+		norm := strings.ReplaceAll(tool, ".", "_")
+		return norm != "computer_act" && norm != "computer_ref_act" && computerScope(scopes, device, "observe")
 	}
-	if strings.HasPrefix(tool, "backend.") && backend == "" {
+	if (strings.HasPrefix(tool, "backend.") || strings.HasPrefix(tool, "backend_")) && backend == "" {
 		expanded, e := Expand(scopes)
 		if e != nil {
 			return false
@@ -55,19 +56,20 @@ func Allows(scopes []string, device, tool, backend string) bool {
 	}
 	required := ""
 	switch {
-	case tool == "devices.list" || tool == "tools.search" || tool == "session.set_defaults":
+	case tool == "devices.list" || tool == "devices_list" || tool == "tools.search" || tool == "tools_search" || tool == "session.set_defaults" || tool == "session_set_defaults":
 		required = "devices:read"
-	case strings.HasPrefix(tool, "sys."):
+	case strings.HasPrefix(tool, "sys.") || strings.HasPrefix(tool, "sys_"):
 		required = "sys:" + device
-	case strings.HasPrefix(tool, "exec."):
+	case strings.HasPrefix(tool, "exec.") || strings.HasPrefix(tool, "exec_"):
 		required = "exec:" + device
-	case strings.HasPrefix(tool, "delegate."):
+	case strings.HasPrefix(tool, "delegate.") || strings.HasPrefix(tool, "delegate_"):
 		// Delegated tasks run commands on the device, so they need the same scope as exec.run (CTR-DLG-06).
 		required = "exec:" + device
-	case strings.HasPrefix(tool, "pty."):
+	case strings.HasPrefix(tool, "pty.") || strings.HasPrefix(tool, "pty_"):
 		required = "pty:" + device
-	case strings.HasPrefix(tool, "fs."):
-		read := tool == "fs.read" || tool == "fs.download" || tool == "fs.glob" || tool == "fs.grep" || tool == "fs.list" || tool == "fs.stat" || tool == "fs.sha256"
+	case strings.HasPrefix(tool, "fs.") || strings.HasPrefix(tool, "fs_"):
+		norm := strings.ReplaceAll(tool, ".", "_")
+		read := norm == "fs_read" || norm == "fs_download" || norm == "fs_glob" || norm == "fs_grep" || norm == "fs_list" || norm == "fs_stat" || norm == "fs_sha256"
 		if read {
 			required = "fs:read:" + device
 		} else {
@@ -75,7 +77,11 @@ func Allows(scopes []string, device, tool, backend string) bool {
 		}
 	default:
 		if backend == "" {
-			backend, _, _ = strings.Cut(tool, ".")
+			if strings.Contains(tool, ".") {
+				backend, _, _ = strings.Cut(tool, ".")
+			} else {
+				backend, _, _ = strings.Cut(tool, "_")
+			}
 		}
 		required = "backend:" + device + ":" + backend
 	}
@@ -104,8 +110,8 @@ func Allows(scopes []string, device, tool, backend string) bool {
 }
 
 func computerBuiltin(tool string) bool {
-	switch tool {
-	case "computer.info", "computer.open", "computer.observe", "computer.act", "computer.ref_act", "computer.ref_read", "computer.snapshot", "computer.action_status", "computer.renew", "computer.close", "computer.sessions", "computer.list_apps", "computer.list_windows":
+	switch strings.ReplaceAll(tool, ".", "_") {
+	case "computer_info", "computer_open", "computer_observe", "computer_act", "computer_ref_act", "computer_ref_read", "computer_snapshot", "computer_action_status", "computer_renew", "computer_close", "computer_sessions", "computer_list_apps", "computer_list_windows":
 		return true
 	default:
 		return false
@@ -128,7 +134,7 @@ func computerScope(scopes []string, device, capability string) bool {
 // AllowsArguments applies the additional privilege needed by mixed-mode tools.
 // Tool visibility alone must not let an observer reserve the desktop's input authority.
 func AllowsArguments(scopes []string, device, tool string, args map[string]json.RawMessage) bool {
-	if tool != "computer.open" {
+	if tool != "computer.open" && tool != "computer_open" {
 		return true
 	}
 	var mode string

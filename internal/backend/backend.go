@@ -3,6 +3,8 @@ package backend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tzf1003/xmesh/internal/audit"
@@ -33,20 +35,23 @@ type Manager struct {
 	wg        sync.WaitGroup
 }
 type actor struct {
-	mu           sync.Mutex
-	name, caller string
-	cfg          config.Backend
-	env          map[string]string // fixed for the life of the actor: a change replaces the actor
-	root         *config.Config
-	gate         chan struct{}
-	bridge       *mcpmux.Bridge
-	tools        []*mcp.Tool
-	state        string
-	attempts     int
-	cancel       context.CancelFunc
-	ready        chan struct{}
-	manager      *Manager
-	lastUse      time.Time
+	mu            sync.Mutex
+	name, caller  string
+	cfg           config.Backend
+	env           map[string]string // fixed for the life of the actor: a change replaces the actor
+	root          *config.Config
+	gate          chan struct{}
+	bridge        *mcpmux.Bridge
+	tools         []*mcp.Tool
+	exposed       []*mcp.Tool
+	exposedToOrig map[string]string
+	dotToExposed  map[string]string
+	state         string
+	attempts      int
+	cancel        context.CancelFunc
+	ready         chan struct{}
+	manager       *Manager
+	lastUse       time.Time
 }
 
 // Option adjusts a Manager before its first Configure.
@@ -291,7 +296,7 @@ func (a *actor) supervise(ctx context.Context) {
 		}
 		a.mu.Lock()
 		a.bridge = bridge
-		a.tools = tools
+		a.setToolsLocked(tools)
 		a.state = "running"
 		a.mu.Unlock()
 		if first {
@@ -361,11 +366,74 @@ func (a *actor) refresh() {
 	}
 	a.mu.Lock()
 	changed := !reflect.DeepEqual(tools, a.tools)
-	a.tools = tools
+	a.setToolsLocked(tools)
 	a.mu.Unlock()
 	if changed {
 		a.notify()
 	}
+}
+
+func (a *actor) setToolsLocked(tools []*mcp.Tool) {
+	a.tools = tools
+	a.exposed, a.exposedToOrig, a.dotToExposed = buildExposedTools(a.name, tools)
+}
+
+func buildExposedTools(backendName string, tools []*mcp.Tool) ([]*mcp.Tool, map[string]string, map[string]string) {
+	exposed := make([]*mcp.Tool, 0, len(tools))
+	toOrig := make(map[string]string, len(tools))
+	dotToExposed := make(map[string]string, len(tools))
+	for _, tool := range tools {
+		name := mcpmux.FormatExposedName(backendName, "_", tool.Name, mcpmux.MaxExposedToolNameLen)
+		if prev, exists := toOrig[name]; exists && prev != tool.Name {
+			sum := sha256.Sum256([]byte(backendName + "\x00" + tool.Name))
+			name = mcpmux.FormatExposedName(backendName, "_", tool.Name+"_"+hex.EncodeToString(sum[:4]), mcpmux.MaxExposedToolNameLen)
+		}
+		toOrig[name] = tool.Name
+		dotToExposed[backendName+"."+tool.Name] = name
+		exposed = append(exposed, mcpmux.Rename(tool, name))
+	}
+	return exposed, toOrig, dotToExposed
+}
+
+// LookupExposed resolves a legacy dot-separated backend tool name (e.g.
+// "ida.echo") to its exposed MCP name ("ida_echo") if that tool is known.
+func (m *Manager) LookupExposed(dotName string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, a := range m.instances {
+		if a.cfg.Policy == "per-caller" && !strings.HasSuffix(key, "/discovery") {
+			continue
+		}
+		a.mu.Lock()
+		exposed, ok := a.dotToExposed[dotName]
+		a.mu.Unlock()
+		if ok {
+			return exposed, true
+		}
+	}
+	return "", false
+}
+
+func (m *Manager) resolveCallName(caller, name string) (backendName, origTool string, err error) {
+	if strings.Contains(name, ".") {
+		return mcpmux.Split(name, ".")
+	}
+	m.mu.Lock()
+	for _, a := range m.instances {
+		if a.caller != "" && a.caller != caller {
+			continue
+		}
+		a.mu.Lock()
+		orig, ok := a.exposedToOrig[name]
+		a.mu.Unlock()
+		if ok {
+			bName := a.name
+			m.mu.Unlock()
+			return bName, orig, nil
+		}
+	}
+	m.mu.Unlock()
+	return mcpmux.Split(name, "_")
 }
 func (m *Manager) instance(name, caller string) (*actor, error) {
 	m.mu.Lock()
@@ -388,7 +456,7 @@ func (m *Manager) instance(name, caller string) (*actor, error) {
 	return a, nil
 }
 func (m *Manager) Call(ctx context.Context, caller, name string, raw json.RawMessage, progress mcpmux.Progress) (*mcp.CallToolResult, error) {
-	backend, tool, e := mcpmux.Split(name, ".")
+	backend, tool, e := m.resolveCallName(caller, name)
 	if e != nil {
 		return nil, e
 	}
@@ -504,9 +572,10 @@ func (m *Manager) Control(ctx context.Context, caller, name string, raw json.Raw
 	if cfg.IdleTimeout != "" {
 		maxTTL = config.Duration(cfg.IdleTimeout)
 	}
+	op := strings.ReplaceAll(name, ".", "_")
 	var token uint64
 	var e error
-	if name != "backend.acquire" {
+	if op != "backend_acquire" {
 		if len(args.Token) == 0 {
 			return nil, toolerr.Args("_lease_token")
 		}
@@ -515,7 +584,7 @@ func (m *Manager) Control(ctx context.Context, caller, name string, raw json.Raw
 			return nil, e
 		}
 	}
-	if name == "backend.release" {
+	if op == "backend_release" {
 		e = m.leases.Release(resource, caller, token)
 		return map[string]any{"released": true}, e
 	}
@@ -523,7 +592,7 @@ func (m *Manager) Control(ctx context.Context, caller, name string, raw json.Raw
 	if e != nil || ttl <= 0 || ttl > maxTTL {
 		return nil, toolerr.Args("ttl")
 	}
-	if name == "backend.renew" {
+	if op == "backend_renew" {
 		return m.leases.Renew(resource, caller, token, ttl, maxTTL)
 	}
 	a, e := m.instance(args.Name, caller)
@@ -553,9 +622,7 @@ func (m *Manager) Tools() []*mcp.Tool {
 		}
 		a.mu.Lock()
 		if a.state == "running" {
-			for _, tool := range a.tools {
-				out = append(out, mcpmux.Rename(tool, mcpmux.Prefix(a.name, tool.Name, ".")))
-			}
+			out = append(out, a.exposed...)
 		}
 		a.mu.Unlock()
 	}

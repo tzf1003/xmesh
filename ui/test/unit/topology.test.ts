@@ -32,13 +32,14 @@ test("self is derived from the current kernel rather than stale peer data", () =
 
 test("device calls match caller identity and execution device independently", () => {
   const peer = {...peersFixture()[1]!, device_id:"dev-source"};
-  const call = { tool: "dev-target/sys.info", device: "cloud-vm", caller: "dev-source/session", oauth_client: null, status: "ok" as const, error: null, duration_ms: 1 };
+  const call = { tool: "dev-target__sys_info", device: "cloud-vm", caller: "dev-source/session", oauth_client: null, status: "ok" as const, error: null, duration_ms: 1 };
   assert.equal(callBelongsTo(call, peer, "initiated"), true);
   assert.equal(callBelongsTo(call, peer, "executed"), false);
   assert.equal(callBelongsTo(call, peersFixture()[2]!, "executed"), true);
   assert.equal(callBelongsTo({...call,caller:"unknown/session"}, peer, "all"), false);
-  assert.equal(toolName(call.tool), "sys.info");
-  assert.equal(toolName("sys.info"), "sys.info");
+  assert.equal(toolName(call.tool), "sys_info");
+  assert.equal(toolName("sys_info"), "sys_info");
+  assert.equal(toolName("dev-target/sys.info"), "sys.info");
   const status=statusFixture();
   assert.equal(topologyPeers(status,[{...peersFixture()[0]!,device_id:"dev-local"}])[0]!.device_id,"dev-local");
 });

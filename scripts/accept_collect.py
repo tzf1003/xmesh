@@ -63,7 +63,7 @@ def collect(binary, state_dir, endpoints, count):
               "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine()},
               "version": run([binary, "version"]), "status": []}
     for endpoint in endpoints:
-        for tool in ("devices.list", "local/sys.info"):
+        for tool in ("devices_list", "local__sys_info"):
             report["status"].append(run([binary, "status", "--endpoint", endpoint, "--tool", tool, "--json"]))
     if state_dir:
         report["audit"] = audit_tail(state_dir, count)

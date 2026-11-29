@@ -407,12 +407,12 @@ test("device pairing works independently of the selected network mode", async ()
 
 test("audit filters go in the query string and nothing else does", async () => {
   const { k, service } = await setup();
-  const r = await service.queryAudit({ limit: "5", status: "error", tool: "exec.run" });
+  const r = await service.queryAudit({ limit: "5", status: "error", tool: "exec_run" });
   assert.ok(r.ok);
   const req = last(k, "GET", "/v2/audit")!;
   const q = new URL(req.path, "http://x").searchParams;
   assert.equal(q.get("status"), "error");
-  assert.equal(q.get("tool"), "exec.run");
+  assert.equal(q.get("tool"), "exec_run");
   assert.equal(q.get("limit"), "5");
 });
 
@@ -459,7 +459,7 @@ test("call events feed the recent-calls ring, newest last", async () => {
   const { k, c, service } = await setup();
   const seen: number[] = [];
   c.on("calls", (calls: unknown[]) => seen.push(calls.length));
-  const call = (n: number) => ({ tool: "exec.run", device: "d1", caller: "u", oauth_client: null, status: "ok", error: null, duration_ms: n });
+  const call = (n: number) => ({ tool: "exec_run", device: "d1", caller: "u", oauth_client: null, status: "ok", error: null, duration_ms: n });
   for (let i = 1; i <= 3; i++) k.emit("call", call(i));
   const deadline = Date.now() + 3000;
   while (service.recentCalls().length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
@@ -473,7 +473,7 @@ test("PATCH /v2/config: edits apply to the document, If-Match is sent, and a sta
   assert.ok(cfg.ok);
   const edits = [
     { path: "/agent/backends/git-tools", value: { transport: "stdio", command: ["git", "mcp-server"], policy: "shared" } },
-    { path: "/agent/authz/tag:ops", value: { backends: ["git-tools"], tools: ["fs.read"] } },
+    { path: "/agent/authz/tag:ops", value: { backends: ["git-tools"], tools: ["fs_read"] } },
   ];
   const stale = await service.patchConfig({ edits, etag: `sha256-${"0".repeat(64)}`, dryRun: false });
   assert.ok(!stale.ok);
@@ -497,11 +497,11 @@ test("PATCH /v2/config: edits apply to the document, If-Match is sent, and a sta
   assert.ok(after.ok);
   const agent = (after.data.parsed as { agent: { backends: Record<string, unknown>; authz: Record<string, unknown> } }).agent;
   assert.deepEqual(agent.backends["git-tools"], { transport: "stdio", command: ["git", "mcp-server"], policy: "shared" });
-  assert.deepEqual(agent.authz["tag:ops"], { backends: ["git-tools"], tools: ["fs.read"] });
+  assert.deepEqual(agent.authz["tag:ops"], { backends: ["git-tools"], tools: ["fs_read"] });
 
   // An edit that goes through a list is refused whole, and nothing from the batch is written.
   const through = await service.patchConfig({
-    edits: [{ path: "/agent/disabled_tools", value: ["exec.run"] }, { path: "/agent/backends/git-tools/command/0", value: "x" }],
+    edits: [{ path: "/agent/disabled_tools", value: ["exec_run"] }, { path: "/agent/backends/git-tools/command/0", value: "x" }],
     etag: after.data.etag,
     dryRun: false,
   });
@@ -594,7 +594,7 @@ test("PATCH /v2/config delete removes a key and leaves the rest of the document 
   const { k, service } = await setup();
   const cfg = await service.getConfig();
   assert.ok(cfg.ok);
-  const first = await service.patchConfig({ edits: [{ path: "/agent/disabled_tools", value: ["exec.run"] }], etag: cfg.data.etag, dryRun: false });
+  const first = await service.patchConfig({ edits: [{ path: "/agent/disabled_tools", value: ["exec_run"] }], etag: cfg.data.etag, dryRun: false });
   assert.ok(first.ok);
   const mid = await service.getConfig();
   assert.ok(mid.ok);

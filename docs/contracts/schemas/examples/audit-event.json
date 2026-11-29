@@ -4,7 +4,7 @@
   "caller": "node-abc/s7f",
   "oauth_client": "claude",
   "device": "win-dev-01",
-  "tool": "exec.run",
+  "tool": "exec_run",
   "args_digest": {
     "keys": ["cmd", "args", "cwd"],
     "resolved_path": "C:\\Users\\x\\repos\\foo",

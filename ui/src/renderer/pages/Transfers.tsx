@@ -71,7 +71,7 @@ function InstanceTransfers({ ctx }: { ctx: PageContext }): JSX.Element {
     const timer = setInterval(poll, 500);
     return () => clearInterval(timer);
   }, [enabled]);
-  const tool = tools.find((x) => x.name === `${device}/fs.${direction}`);
+  const tool = tools.find((x) => x.name === `${device}__fs_${direction}` || x.name === `${device}/fs.${direction}`);
   const chunked = !!(tool?.inputSchema.properties as Record<string, unknown> | undefined)?.transfer_id;
   const active = states.some((s) => ["preparing", "sending", "checking"].includes(s.phase));
   const start = async (force = false): Promise<void> => {
@@ -162,7 +162,7 @@ function InstanceTransfers({ ctx }: { ctx: PageContext }): JSX.Element {
                   <button
                     type="button"
                     class="btn"
-                    disabled={!tools.some((x) => x.name.endsWith("/fs.list"))}
+                    disabled={!tools.some((x) => x.name.endsWith("__fs_list") || x.name.endsWith("/fs.list") || x.name === "fs_list")}
                     onClick={() => setBrowse(true)}
                   >
                     {t("ws.browse")}
@@ -290,7 +290,7 @@ function RemoteBrowser({
       op: "call",
       instance,
       id: crypto.randomUUID(),
-      name: `${device}/fs.list`,
+      name: `${device}__fs_list`,
       arguments: { path: p, depth: 1, ...(cwd && { cwd }) },
       timeoutMs: 20_000,
     });

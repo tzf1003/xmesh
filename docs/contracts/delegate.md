@@ -1,23 +1,23 @@
 # delegate
 
-Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent（Claude Code、Codex）无界面执行，再取回结果；也可以向设备上已经开着的 Claude Code 会话实时注入一条消息。工具组名 `delegate`，五个工具：`delegate.list`、`delegate.run`、`delegate.output`、`delegate.send`、`delegate.cancel`。
+Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent（Claude Code、Codex）无界面执行，再取回结果；也可以向设备上已经开着的 Claude Code 会话实时注入一条消息。工具组名 `delegate`，五个工具：`delegate_list`、`delegate_run`、`delegate_output`、`delegate_send`、`delegate_cancel`。
 
 状态只存在目标设备 Agent 的进程内存里（[INV-03](../constraints/invariants.md#inv-03)）。进程重启后，任务、输出和幂等记录全部清空。任务、输出和幂等记录只对创建它的 `caller_id` 可见，其他调用方得到 `not_found`，与 [CTR-EXEC-02](exec.md#ctr-exec-02) 的 `output_ref` 一致。
 
-一期范围：推送式注入只支持 Claude Code（经它自己的收件 socket）；Codex 只走无界面执行与续聊。活会话的回复不回收，`delegate.send` 只保证送达。
+一期范围：推送式注入只支持 Claude Code（经它自己的收件 socket）；Codex 只走无界面执行与续聊。活会话的回复不回收，`delegate_send` 只保证送达。
 
 本机控制通道的委托接口（`GET /v2/delegate` 与 `POST /v2/delegate/tasks/{task_id}/cancel`，API 2.7/2.8，见 [control.md](control.md) 的「Agent 委托」）是节点本机用户的视角：它列出并允许取消各调用方的任务，但只暴露状态、耗时等元数据，不含提示词、输出和答复。
 
 ## CTR-DLG-01
 
-工具名：`delegate.list`。无参数。返回本设备能否委托、本调用方的任务，以及可注入的活会话。
+工具名：`delegate_list`。无参数。返回本设备能否委托、本调用方的任务，以及可注入的活会话。
 
 ### 开关与可见性
 
 - `agent.delegate.enabled` 为 `false`（缺省）时，五个工具不出现在 `tools/list` 中，Gateway 的工具列表也不含它们。调用返回 `policy_denied`，`rule: delegate.disabled`。
 - `enabled` 由 `true` 改为 `false`（热加载）时，终止全部运行中的任务（进程树），与 Agent 关闭时一致。
-- `allow_sessions` 缺省为 `false`，未设为 `true` 时 `sessions[]` 为空，`delegate.send` 返回 `policy_denied`，见 [CTR-DLG-04](#ctr-dlg-04)。
-- `delegate` 是低频组：不在 `gateway.listed_groups` 的缺省值内，经 `tools.search` 与 `tools.call` 取用，见 [CTR-GW-08](gateway.md#ctr-gw-08)。
+- `allow_sessions` 缺省为 `false`，未设为 `true` 时 `sessions[]` 为空，`delegate_send` 返回 `policy_denied`，见 [CTR-DLG-04](#ctr-dlg-04)。
+- `delegate` 是低频组：不在 `gateway.listed_groups` 的缺省值内，经 `tools_search` 与 `tools_call` 取用，见 [CTR-GW-08](gateway.md#ctr-gw-08)。
 
 ### 结果
 
@@ -27,11 +27,11 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 | `tasks[]` | 仅本调用方的任务：`task_id`、`runner`、`state`、`cwd`、`started_at`（RFC 3339）、`duration_ms`（运行中为已运行时长）、`session_id`（运行器给出后才有） |
 | `sessions[]` | 可注入的活会话，见 [CTR-DLG-04](#ctr-dlg-04)：`session_id`、`runner`（固定为 `claude`）、`pid`、`cwd`、`name`、`status`（`busy` 或 `idle`，原样透传）、`tier`（固定为 `push`） |
 
-`cwd` 不在 [CTR-CWD-01](cwd.md#ctr-cwd-01) 允许范围内的会话不列出，也不能被 `delegate.send` 寻址（返回 `not_found`）。
+`cwd` 不在 [CTR-CWD-01](cwd.md#ctr-cwd-01) 允许范围内的会话不列出，也不能被 `delegate_send` 寻址（返回 `not_found`）。
 
 ## CTR-DLG-02
 
-工具名：`delegate.run`。在目标设备上启动一个运行器任务，返回任务句柄。任务在自己的后台上下文中运行，不随本次调用结束而结束。
+工具名：`delegate_run`。在目标设备上启动一个运行器任务，返回任务句柄。任务在自己的后台上下文中运行，不随本次调用结束而结束。
 
 ### 参数
 
@@ -61,10 +61,10 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 | 字段 | 含义 |
 | --- | --- |
-| `task_id` | 任务 id，供 `delegate.output` 与 `delegate.cancel` 使用 |
+| `task_id` | 任务 id，供 `delegate_output` 与 `delegate_cancel` 使用 |
 | `state` | `running`、`done`、`failed`、`timeout`、`cancelled` 之一，见 [CTR-DLG-03](#ctr-dlg-03) |
 | `runner` | 运行器名 |
-| `resolved_path` | 解析后的 `cwd`，与 [exec.run](exec.md#ctr-exec-01) 的同名字段一致 |
+| `resolved_path` | 解析后的 `cwd`，与 [exec_run](exec.md#ctr-exec-01) 的同名字段一致 |
 | `session_id` | 运行器给出后才有 |
 | `result`、`exit_code`、`duration_ms`、`next_cursor` | 任务已结束时才有。`result` 的取法见 [CTR-DLG-05](#ctr-dlg-05)，被截断时另带 `result_truncated: true` |
 
@@ -76,7 +76,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ## CTR-DLG-03
 
-工具名：`delegate.output` 与 `delegate.cancel`。
+工具名：`delegate_output` 与 `delegate_cancel`。
 
 ### 任务状态
 
@@ -86,11 +86,11 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 | `done` | 进程以 0 退出，且最终结果事件没有标记错误 |
 | `failed` | 进程非零退出，或最终结果事件标记为错误（例如权限不足、运行器报错） |
 | `timeout` | 超过任务的 `timeout`，进程树已终止 |
-| `cancelled` | 被 `delegate.cancel` 终止 |
+| `cancelled` | 被 `delegate_cancel` 终止 |
 
 无界面模式下权限不足直接失败，不存在等待人工批准的状态。
 
-### delegate.output
+### delegate_output
 
 | 字段 | 要求 |
 | --- | --- |
@@ -114,7 +114,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 错误：`invalid_args`、`not_found`、`unauthorized`。
 
-### delegate.cancel
+### delegate_cancel
 
 参数 `task_id`，必须。终止进程树，状态置为 `cancelled`。对已结束的任务幂等：不改变状态，返回当前状态。
 
@@ -128,13 +128,13 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ## CTR-DLG-04
 
-工具名：`delegate.send`。向设备上活着的 Claude Code 会话注入一条消息。注入是推送式的：写入 Claude Code 自己的收件 socket，不轮询，也不等待会话回复。注入缺省关闭：只有 `agent.delegate.allow_sessions` 显式设为 `true` 时才列出活会话、允许注入。
+工具名：`delegate_send`。向设备上活着的 Claude Code 会话注入一条消息。注入是推送式的：写入 Claude Code 自己的收件 socket，不轮询，也不等待会话回复。注入缺省关闭：只有 `agent.delegate.allow_sessions` 显式设为 `true` 时才列出活会话、允许注入。
 
 ### 参数
 
 | 字段 | 要求 |
 | --- | --- |
-| `session_id` | 必须。来自 `delegate.list` 的 `sessions[]` |
+| `session_id` | 必须。来自 `delegate_list` 的 `sessions[]` |
 | `message` | 必须。非空，UTF-8 不超过 64 KiB |
 
 ### 会话发现
@@ -269,17 +269,17 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 ### 授权
 
-按现有的 `Allowed(cfg, caller, name, "")` 判定，`name` 为具体工具名（`delegate.list` 等），与 `exec.run` 一致。scope 或 tag 不允许时返回 `unauthorized`。OAuth 客户端的 scope 同样与 `exec.run` 一致：`delegate.*` 需要 `exec:<设备>` 或 `exec:*`，`backend:*:*` 不授权委托工具（见 [oauth-authz](oauth-authz.md)）。
+按现有的 `Allowed(cfg, caller, name, "")` 判定，`name` 为具体工具名（`delegate_list` 等，兼容 `delegate.list`），与 `exec_run` 一致。scope 或 tag 不允许时返回 `unauthorized`。OAuth 客户端的 scope 同样与 `exec_run` 一致：`delegate_*` 需要 `exec:<设备>` 或 `exec:*`，`backend:*:*` 不授权委托工具（见 [oauth-authz](oauth-authz.md)）。
 
 ### 下线与关闭
 
-- 节点 draining 时（[CTR-GW-05](gateway.md#ctr-gw-05)），`delegate.run` 与 `delegate.send` 返回 `policy_denied`，`rule: mesh.draining`。`delegate.list`、`delegate.output`、`delegate.cancel` 仍可用，便于收尾。
+- 节点 draining 时（[CTR-GW-05](gateway.md#ctr-gw-05)），`delegate_run` 与 `delegate_send` 返回 `policy_denied`，`rule: mesh.draining`。`delegate_list`、`delegate_output`、`delegate_cancel` 仍可用，便于收尾。
 - Agent 关闭，或 `enabled` 变为 `false` 时，终止全部运行中的任务（进程树）。进程退出时同样终止。
 - 命令自行退出后，同一进程组中残留的子进程同样终止，任务结束时不再有属于它的进程。Unix 上由启动器形式实现；Windows 上随 Job 关闭终止；受管运行器随沙箱回收。
 
 ### 审计
 
-审计事件（[CTR-AUD-01](audit.md#ctr-aud-01)）记录：工具名、调用方、运行器、解析后的 `cwd`、模式、任务 id、结束状态、时长。结束状态写入 `task_status`，取审计词表：`done` 为 `passed`，`timeout` 为 `timed_out`，`failed` 与 `cancelled` 不变。`delegate.send` 记录工具名、调用方、会话 id、消息 id 与结果。
+审计事件（[CTR-AUD-01](audit.md#ctr-aud-01)）记录：工具名、调用方、运行器、解析后的 `cwd`、模式、任务 id、结束状态、时长。结束状态写入 `task_status`，取审计词表：`done` 为 `passed`，`timeout` 为 `timed_out`，`failed` 与 `cancelled` 不变。`delegate_send` 记录工具名、调用方、会话 id、消息 id 与结果。
 
 不记录提示词、消息正文、最终答复和输出事件。
 

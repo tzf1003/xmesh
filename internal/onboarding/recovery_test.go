@@ -480,13 +480,13 @@ func TestFailureIsPublishedAfterServiceRecovery(t *testing.T) {
 func TestEvidenceRequiresExactChallengeAndPaginates(t *testing.T) {
 	_, in, _, _ := setupFixture(t)
 	p := &Plan{Input: in}
-	j := &Job{CreatedAt: time.Now().Add(-time.Minute), VerificationTool: "local/fs.stat", VerificationPath: filepath.Join(in.Workspace, ".check-nonce")}
+	j := &Job{CreatedAt: time.Now().Add(-time.Minute), VerificationTool: "local__fs_stat", VerificationPath: filepath.Join(in.Workspace, ".check-nonce")}
 	valid := func() map[string]any {
 		return map[string]any{"time": time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano), "event": "tool_call", "status": "ok", "tool": j.VerificationTool, "device": in.NodeName, "args_digest": map[string]any{"resolved_path": j.VerificationPath}}
 	}
 	mutations := map[string]func(map[string]any){
-		"backend-suffix": func(e map[string]any) { e["tool"] = "local/backend-pretend-fs.stat" },
-		"agent-event":    func(e map[string]any) { e["tool"] = "fs.stat" },
+		"backend-suffix": func(e map[string]any) { e["tool"] = "local__backend-pretend_fs_stat" },
+		"agent-event":    func(e map[string]any) { e["tool"] = "fs_stat" },
 		"panel":          func(e map[string]any) { e["origin"] = "panel" },
 		"other-device":   func(e map[string]any) { e["device"] = "other-node" },
 		"other-path":     func(e map[string]any) { e["args_digest"] = map[string]any{"resolved_path": in.Workspace} },
@@ -599,7 +599,7 @@ func TestReadonlyPlanRestrictsBothAuthorizationLayers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, tool := range []string{"fs.write", "fs.edit", "fs.mkdir", "fs.move", "fs.delete", "fs.upload", "exec.run", "pty.open", "backend.start"} {
+		for _, tool := range []string{"fs_write", "fs_edit", "fs_mkdir", "fs_move", "fs_delete", "fs_upload", "exec_run", "pty_open", "backend_acquire", "fs.write", "exec.run"} {
 			if oauth.Allows(cfg.Gateway.PATs["onboarding"].Scopes, in.NodeName, tool, "") {
 				t.Fatal("read-only PAT permits mutation", tool)
 			}

@@ -460,7 +460,7 @@ test("matrix: both layers are shown and mismatches can be isolated", async () =>
   await expect(page.getByTestId("mesh-matrix-table")).toBeVisible();
   const cell = page.getByTestId("mesh-cell-laptop-nas");
   await expect(cell).toContainText("放行");
-  await expect(cell).toContainText("exec.run, fs.read");
+  await expect(cell).toContainText("exec_run, fs_read");
   await expect(page.getByTestId("mesh-cell-stray-laptop")).toContainText("工具层放行但网络层拒绝");
   await expect(page.getByTestId("mesh-cell-stray-laptop")).toHaveAttribute("data-mismatch", "true");
   await page.getByTestId("mesh-matrix-only").check();

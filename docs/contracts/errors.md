@@ -20,13 +20,13 @@
 
 | error | 何时 | 额外字段 |
 | --- | --- | --- |
-| `invalid_args` | 参数类型或必填项不对 | `field`；Windows 上命令或 shell 是 Store 应用执行别名时另带 `reason: "app_execution_alias"` 与 `path`；`backend.*` 另带 `reason: "unknown_backend"` / `"not_exclusive"` |
+| `invalid_args` | 参数类型或必填项不对 | `field`；Windows 上命令或 shell 是 Store 应用执行别名时另带 `reason: "app_execution_alias"` 与 `path`；`backend_*` 另带 `reason: "unknown_backend"` / `"not_exclusive"` |
 | `invalid_cwd` | 路径解析或策略前的路径不成立 | `path`、`reason`：`not_found` / `parent_missing` / `symlink_escape` / `denied` / `not_directory` |
 | `policy_denied` | 策略引擎拒绝 | `rule`、`reason` |
-| `conflict` | 乐观并发失败、移动或上传目标已存在、下载源变化 | `path`；`fs.upload` / `fs.download` 带 `op`；`fs.write` / `fs.edit` 内容冲突带 `current_sha256`、`mtime`；`fs.mkdir` / `fs.move` 目标存在冲突带 `mtime` |
+| `conflict` | 乐观并发失败、移动或上传目标已存在、下载源变化 | `path`；`fs_upload` / `fs_download` 带 `op`（`"fs.upload"` / `"fs.download"`）；`fs_write` / `fs_edit` 内容冲突带 `current_sha256`、`mtime`；`fs_mkdir` / `fs_move` 目标存在冲突带 `mtime` |
 | `edit_not_found` | `old_string` 零匹配 | `path` |
 | `edit_ambiguous` | `old_string` 多匹配且未 `replace_all` | `path`、`lines`（行号数组） |
-| `binary_rejected` | `fs.read` 遇到二进制 | `path`、`hint` |
+| `binary_rejected` | `fs_read` 遇到二进制 | `path`、`hint` |
 | `too_large` | 超过 10 MiB | `path`、`size`、`limit` |
 | `pty_limit` | 设备或调用方 PTY 配额 | `scope`：`device` 或 `caller`；`limit`、`in_use`、`oldest_idle` |
 | `not_owner` | 非 owner 做写操作 | `session_id`、`owner` |
@@ -40,12 +40,12 @@
 | `not_found` | 设备、工具、output_ref 不存在 | `name` |
 | `timeout` | 命令或后端调用超过 timeout | `timeout_ms` |
 | `internal` | 未分类的本机故障 | `op`；Windows 上底层是 Win32 错误时另带 `win32_error`（错误码）与 `reason`（系统给出的文字） |
-| `delegate_saturated` | `delegate.run` 时运行中的任务已达 `agent.delegate.max_concurrent`，见 [CTR-DLG-02](delegate.md#ctr-dlg-02) | `in_use`、`limit` |
-| `delegate_unavailable` | `delegate.send` 无法把消息写进会话的收件通道，见 [CTR-DLG-04](delegate.md#ctr-dlg-04) | `reason`：`socket_missing`、`connect_failed`、`key_unreadable`、`write_timeout`、`write_failed` 之一 |
+| `delegate_saturated` | `delegate_run` 时运行中的任务已达 `agent.delegate.max_concurrent`，见 [CTR-DLG-02](delegate.md#ctr-dlg-02) | `in_use`、`limit` |
+| `delegate_unavailable` | `delegate_send` 无法把消息写进会话的收件通道，见 [CTR-DLG-04](delegate.md#ctr-dlg-04) | `reason`：`socket_missing`、`connect_failed`、`key_unreadable`、`write_timeout`、`write_failed` 之一 |
 
 `invalid_cwd.reason = denied` 与 `policy_denied` 的分工：路径根本不在 allow/deny 规则允许的范围内，用 `invalid_cwd`。路径合法，但某条命名规则拒绝这次操作（递归删除、命令黑名单、环境变量），用 `policy_denied`。
 
-`pty_limit.in_use` 是这次比较所用的占用数，不是状态名 `active` 的计数。`scope` 为 `device` 时它等于 `active` 与 `orphaned` 之和，不含 `closed`。`scope` 为 `caller` 时它等于该调用方名下 `state` 为 `active` 的会话数。模型要看每个会话的状态时调用 `pty.list`。禁止再使用字段名 `active` 表示这个计数。
+`pty_limit.in_use` 是这次比较所用的占用数，不是状态名 `active` 的计数。`scope` 为 `device` 时它等于 `active` 与 `orphaned` 之和，不含 `closed`。`scope` 为 `caller` 时它等于该调用方名下 `state` 为 `active` 的会话数。模型要看每个会话的状态时调用 `pty_list`。禁止再使用字段名 `active` 表示这个计数。
 
 `exec_saturated.retry_after_ms` 是建议的最早重试间隔，算法见 [RUL-01](rulings.md#rul-01)。
 
@@ -115,5 +115,5 @@
 | `unauthorized` | 换工具或换设备。重试不会扩大 scope |
 | `backend_unavailable` | 可以一次重试。连续失败则换设备 |
 | `internal` | 可以一次重试。不得把 `internal` 当成已执行成功 |
-| `delegate_saturated` | 等运行中的任务结束（`delegate.output` 的 `wait_ms` 可以用来等），或用 `delegate.cancel` 取消不需要的任务 |
-| `delegate_unavailable` | 先用 `delegate.list` 确认会话仍在，不要立即重试 |
+| `delegate_saturated` | 等运行中的任务结束（`delegate_output` 的 `wait_ms` 可以用来等），或用 `delegate_cancel` 取消不需要的任务 |
+| `delegate_unavailable` | 先用 `delegate_list` 确认会话仍在，不要立即重试 |

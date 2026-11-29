@@ -171,7 +171,7 @@ func status(args []string) error {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
 	endpoint := flags.String("endpoint", "http://127.0.0.1:7433/mcp", "运行中的 MCP 地址")
 	machine := flags.Bool("json", false, "输出 JSON")
-	tool := flags.String("tool", "sys.info", "状态工具名；Gateway 使用 local/sys.info")
+	tool := flags.String("tool", "sys_info", "状态工具名；Gateway 使用 local__sys_info（兼容 local/sys.info）")
 	patFile := flags.String("pat-file", "", "本机 Gateway 的 PAT 文件")
 	viaControl := flags.Bool("control", false, "经本机控制通道读取（不需要 PAT 或 MCP 地址）")
 	node := flags.String("node", "", "与 --control 合用：节点名")
@@ -222,7 +222,7 @@ func status(args []string) error {
 	var info map[string]any
 	_ = json.Unmarshal(b, &info)
 	if _, ok := info["hostname"]; !ok {
-		// 不是 sys.info 的结果（例如 --tool devices.list），人类可读格式不适用。
+		// 不是 sys_info 的结果（例如 --tool devices_list），人类可读格式不适用。
 		fmt.Println(string(b))
 		return nil
 	}

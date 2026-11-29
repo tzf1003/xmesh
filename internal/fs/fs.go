@@ -70,8 +70,9 @@ type Object = map[string]any
 func Hash(b []byte) string     { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func Stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (Object, error) {
+	op := strings.ReplaceAll(name, ".", "_")
 	a := Args{Offset: 1, Limit: 2000, Depth: 1, HeadLimit: 200, Final: true, ChunkSize: transferChunkLimit}
-	if name == "fs.glob" {
+	if op == "fs_glob" {
 		a.Limit = 1000
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -85,38 +86,38 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 		return nil, err
 	}
 	mode := cwd.Existing
-	switch name {
-	case "fs.write", "fs.upload", "fs.stat", "fs.mkdir":
+	switch op {
+	case "fs_write", "fs_upload", "fs_stat", "fs_mkdir":
 		mode = cwd.Create
-		if a.Parents && name == "fs.mkdir" {
+		if a.Parents && op == "fs_mkdir" {
 			mode = cwd.Parents
 		}
-	case "fs.glob", "fs.grep":
+	case "fs_glob", "fs_grep":
 		if a.Path == "" {
 			a.Path = base.Path
 		}
-	case "fs.move":
+	case "fs_move":
 		a.Path = a.From
 	}
 	if a.Path == "" {
 		return nil, toolerr.Args("path")
 	}
 	p, err := s.Resolver.Resolve(a.Path, base.Path, mode)
-	if err != nil && name == "fs.stat" {
+	if err != nil && op == "fs_stat" {
 		p, err = s.Resolver.Resolve(a.Path, base.Path, cwd.Parents)
 	}
 	if err != nil {
 		return nil, err
 	}
 	path := p.Path
-	switch name {
-	case "fs.download":
+	switch op {
+	case "fs_download":
 		return s.transfer(ctx, path, a, false)
-	case "fs.upload":
+	case "fs_upload":
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.transfer(ctx, path, a, true)
-	case "fs.read":
+	case "fs_read":
 		if a.Offset < 1 || a.Limit < 1 || a.Limit > 5000 {
 			return nil, toolerr.Args("offset/limit")
 		}
@@ -147,11 +148,11 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 		out["content"] = text.String()
 		out["truncated"] = end < len(lines)
 		return out, nil
-	case "fs.write", "fs.edit":
+	case "fs_write", "fs_edit":
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		old, readErr := readBounded(path, 128<<20)
-		if readErr != nil && (name == "fs.edit" || a.Expected != "" || !isMissing(readErr)) {
+		if readErr != nil && (op == "fs_edit" || a.Expected != "" || !isMissing(readErr)) {
 			return nil, readErr
 		}
 		if a.Expected != "" && Hash(old) != a.Expected {
@@ -159,7 +160,7 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 		}
 		content := []byte(a.Content)
 		replacements := 0
-		if name == "fs.edit" {
+		if op == "fs_edit" {
 			if a.Old == "" {
 				return nil, toolerr.Args("old_string")
 			}
@@ -187,17 +188,17 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 			return nil, err
 		}
 		out := Object{"resolved_path": path, "sha256": Hash(content), "bytes": len(content)}
-		if name == "fs.edit" {
+		if op == "fs_edit" {
 			out["replacements"] = replacements
 		}
 		return out, nil
-	case "fs.sha256":
+	case "fs_sha256":
 		b, e := readBounded(path, 128<<20)
 		if e != nil {
 			return nil, e
 		}
 		return Object{"resolved_path": path, "sha256": Hash(b), "bytes": len(b)}, nil
-	case "fs.stat":
+	case "fs_stat":
 		// Lstat the directory entry to preserve symlink metadata after target validation.
 		entry, e := s.entry(a.Path, base.Path, cwd.Parents)
 		if e != nil {
@@ -208,10 +209,10 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 			return Object{"resolved_path": path, "exists": false}, nil
 		}
 		if e != nil {
-			return nil, toolerr.Internal(name, e)
+			return nil, toolerr.Internal(op, e)
 		}
 		return Object{"resolved_path": path, "exists": true, "type": kind(st), "size": st.Size(), "mode": fmt.Sprintf("%04o", st.Mode().Perm()), "symlink": st.Mode()&os.ModeSymlink != 0, "mtime": Stamp(st.ModTime())}, nil
-	case "fs.list":
+	case "fs_list":
 		if a.Depth < 1 || a.Depth > 5 {
 			return nil, toolerr.Args("depth")
 		}
@@ -252,10 +253,10 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 			return ctx.Err()
 		})
 		if e != nil {
-			return nil, toolerr.Internal(name, e)
+			return nil, toolerr.Internal(op, e)
 		}
 		return Object{"resolved_path": path, "entries": entries}, nil
-	case "fs.mkdir":
+	case "fs_mkdir":
 		st, e := os.Stat(path)
 		if e == nil {
 			if !st.IsDir() {
@@ -269,10 +270,10 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 			e = os.Mkdir(path, 0o755)
 		}
 		if e != nil {
-			return nil, toolerr.Internal(name, e)
+			return nil, toolerr.Internal(op, e)
 		}
 		return Object{"resolved_path": path, "created": true}, nil
-	case "fs.move":
+	case "fs_move":
 		if a.To == "" {
 			return nil, toolerr.Args("to")
 		}
@@ -290,17 +291,17 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 			return nil, e
 		}
 		if e = os.Rename(source, to.Path); e != nil {
-			return nil, toolerr.Internal(name, e)
+			return nil, toolerr.Internal(op, e)
 		}
 		return Object{"resolved_path": to.Path}, nil
-	case "fs.delete":
+	case "fs_delete":
 		entry, e := s.entry(a.Path, base.Path, cwd.Existing)
 		if e != nil {
 			return nil, e
 		}
 		st, e := os.Lstat(entry)
 		if e != nil {
-			return nil, toolerr.Internal(name, e)
+			return nil, toolerr.Internal(op, e)
 		}
 		if st.IsDir() && !a.Recursive {
 			return nil, toolerr.New("policy_denied", "删除目录必须显式允许递归", "rule", "fs.delete.recursive_default_deny", "reason", "recursive 必须为 true")
@@ -326,14 +327,14 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 		removed := 0
 		for i := len(targets) - 1; i >= 0; i-- {
 			if e = os.Remove(targets[i]); e != nil {
-				return nil, toolerr.New("internal", "删除过程中发生错误", "op", name, "removed", removed)
+				return nil, toolerr.New("internal", "删除过程中发生错误", "op", op, "removed", removed)
 			}
 			removed++
 		}
 		return Object{"resolved_path": path, "removed": removed}, nil
-	case "fs.glob":
+	case "fs_glob":
 		return s.glob(ctx, path, a)
-	case "fs.grep":
+	case "fs_grep":
 		return s.grep(ctx, path, a)
 	default:
 		return nil, toolerr.New("not_found", "工具不存在", "name", name)

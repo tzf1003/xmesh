@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,16 +96,16 @@ func (m *Manager) Tool(ctx context.Context, r Request, tool string, raw json.Raw
 	if !r.Settings.Enabled {
 		return nil, disabledError()
 	}
-	switch tool {
-	case "delegate.list":
+	switch strings.ReplaceAll(tool, ".", "_") {
+	case "delegate_list":
 		return m.list(r), nil
-	case "delegate.run":
+	case "delegate_run":
 		return m.run(ctx, r, raw)
-	case "delegate.output":
+	case "delegate_output":
 		return m.output(ctx, r, raw)
-	case "delegate.send":
+	case "delegate_send":
 		return m.send(r, raw)
-	case "delegate.cancel":
+	case "delegate_cancel":
 		return m.cancel(ctx, r, raw)
 	}
 	return nil, toolerr.New("not_found", "工具不存在", "name", tool)

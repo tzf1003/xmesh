@@ -1,6 +1,6 @@
 # MCP 多路复用
 
-`internal/mcpmux` 同时服务于三件事：Gateway 把多个上游合成一个工具表、入口把 `local/` 换成节点名、Agent 把多个上游接到一个后端连接。三处共用映射与前缀代码，见 [CON-IMPL-02](../constraints/implementation.md#con-impl-02)。
+`internal/mcpmux` 同时服务于三件事：Gateway 把多个上游合成一个工具表、入口把 `local__` 换成节点名、Agent 把多个上游接到一个后端连接。三处共用映射、规范化与前缀代码，见 [CON-IMPL-02](../constraints/implementation.md#con-impl-02)。
 
 ## CTR-MUX-01
 
@@ -16,16 +16,16 @@ down_id → (upstream_conn, up_id, progress_tokens)
 
 上游断开时，删除该连接的全部映射。若下游请求仍未完成，不把迟到响应发给别的连接；直接丢弃。
 
-### 前缀
+### 前缀与命名规范
 
-工具列表聚合时，每条后端或对端工具加上前缀。调用时只剥离一次最外层前缀：
+工具列表聚合时，每条后端或对端工具均被规范化为 `^[a-zA-Z0-9_-]{1,64}$` 并限制暴露长度在 48 字符以内（超过时截断并附带确定性 SHA-256 短哈希）。调用时剥离一次最外层前缀，且调用侧兼容历史点号和 `/` 前缀格式：
 
 | 视图 | 列表中的名字 | 转发目标 |
 | --- | --- | --- |
-| 本机 Gateway | `local/fs.read` | 本机 Agent 的 `fs.read` |
-| 本机 Gateway | `win-dev-01/ida.decompile_function` | 该节点的同名工具 |
-| 入口 | `win-dev-01/fs.read` | 该节点。若目标就是本机，把对外名字中的节点前缀还原成 Agent 的无前缀工具 |
-| Agent 后端 | `ida.decompile_function` | 后端工具 `decompile_function` |
+| 本机 Gateway | `local__fs_read` | 本机 Agent 的 `fs_read` |
+| 本机 Gateway | `win-dev-01__ida_decompile_function` | 该节点的同名工具 |
+| 入口 | `win-dev-01__fs_read` | 该节点。若目标就是本机，把对外名字中的节点前缀还原成 Agent 的无前缀工具 |
+| Agent 后端 | `ida_decompile_function` | 后端工具 `decompile_function` |
 
 未知前缀 → `not_found`。剥离后如果还剩下空名字 → `invalid_args`。
 

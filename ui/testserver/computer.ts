@@ -13,7 +13,7 @@ export class FakeComputer {
   readonly sessionTargets = new Map<string,string>();
   private serial = 0;
   tools(): ToolDescriptor[] {
-    return ["info", "open", "observe", "close"].map((name) => ({ name: `local/computer.${name}`, inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }));
+    return ["info", "open", "observe", "close"].map((name) => ({ name: `local__computer_${name}`, inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }));
   }
   call(tool: string, args: Record<string, unknown>): ToolResult {
     let body: Record<string, unknown>;

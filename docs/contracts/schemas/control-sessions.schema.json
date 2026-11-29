@@ -12,7 +12,7 @@
         "kind": { "const": "pty" },
         "id": { "type": "string", "pattern": "^p-[0-9a-z]{8,}$" },
         "name": { "type": ["string", "null"], "maxLength": 64 },
-        "owner": { "type": "string", "description": "caller_id。orphaned 时为空字符串，与 pty.list 一致。" },
+        "owner": { "type": "string", "description": "caller_id。orphaned 时为空字符串，与 pty_list 一致。" },
         "oauth_client": { "type": ["string", "null"] },
         "pid": { "type": "integer", "minimum": 0, "description": "进程已退出则为 0。" },
         "state": { "enum": ["active", "orphaned", "closed"] },

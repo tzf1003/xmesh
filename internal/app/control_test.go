@@ -290,7 +290,7 @@ func Test_ControlEventsAndAuditFromRunningNode(t *testing.T) {
 		}
 	}
 	var got v2.AuditResponse
-	n.get("/v2/audit?tool=exec.run", "AuditResponse", &got)
+	n.get("/v2/audit?tool=exec_run", "AuditResponse", &got)
 	if !got.Enabled || len(got.Events) == 0 {
 		t.Fatalf("audit view: %+v", got)
 	}
@@ -335,7 +335,7 @@ func Test_ControlSessionsShowRunningExec(t *testing.T) {
 				t.Fatalf("%+v", run)
 			}
 			for _, execution := range sessions.Executions {
-				if execution.Tool == "exec.run" && execution.Layer == "agent" {
+				if execution.Tool == "exec_run" && execution.Layer == "agent" {
 					executionID = execution.ID
 					if execution.State != "running" || execution.Caller == "" || execution.StartedAt.IsZero() || execution.UpdatedAt.IsZero() {
 						t.Fatalf("execution metadata: %+v", execution)
@@ -366,7 +366,7 @@ func Test_ControlSessionsShowRunningExec(t *testing.T) {
 		}
 	}
 	var history v2.AuditResponse
-	n.get("/v2/audit?tool=exec.run", "AuditResponse", &history)
+	n.get("/v2/audit?tool=exec_run", "AuditResponse", &history)
 	for _, raw := range history.Events {
 		var event map[string]any
 		_ = json.Unmarshal(raw, &event)

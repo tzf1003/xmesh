@@ -147,7 +147,7 @@ func Test_ToolChangeDuringRefreshIsRetried(t *testing.T) {
 				v.mu.Lock()
 				found := false
 				for _, name := range v.names {
-					found = found || name == "local/ida.echo"
+					found = found || name == "local__ida_echo"
 				}
 				v.mu.Unlock()
 				if found {
@@ -265,7 +265,7 @@ func Test_FirstToolsListIncludesRemoteDevices(t *testing.T) {
 	for _, tool := range list.Tools {
 		seen[tool.Name] = true
 	}
-	for _, want := range []string{"local/exec.run", "remote/exec.run"} {
+	for _, want := range []string{"local__exec_run", "remote__exec_run"} {
 		if !seen[want] {
 			t.Fatalf("%s missing from the first tools/list", want)
 		}
@@ -321,7 +321,7 @@ func Test_CancelledToolsListKeepsRemoteWait(t *testing.T) {
 		return
 	}
 	for _, tool := range list.Tools {
-		if tool.Name == "remote/exec.run" {
+		if tool.Name == "remote__exec_run" {
 			return
 		}
 	}

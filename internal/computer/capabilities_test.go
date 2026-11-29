@@ -20,18 +20,18 @@ func TestToolListedFollowsTheLastReportedCapabilities(t *testing.T) {
 	f := newFake()
 	m := New(f, Settings{Enabled: true})
 	t.Cleanup(func() { _ = m.Close() })
-	if !m.ToolListed("computer.snapshot") {
+	if !m.ToolListed("computer_snapshot") {
 		t.Fatal("before any report every tool stays listed")
 	}
 	if _, err := m.Info(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"computer.snapshot", "computer.ref_read", "computer.ref_act"} {
+	for _, tool := range []string{"computer_snapshot", "computer_ref_read", "computer_ref_act"} {
 		if m.ToolListed(tool) {
 			t.Fatalf("%s is listed without the refs capability", tool)
 		}
 	}
-	for _, tool := range []string{"computer.info", "computer.observe", "computer.act", "computer.open"} {
+	for _, tool := range []string{"computer_info", "computer_observe", "computer_act", "computer_open"} {
 		if !m.ToolListed(tool) {
 			t.Fatalf("%s is hidden though it needs no capability", tool)
 		}
@@ -40,7 +40,7 @@ func TestToolListedFollowsTheLastReportedCapabilities(t *testing.T) {
 	if _, err := m.Info(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !m.ToolListed("computer.snapshot") || !m.ToolListed("computer.ref_read") || !m.ToolListed("computer.ref_act") {
+	if !m.ToolListed("computer_snapshot") || !m.ToolListed("computer_ref_read") || !m.ToolListed("computer_ref_act") {
 		t.Fatal("refs tools stay hidden after the engine reports refs")
 	}
 }
@@ -120,7 +120,7 @@ func TestCapabilitiesAreLearnedWithoutAnyCaller(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("capabilities were not learned once the executor became reachable")
 	}
-	if _, known := m.Capabilities(); !known || m.ToolListed("computer.snapshot") {
+	if _, known := m.Capabilities(); !known || m.ToolListed("computer_snapshot") {
 		t.Fatal("refs tools listed for an engine without refs")
 	}
 }

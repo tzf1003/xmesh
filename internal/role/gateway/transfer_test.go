@@ -105,7 +105,7 @@ func Test_FileTransferDevicePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"test-node/fs.upload", "test-node/fs.download"} {
+	for _, name := range []string{"test-node__fs_upload", "test-node__fs_download"} {
 		found := false
 		for _, tool := range list.Tools {
 			found = found || tool.Name == name
