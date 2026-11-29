@@ -5,6 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Capability } from "../../src/shared/control";
 import { PEER_PASSWORD } from "../../testserver/panel-routes";
+import { FakeKernel } from "../../testserver/server";
 import { type Harness, launch } from "./helpers";
 
 const ALL: Capability[] = ["status", "events", "peers", "sessions", "drain", "config.read", "config.write", "pair", "pats", "ingress", "audit"];
@@ -166,3 +167,94 @@ for (const lang of ["zh", "en"] as const) {
     await expect(page.getByTestId("pair-tags-scope")).toContainText("Tailscale");
   });
 }
+
+test("pairing: LAN document import accepts legacy null tags, refreshes discovery, and respects restart_required", async () => {
+  const page = await openDevices();
+  const winLan = h.kernel.panel.discovered.find((d) => d.name === "win-lan")!;
+  await expect(page.getByTestId("pair-device-win-lan")).toBeVisible();
+
+  await page.getByTestId("device-method-documents").click();
+  await expect(page.getByTestId("device-panel-documents")).toBeVisible();
+  const legacyDoc = {
+    pair: {
+      version: 2,
+      name: winLan.name,
+      device_id: winLan.device_id,
+      fingerprint: winLan.fingerprint,
+      public_key: "MCowBQYDK2VwAyEAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      tags: null,
+    },
+  };
+  await page.getByTestId("pair-paste").fill(JSON.stringify(legacyDoc));
+  await expect(page.getByTestId("pair-peer-name")).toHaveText("win-lan");
+  await page.getByTestId("pair-typed").fill(winLan.fingerprint.replace(/(.{2})/g, "$1:").slice(0, -1).toUpperCase());
+  await page.getByTestId("pair-import").click();
+  await page.getByTestId("confirm-ok").click();
+  await expect(page.getByTestId("pair-done")).toBeVisible();
+  await expect(page.getByTestId("apply-restart-needed")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Importing a discovered device clears it from the LAN discovery list immediately.
+  await expect(page.getByTestId("pair-device-win-lan")).toHaveCount(0);
+
+  // Refresh button picks up newly announced LAN peers.
+  const freshFp = "cd".repeat(32);
+  h.kernel.panel.discovered.push({
+    name: "linux-lan",
+    device_id: `dev-${freshFp}`,
+    fingerprint: freshFp,
+    address: "https://192.168.1.88:7433",
+    path: "lan",
+    seen_at: new Date().toISOString(),
+  });
+  await page.getByTestId("pair-refresh").click();
+  await expect(page.getByTestId("pair-device-linux-lan")).toBeVisible();
+
+  // Switching instances reloads LAN discovery for the newly selected node.
+  const second = await FakeKernel.start({ pingMs: 300, capabilities: ALL, status: { ...LAN_STATUS, hostname: "node-b" } });
+  try {
+    const secondFp = "ef".repeat(32);
+    second.panel.discovered = [{
+      name: "desk-lan",
+      device_id: `dev-${secondFp}`,
+      fingerprint: secondFp,
+      address: "https://192.168.1.99:7433",
+      path: "lan",
+      seen_at: new Date().toISOString(),
+    }];
+    second.writeManifest(h.root, "node-b");
+    await expect(page.getByTestId("instance-select")).toBeVisible();
+    await page.getByTestId("instance-select").selectOption("node-b");
+    await expect(page.getByTestId("pair-device-desk-lan")).toBeVisible();
+    await expect(page.getByTestId("pair-device-linux-lan")).toHaveCount(0);
+  } finally {
+    await second.stop();
+  }
+});
+
+test("pairing: import that reports restart_required shows restart prompts in panel and tray", async () => {
+  const page = await openDevices();
+  h.kernel.panel.pairImportRestart = true;
+  await page.getByTestId("device-method-documents").click();
+  const fp = "ab".repeat(32);
+  await page.getByTestId("pair-paste").fill(JSON.stringify({
+    pair: {
+      version: 2,
+      name: "legacy-peer",
+      device_id: `dev-${fp}`,
+      fingerprint: fp,
+      public_key: "MCowBQYDK2VwAyEAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      tags: ["tag:peer"],
+    },
+  }));
+  await page.getByTestId("pair-typed").fill(fp);
+  await page.getByTestId("pair-import").click();
+  await page.getByTestId("confirm-ok").click();
+  await expect(page.getByTestId("pair-done")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("apply-restart-needed")).toBeVisible();
+
+  h.kernel.setStatus({ restart_required: true });
+  await expect(page.getByTestId("state")).toHaveAttribute("data-state", "restart");
+  await expect.poll(async () => (await h.tray()).tooltip).toBe("xmesh：需要重启");
+  expect((await h.tray()).icon).toBe("ok");
+});

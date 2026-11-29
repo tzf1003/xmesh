@@ -190,3 +190,16 @@ test("the menu counts CI runners by what they are doing and flags the ones that 
   const none = buildMenu(connected(withPaths), t);
   assert.equal(findItem(none, "activity.ci"), undefined, "a node without runners shows no CI line");
 });
+
+test("restart_required sets header.state to restart ahead of degraded warnings and behind drain (RUL-18)", () => {
+  const restart = buildMenu(connected({ restart_required: true, warnings: [warningOf("peer_offline", "warning", "1 个对端离线")] }), t);
+  assert.equal(findItem(restart, "header.state")?.label, "状态：需要重启");
+  assert.equal(findItem(restart, "warning.0.peer_offline")?.label, "1 个对端离线");
+  assert.equal(findItem(restart, "settings.restartKernel")?.enabled, true);
+
+  const draining = buildMenu(connected({
+    drain: { draining: true, mode: "keep", since: "2026-10-16T15:30:00.000Z" },
+    restart_required: true,
+  }), t);
+  assert.equal(findItem(draining, "header.state")?.label, "状态：排空中");
+});

@@ -15,7 +15,7 @@ import { useCopy } from "../../design-copy";
 const REFRESH_MS = 15_000;
 
 /** Unpaired xmesh devices announcing themselves on the LAN. Each one can be connected with its password. */
-export function PairDiscovery({ ctx }: { ctx: PageContext }): JSX.Element {
+export function PairDiscovery({ ctx, refreshKey = 0 }: { ctx: PageContext; refreshKey?: number }): JSX.Element {
   const t = useT();
   const copy = useCopy();
   const [devices, setDevices] = useState<PairDiscoveredDevice[] | undefined>();
@@ -33,7 +33,7 @@ export function PairDiscovery({ ctx }: { ctx: PageContext }): JSX.Element {
     void load();
     const timer = setInterval(() => void load(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, []);
+  }, [ctx.snapshot.selectedInstance, refreshKey]);
 
   return (
     <section class="card" data-testid="pair-discovery">
