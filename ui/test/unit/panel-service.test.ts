@@ -329,6 +329,20 @@ test("ingress: the tool list shape is a hot write to /v2/ingress/tool-surface", 
   assert.equal(k.panel.toolSurface, "compact");
 });
 
+test("ingress: routes report role_disabled when the kernel lacks the ingress role", async () => {
+  const { k, service } = await setup();
+  k.panel.hasIngress = false;
+  for (const r of [
+    await service.listIngressClients(),
+    await service.revokeIngressClient("c_7f1a"),
+    await service.rotateIngressPassword("correct horse battery"),
+    await service.setToolSurface("compact"),
+  ]) {
+    assert.ok(!r.ok);
+    assert.equal(r.error.code, "role_disabled");
+  }
+});
+
 test("pair export, and import only with a matching fingerprint", async () => {
   const { k, service } = await setup();
   const exp = await service.exportPair();
@@ -341,6 +355,17 @@ test("pair export, and import only with a matching fingerprint", async () => {
   const good = await service.importPair({ pair, fingerprint: FP, tags: ["tag:device"] });
   assert.ok(good.ok);
   assert.deepEqual(k.panel.imported, [{ name: "peer-2", tags: ["tag:device"] }]);
+
+  const discovered = await service.discoverPairs();
+  assert.ok(discovered.ok && discovered.data.devices.length > 0);
+  const candidate = discovered.data.devices[0]!;
+  const importedFound = await service.importPair({
+    pair: { name: candidate.name, version: 2, device_id: candidate.device_id, fingerprint: candidate.fingerprint, public_key: pair.public_key, tags: [] },
+    fingerprint: candidate.fingerprint,
+  });
+  assert.ok(importedFound.ok);
+  const after = await service.discoverPairs();
+  assert.ok(after.ok && !after.data.devices.some((d) => d.device_id === candidate.device_id), "imported candidate leaves discovery");
 });
 
 test("offers: list holds no credentials, accept and reject reach their routes", async () => {

@@ -27,7 +27,7 @@ export function PairPassword({ ctx, onChanged }: { ctx: PageContext; onChanged?(
   };
   useEffect(() => {
     void load();
-  }, []);
+  }, [ctx.snapshot.selectedInstance]);
 
   const valid = pairPasswordValid(pw);
   const locked = state?.locked_until != null && Date.parse(state.locked_until) > Date.now();

@@ -148,6 +148,8 @@ export class PanelData {
   /** `lan` makes pairing available; anything else answers unsupported_mode. */
   mode: "lan" | "tailnet" | "local" = "lan";
   hasIngress = true;
+  /** Test hook to simulate a kernel whose pair/import still requests a restart. */
+  pairImportRestart = false;
   /** `gateway.tool_surface`, which the status shows under `ingress` (control API 2.6). */
   toolSurface = "unified";
   /** GitHub Actions runners (control API 1.8). */
@@ -586,7 +588,8 @@ export class PanelData {
       if (norm(b.fingerprint) !== norm(b.pair.fingerprint)) return err(422, "fingerprint_mismatch", "指纹与证书不符");
       const tags = b.tags ?? ["tag:peer", "tag:device"];
       this.imported.push({ name: b.pair.name, tags });
-      return ok({ name: b.pair.name, fingerprint: b.pair.fingerprint, tags, restart_required: false });
+      this.discovered = this.discovered.filter((d) => d.device_id !== b.pair!.device_id);
+      return ok({ name: b.pair.name, fingerprint: b.pair.fingerprint, tags, restart_required: this.pairImportRestart });
     }
     if (method === "PATCH" && p.startsWith("/v2/pair/trust/")) {
       const tags = (body as { tags?: string[] } | null)?.tags;
