@@ -492,7 +492,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 | `Test_WindowsManagedRunnerExecConcurrent` | 原记录只有 exit 66。#40 观察到同类 AppContainer 启动失败并改用普通 payload 映像，该次 exit 66 缺少可核实的 TSan 日志。 |
 | `Test_WindowsManagedRunnerTerminalKill` | 原日志确认 ThreadSanitizer 在 AppContainer payload 启动时分配影子内存失败（Windows 错误 487）。#40 的普通 payload 映像绕开了该失败路径。 |
 
-上述五项 winbox 用例在近期 [master 定时原生 CI](https://github.com/tzf1003/xmesh/actions/runs/45088343200/job/137412088328) 和[另一轮原生 CI](https://github.com/tzf1003/xmesh/actions/runs/44565446108/job/135706015927) 均逐项通过。新的 CI 准备步骤在测试命令之前构建并校验普通映像，避免每个进程的冷编译占用外层测试时限。历史就绪超时发生在用例内部，仍需 Windows 上的复现日志确认原因。新流程的连续 Windows 原生验证待 PR CI。
+上述五项 winbox 用例在近期 [master 定时原生 CI](https://github.com/tzf1003/xmesh/actions/runs/45088343200/job/137412088328) 和[另一轮原生 CI](https://github.com/tzf1003/xmesh/actions/runs/44565446108/job/135706015927) 均逐项通过。新的 CI 准备步骤在测试命令之前构建并校验普通映像，避免每个进程的冷编译占用外层测试时限。历史就绪超时发生在用例内部，仍需 Windows 上的复现日志确认原因。新流程（#222）合入后，`windows-native` 作业在 master 上实际运行的六次 push CI 全部通过，且没有出现上表任何用例的失败：[`6cc9594`](https://github.com/tzf1003/xmesh/actions/runs/45779973402)、[`5dfe052`](https://github.com/tzf1003/xmesh/actions/runs/45918412511)、[`301ddb7`](https://github.com/tzf1003/xmesh/actions/runs/46272308526)、[`78f0dd3`](https://github.com/tzf1003/xmesh/actions/runs/46274034747)、[`06e67d9`](https://github.com/tzf1003/xmesh/actions/runs/46276270507)、[`bd492c5`](https://github.com/tzf1003/xmesh/actions/runs/46279365741)（其间 `6cc9594` 的 `ui / verify (windows-latest)` 与 `78f0dd3` 的 `headscale` 失败，均与这些用例无关）。`flakes` 诊断中 `delayed-delete` 的 40 次独立重复已在 #222 的运行里 0 失败。**`delayed-delete` 的根因仍未证实**：没有复现，所以只能保留诊断与重试，不能声称已修复；#206 因此保持开启，等再次出现时用诊断日志定位，或由用户决定按「未复现」收口。
 
 ### 新增待办
 
