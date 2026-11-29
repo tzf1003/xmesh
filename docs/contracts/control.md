@@ -437,7 +437,7 @@ PAT 是 `gateway.pats`（[CTR-CFG-01](config.md#ctr-cfg-01)）里的条目加上
 
 能力 `delegate` 表示节点有 Agent 角色，持有委托管理器。`GET /v2/delegate` 返回只读视图：`enabled`、`allow_write`、`allow_sessions`、`allow_session_replies`（API 2.9），并发上限 `max_concurrent` 与占用数 `running`，待确认回信数量 `pending_replies`（API 2.9），运行器（每项 `name`、`available`，找到时给出 `path`），可注入的活会话，以及各调用方的任务（`task_id`、`caller`、`runner`、`state`、`cwd`、`started_at`、`duration_ms`，运行器给出后才有 `session_id`）。没有 Agent 角色的节点不声明该能力，路由返回 `not_implemented`。
 
-与 `delegate_list` 不同，这个视图不按调用方过滤：控制通道属于节点本机用户，桌面端需要看到全部任务。它同样不含提示词、消息正文、回信草稿正文、最终答复和输出事件（见 [CTR-DLG-06](delegate_md#ctr-dlg-06) 的审计规则）。
+与 `delegate_list` 不同，这个视图不按调用方过滤：控制通道属于节点本机用户，桌面端需要看到全部任务。它同样不含提示词、消息正文、回信草稿正文、最终答复和输出事件（见 [CTR-DLG-06](delegate.md#ctr-dlg-06) 的审计规则）。
 
 `POST /v2/delegate/tasks/{task_id}/cancel`（API 2.8，能力 `delegate`）按 `task_id` 取消单个委托任务，不按调用方过滤。若任务仍在运行，终止其进程树并等待退出后返回 `DelegateTaskCancelResponse`（`task_id`、`state`）；对已结束的任务幂等，不改变状态，返回当前状态。`task_id` 格式无效返回 `invalid_args`（`field: task_id`），任务不存在或已被淘汰返回 `not_found`（404）。请求经本机控制通道身份校验并写 `control_call` 元数据审计（以及任务结束的 `task_complete` 审计）。
 
