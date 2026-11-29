@@ -12,7 +12,7 @@ import { TrayService } from "../../src/main/tray-service";
 import { translator } from "../../src/shared/i18n";
 import { EMPTY_SNAPSHOT, type Snapshot } from "../../src/shared/state";
 import { parseTrayCommand, type PanelTarget, type RecentCallView } from "../../src/shared/tray";
-import { peersFixture, statusWith } from "../../testserver/fixtures";
+import { peersFixture, statusWith, warningOf } from "../../testserver/fixtures";
 
 function harness() {
   let dirty = false;
@@ -343,6 +343,28 @@ test("custom unresponsive restart requires a single-use confirmation bound to th
   const next = await h.service.execute({ ...h.target(), op: "action", id: "action.restartUnresponsive.node-a" });
   if (!next.ok || !next.data.confirmation) throw new Error("missing challenge");
   const confirmed = await h.service.execute({ ...h.target(), op: "confirm", token: next.data.confirmation.token });
+  assert.equal(confirmed.ok, true);
+  assert.deepEqual(h.calls, [{ command: "restart", node: "node-a" }]);
+  h.service.dispose();
+});
+
+test("tray projection exposes restart_required status and allows restart challenge", async () => {
+  const h = harness();
+  const c = h.controller.snapshot.connection;
+  if (c.kind === "connected") {
+    c.status = statusWith({ restart_required: true, warnings: [warningOf("restart_required", "info", "配置已变更，需要重启")] });
+  }
+  const state = h.service.state;
+  assert.equal(state.icon, "restart");
+  assert.equal(state.status, "需要重启");
+  assert.equal(state.connection.kind, "connected");
+  if (state.connection.kind === "connected") {
+    assert.equal(state.connection.restartRequired, true);
+  }
+  const challenge = await h.service.execute({ ...h.target(), op: "action", id: "settings.restartKernel" });
+  assert.ok(challenge.ok && challenge.data.confirmation);
+  if (!challenge.ok || !challenge.data.confirmation) throw new Error("missing challenge");
+  const confirmed = await h.service.execute({ ...h.target(), op: "confirm", token: challenge.data.confirmation.token });
   assert.equal(confirmed.ok, true);
   assert.deepEqual(h.calls, [{ command: "restart", node: "node-a" }]);
   h.service.dispose();

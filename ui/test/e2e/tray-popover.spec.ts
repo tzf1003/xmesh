@@ -324,3 +324,17 @@ test("320 DIP work areas keep device relationships, service actions and footer i
     }
   }
 });
+
+test("restart_required shows amber status and restart banner in compact tray popover", async () => {
+  h = await launch({ kernel: { capabilities: CAPS } });
+  await expectIcon(h, "ok");
+  h.kernel.setStatus({ restart_required: true });
+  const page = await openTray();
+  await expect(page.locator(".node-status")).toContainText("需要重启");
+  await expect(page.locator(".node-status .dot")).toHaveClass(/amber/);
+  await expect(page.locator(".notice")).toContainText("有配置等待重启后生效");
+  await page.locator(".notice").getByRole("button", { name: "重启", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "重启此节点内核？" })).toBeVisible();
+  await page.getByTestId("tray-confirm").click();
+  await expect.poll(async () => (await h.calls()).filter((c) => c.op === "cli").map((c) => c.arg)).toEqual(["restart"]);
+});

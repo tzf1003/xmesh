@@ -66,12 +66,19 @@ test("drain and resume from the menu reach the kernel and flip the menu entry", 
   expect(h.kernel.requests.some((r) => r.method === "POST" && r.path === "/v2/resume")).toBe(true);
 });
 
-test("restart_required keeps the checkmark and shows a notification", async () => {
+test("restart_required keeps the checkmark and updates menu state and notification", async () => {
   h = await launch();
   await expectIcon(h, "ok");
-  h.kernel.setStatus({ restart_required: true });
+  h.kernel.setStatus({
+    restart_required: true,
+    warnings: [warningOf("restart_required", "info", "节点、网络或监听配置已变更，需要重启")],
+  });
   await expect.poll(async () => (await h.tray()).tooltip).toBe("xmesh：需要重启");
   await expectIcon(h, "ok");
+  const t = await h.tray();
+  expect(menuHas(t.menu, "header.state")?.label).toBe("状态：需要重启");
+  expect(menuHas(t.menu, "warning.0.restart_required")?.label).toBe("节点、网络或监听配置已变更，需要重启");
+  expect(menuHas(t.menu, "settings.restartKernel")?.enabled).toBe(true);
   await expect.poll(async () => (await h.notices()).join("|")).toContain("重启");
 });
 

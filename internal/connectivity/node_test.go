@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/device"
 	"github.com/tzf1003/xmesh/internal/devicelink"
 	"github.com/tzf1003/xmesh/internal/identity"
+	"github.com/tzf1003/xmesh/internal/mdns"
 	"github.com/tzf1003/xmesh/internal/mesh"
 	"github.com/tzf1003/xmesh/internal/role/agent"
 )
@@ -488,5 +492,152 @@ func TestBackupPathsAreProbedAtTheLowerRate(t *testing.T) {
 	// Cloudflare is paced by supervise, not by the gap.
 	if !due(tunnel, now) || !due(tunnel, now.Add(time.Millisecond)) {
 		t.Fatal("tunnel probes must not be gapped here")
+	}
+}
+
+func TestLANEntryRecordsCandidatesAndClearsOnGoodbye(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	self, _ := node(t, "self-node")
+	peer, _ := node(t, "lan-peer")
+
+	// Ignore nil, self, malformed device_id, zero port, and non-private IPv4.
+	self.handleLANEntry(ctx, nil, 1)
+	self.handleLANEntry(ctx, &mdns.Entry{Instance: "self", Port: 7433, TTL: 120, Text: []string{"device_id=" + self.identity.ID, "name=self-node"}, AddrIPv4: []net.IP{net.ParseIP("192.168.1.10")}}, 1)
+	self.handleLANEntry(ctx, &mdns.Entry{Instance: "bad", Port: 7433, TTL: 120, Text: []string{"device_id=bad", "name=bad"}, AddrIPv4: []net.IP{net.ParseIP("192.168.1.11")}}, 1)
+	self.handleLANEntry(ctx, &mdns.Entry{Instance: "pub", Port: 7433, TTL: 120, Text: []string{"device_id=" + peer.identity.ID, "name=lan-peer"}, AddrIPv4: []net.IP{net.ParseIP("8.8.8.8")}}, 1)
+	self.handleLANEntry(ctx, &mdns.Entry{Instance: "zero", Port: 0, TTL: 120, Text: []string{"device_id=" + peer.identity.ID, "name=lan-peer"}, AddrIPv4: []net.IP{net.ParseIP("192.168.1.12")}}, 1)
+	if len(self.Candidates()) != 0 {
+		t.Fatalf("unexpected candidates: %+v", self.Candidates())
+	}
+
+	// Valid private LAN announcement records candidate (falling back to Instance when name= is absent).
+	self.handleLANEntry(ctx, &mdns.Entry{Instance: "lan-peer", Port: 7433, TTL: 120, Text: []string{"device_id=" + peer.identity.ID}, AddrIPv4: []net.IP{net.ParseIP("192.168.1.25")}}, 1)
+	got := self.Candidates()
+	if len(got) != 1 || got[0].DeviceID != peer.identity.ID || got[0].Name != "lan-peer" || got[0].Kind != device.LAN || got[0].Address != "https://192.168.1.25:7433" {
+		t.Fatalf("candidates = %+v", got)
+	}
+
+	// An mDNS goodbye (TTL == 0, empty AddrIPv4) clears the discovered candidate immediately.
+	self.handleLANEntry(ctx, &mdns.Entry{Instance: "lan-peer", Port: 7433, TTL: 0, Text: []string{"device_id=" + peer.identity.ID}}, 1)
+	if after := self.Candidates(); len(after) != 0 {
+		t.Fatalf("goodbye left candidate behind: %+v", after)
+	}
+}
+
+func TestLANEntryDiscoveryAndPasswordPairing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	a, _ := node(t, "lan-a")
+	b, _ := node(t, "lan-b")
+	server := serveNode(t, b)
+	if err := b.pairing.SetPassword("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	_, portStr, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Feed a private LAN mDNS discovery entry pointing at node B's TLS listener port.
+	a.handleLANEntry(ctx, &mdns.Entry{
+		Instance: "lan-b",
+		Port:     port,
+		TTL:      120,
+		Text:     []string{"version=2", "device_id=" + b.identity.ID, "name=lan-b"},
+		AddrIPv4: []net.IP{net.ParseIP("192.168.99.50")},
+	}, 1)
+	found := a.Candidates()
+	if len(found) != 1 || found[0].DeviceID != b.identity.ID || found[0].Address != "https://192.168.99.50:"+portStr {
+		t.Fatalf("discovered = %+v", found)
+	}
+	// Pair using the actual loopback server URL and expected device ID from discovery.
+	if _, err := a.PairWith(ctx, device.LAN, server.URL, "correct horse battery", found[0].DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	peers, err := a.Peers(ctx)
+	if err != nil || len(peers) != 1 || peers[0].ID != b.identity.ID || !peers[0].Online {
+		t.Fatalf("peers = %+v, err = %v", peers, err)
+	}
+}
+
+func TestLANMulticastMutualDiscovery(t *testing.T) {
+	iface, ip, err := mesh.SelectLANInterface("")
+	if err != nil || iface.Flags&net.FlagMulticast == 0 {
+		t.Skip("no multicast-capable private LAN interface available")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	a, _ := node(t, "multicast-a")
+	b, _ := node(t, "multicast-b")
+	sa := serveNode(t, a)
+	sb := serveNode(t, b)
+	portOf := func(s *httptest.Server) int {
+		_, p, err := net.SplitHostPort(s.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	svcType := fmt.Sprintf("_xmesh-v2-test-%d._tcp", time.Now().UnixNano())
+	advA, err := mdns.Advertise(mdns.Service{Instance: "a-" + a.identity.ID[4:12], Type: svcType, Host: "a-" + a.identity.ID[4:12], Port: portOf(sa), Text: []string{"version=2", "device_id=" + a.identity.ID, "name=multicast-a"}, IP: ip}, iface)
+	if err != nil {
+		t.Skipf("mDNS advertise unavailable: %v", err)
+	}
+	defer advA.Close()
+	advB, err := mdns.Advertise(mdns.Service{Instance: "b-" + b.identity.ID[4:12], Type: svcType, Host: "b-" + b.identity.ID[4:12], Port: portOf(sb), Text: []string{"version=2", "device_id=" + b.identity.ID, "name=multicast-b"}, IP: ip}, iface)
+	if err != nil {
+		t.Skipf("mDNS advertise unavailable: %v", err)
+	}
+	defer advB.Close()
+
+	browse := func(receiver *Node, wantID string) Candidate {
+		entries, err := mdns.Browse(ctx, svcType, "local", iface, ip)
+		if err != nil {
+			t.Skipf("mDNS browse unavailable: %v", err)
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				t.Skip("multicast roundtrip did not arrive within timeout on this host")
+			case ent, ok := <-entries:
+				if !ok {
+					t.Skip("mDNS browse closed before mutual discovery")
+				}
+				receiver.handleLANEntry(ctx, ent, 1)
+				for _, c := range receiver.Candidates() {
+					if c.DeviceID == wantID && c.Kind == device.LAN {
+						return c
+					}
+				}
+			}
+		}
+	}
+	cb := browse(a, b.identity.ID)
+	ca := browse(b, a.identity.ID)
+	if cb.Name != "multicast-b" || ca.Name != "multicast-a" {
+		t.Fatalf("unexpected names: a->%v b->%v", cb, ca)
+	}
+	wantBAddr := "https://" + net.JoinHostPort(ip.String(), strconv.Itoa(portOf(sb)))
+	wantAAddr := "https://" + net.JoinHostPort(ip.String(), strconv.Itoa(portOf(sa)))
+	if cb.Address != wantBAddr || ca.Address != wantAAddr {
+		t.Fatalf("unexpected addresses: a->%v b->%v", cb, ca)
+	}
+	if err := b.pairing.SetPassword("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PairWith(ctx, device.LAN, sb.URL, "correct horse battery", cb.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	peersA, err := a.Peers(ctx)
+	if err != nil || len(peersA) != 1 || peersA[0].ID != b.identity.ID || !peersA[0].Online {
+		t.Fatalf("peersA = %+v, err = %v", peersA, err)
 	}
 }
