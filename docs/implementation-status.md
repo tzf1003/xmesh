@@ -135,7 +135,7 @@ AppContainer helper 和存活后代用例已接入该追踪器，系统 console 
 | 项目 | 当前边界 |
 | --- | --- |
 | 入口 PTY 总预算 | 单入口跨设备及同机共享预算文件的多入口准入已实现；macOS、Ubuntu、Windows 原生多入口与文件锁通过；跨主机入口协调（`ingress.pty_budget_authority`）已实现并通过进程内两入口测试，真实多主机验收待执行 |
-| Windows L2 | 当前请求 L2 会拒绝执行；profile、启动属性、工作树继承授权与准确回收、凭证目录身份准入、按卷/ID 重开和跨进程 ACL 更新已验收；journal 存储、显式对象异常退出恢复及工作区持久快照/继承回收原语通过原生验收；私有状态目录绑定已通过原生验收；内部恢复调度、独立执行监督与持久退出回执原语已通过原生验收；完整新对象持久追踪、外部写入协调、生产执行协调器及 exec/ConPTY 接入继续实现 |
+| Windows L2 | 已通过配置开关 `agent.policy.windows_appcontainer`（默认关闭，改动需重启）接入生产启动链：`exec`、`delegate` 与 `ConPTY` 经托管 `winbox.Runner`、工作区授权/变更追踪、guard keeper + 内核写入围栏、持久 journal 恢复；`windows-native` CI 覆盖 `Test_WindowsL2Serve*`、`Test_WindowsManagedRunner*` 与 `WindowsAppContainer` 反例；**默认开关保持关闭，待 `#201` 真机标准用户验收通过后放开** |
 | 原生 Windows | Server 2025 的 ConPTY、进程清理、文件、PowerShell 5.1/7、HTTP MCP 及本机模式 SCM 生命周期已验证；用户任务的登录触发、目标会话与生产服务设备网络待验收，其他 Windows 版本待验证 |
 | 三设备互联 | 官方 Tailscale 与 Headscale 的双主机及隔离沙箱、DERP 路由已验证；三台物理设备互联待验收；Mac 与 Windows 两台物理机的 LAN mDNS 发现已在 `5ca58c9` 上双向通过（#50 一条） |
 | 云端连接器 | claude.ai 与 Codex 的 OAuth、实际工具可见性及调用待验收 |
@@ -463,7 +463,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 
 - **文档漂移与 CLI 输出（T8，#6）**：已修复差距清单中的第 1 至 6、8 至 11、13 至 16 项；第 7 项与第 12 项分别由 T4、T5 的实现收敛（`progress_unrouted` 审计事件与 CTR-CFG-02 小节标题），随各自 PR 一并处理。
 - **Agent 契约偏差（T6，#10）**：对等端离开后清理、早期饱和拒绝、grep 类型过滤、mDNS 行为、relay 提示信息、严格工具 schema；隔离级别 L0 与 L1 等价。
-- **Windows 外部写入者安全条件（T2，#5）**：四项安全条件（树内写入冻结、同用户 WRITE_DAC、后代 SECURITY_CHANGE、完整 census）的原生实现与验证已合入；仍未接入生产启动路径。
+- **Windows 外部写入者安全条件（T2，#5）**：四项安全条件（树内写入冻结、同用户 WRITE_DAC、后代 SECURITY_CHANGE、完整 census）的原生实现与验证已合入 `lifecycle_windows.go`，并随 T1（#7）接入 `agent.policy.windows_appcontainer` 生产启动链。
 - **OAuth、授权与配额（T5，#8）**：动态注册客户端 scope 默认只授予 `devices:read`；funnel 监听不信任 `X-Forwarded-For`，只有隧道监听在内核中处理单跳转发头；授权标签匹配使用 `path.Match`；调用配额进入配置。
 - **一致性检查与 CI 门禁（T7，#11）**：契约覆盖率检查脚本、门 2 固定场景、本机冒烟与 Headscale CI、发布门禁。
 - **跨主机入口 PTY 预算测试稳定性（#18）**：权威租约测试使用 4 秒租约，消除 1 秒租约在高负载 Windows runner 上的偶发失败，并避免该失败连带跳过 `windows-native` 后续步骤；生产有效期（30 秒，余量 5 秒）不变。
@@ -503,7 +503,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 | winbox 偶发原生测试 | `junction` 已修（T9，#31）；`delayed-delete` 的原始超时根因未证实，见本节的 #206 CI 复核。 |
 | 普通账户 L2 验收 | 按 [windows-l2-acceptance.md](validation/windows-l2-acceptance.md) 和 `scripts/accept_windows_l2.py` 在真实标准用户机器上执行（含杀软或 AppLocker、非 NTFS 或网络卷、小时级运行），需用户环境；通过前 L2 开关保持默认关闭。 |
 | 偶发 Windows 原生测试 | T10 与 T9 的 CI 里各出现过一次：`windows-l2-joint` 的 `TerminalInterrupt`（powershell 退出时序抖动）和 `Test_WindowsManagedRunnerTerminalKill`（`-race` 下 ThreadSanitizer 内存分配失败，属于 `raceRuntimeStartFailed` 已知类别）。均重跑通过、无证据指向产品逻辑；再出现时保留日志定位。此后又见三例：控制通道的 `Test_ControlPolledEvents`（事件基线竞态，只改测试，#38 已加固）、`Test_WindowsAppContainerWorkspaceExecution/cancel`（生命周期 helper 就绪等待 20 秒超时）和 `Test_WindowsManagedRunnerExecConcurrent`（并发请求中有一个 exit 66）。#40 确认沙箱内带 race 运行时的 helper 可在启动期因 ThreadSanitizer 映射影子内存失败而退出（`failed to allocate ... error code: 487`）。`Test_WindowsManagedRunnerTerminalKill` 有这条日志。`Test_WindowsManagedRunnerExecConcurrent` 使用 `GORACE=log_path` 将诊断重定向到文件，历史日志只保留了 exit 66。修法是让 payload helper 从不带 race 运行时的普通构建运行；#206 的 CI 准备步骤将映像检查纳入门禁。`cancel` 的 20 秒超时是否同因没有单独证实，#40 合入后的 CI 里观察。#41 合入提交的 push CI 里还出现过 `windows-native` 的三个步骤失败，日志没有逐个读，没有证据区分是这个 exit 66 还是别的原因；此后 #43、#44 的 push CI 全绿。另有一例新的：#42 合入提交 `8d6738f` 的 `test (windows-latest)` 里 `internal/control` 的 `Test_CONSEC12_LivePipeDACL` 跑满 2 分钟超时，goroutine 栈卡在 `control.(*Server).Close` → `http.Server.Shutdown` → 命名管道 listener 的 `Close`，同一提交的 `windows-native` 通过。只见一次，疑似 Windows 命名管道 listener 关闭时的挂起；该例已由 #49 查明并修复：go-winio 监听循环会重试“客户端连上又立刻断开”的连接（`ERROR_NO_DATA`），若 Close 请求落在这条路径上，循环会重新等待一个已被消耗的关闭请求，Close 永远不返回；现在监听器包装每 25ms 重发 Close，直到循环真正停止。#49 的 `pipe-close` 作业在裸 go-winio 监听器 3000 轮里复现了 1 次（需第二次 Close 才放行），带保护的监听器 3000 轮 × 3 次全部通过；复现率约 1/3000，所以单次 CI 通过不能证明修复，证据主要是转储和这次复现。同一 PR 还修了两项：`Test_WindowsManagedRunnerTerminalInterrupt/cmd`（ConPTY 把 OSC 标题与光标序列放在 READY 前后，匹配现在允许这些序列，仍拒绝标题里的 READY）和 `Test_CLIControlPair`（错误指纹有 1/256 概率与真指纹同前缀，改为保证不同）。`TerminalInterrupt/powershell` 的退出挂起在管理员 runner 上 240 次真实运行（powershell 与 pwsh 各 120 次）未复现，复现 PR #55 已关闭（诊断代码已在 master：`descendantProcesses()` 与屏幕文本）。之后若再出现，以该诊断为证据；设备上的非管理员运行全部 SKIP，不作为证据。 |
-| 控制通道 pair、PAT、ingress 的使用端 | 内核路由（#27）、`xmesh control` 子命令（#36）和面板三页（#25）已合入，口令首尾空白拦截已合入（#37）。macOS 实测对真实内核走通了 PAT 与配对导出导入和面板操作；还没做的有：lan 模式下面板配对页的导入界面与 mDNS 互相发现、真实 ingress 角色（实测节点无该角色，返回 `role_disabled`）、托盘图标与菜单的外观，以及 #41 之后配对导入的“需要重启”图标复测。已用旧默认状态目录装好的 SYSTEM 服务要重新 `install --system` 才会改用 `%ProgramData%\xmesh\<节点名>`（#26）。 |
+| 控制通道 pair、PAT、ingress 的使用端 | 内核路由（#27）、`xmesh control` 子命令（#36）和面板三页（#25）已合入，口令首尾空白拦截已合入（#37）；#122 将系统托盘图标收敛为表示本机内核连接（正常/离线/版本不匹配），详细健康（排空、需重启、降级）留在提示文本、菜单、紧凑浮层与面板内。代码与自动化测试补齐：Go 端覆盖 LAN mDNS 入口解析/goodbye 清理/多播互发现与 `POST /v2/pair/connect`、配对导入与 `ingress` 角色（含 `tool_surface`、客户端撤销、口令轮转及 `role_disabled` 对照）控制通道端到端测试；UI 端覆盖 LAN 配对导入/发现刷新与实例切换、`ingress` 启用及 `role_disabled` 分支、`restart_required` 状态与菜单/浮层/面板单测及 Electron E2E（对假内核）。**未验证（待真机冒烟）**：多物理机真机 LAN mDNS 互相发现、真实公网 OAuth `ingress` 页面联调、Windows/macOS 桌面托盘图标与菜单外观真机目视检查，以及 #41 之后配对导入「需要重启」图标与状态在真机安装包上的复测。已用旧默认状态目录装好的 SYSTEM 服务要重新 `install --system` 才会改用 `%ProgramData%\xmesh\<节点名>`（#26）。 |
 | Windows 进程启动与终端恢复 | P2（`drain --mode kill` 后 `pty.open`）已由 #42 修复，用户在 Windows 上复测通过。P1（商店版 `pwsh` 的应用执行别名）#42 的第一版修复没有过用户复测：回退沿用了失败创建里引用过的 Job，之后每次 `AssignProcessToJobObject` 都被拒，而且 Store 包激活会把后代放进包自己的 Job，关闭 exec 或终端时杀不掉。#47 改为：JOB_LIST 失败后换全新的 Job 再挂起创建、加入、核对、恢复；应用执行别名（`IO_REPARSE_TAG_APPEXECLINK`）不再作为命令启动，`exec.run` 的 `cmd` 和显式指定的 shell 返回 `invalid_args`、`reason: app_execution_alias`，`default_shell: auto` 跳过别名形式的 pwsh，依次试 PATH 上的真实 pwsh、`%ProgramFiles%\PowerShell\7\pwsh.exe`、`powershell`。S7 也在 #47：输出不是合法 UTF-8 时按系统 OEM 代码页转成 UTF-8，合法 UTF-8 不变，原始字节仍在 `output_ref` 背后的文件里。协调线转述的 Windows 真机复测是 17/17 通过（报告在项目共享文件，不在仓库）；还没验证的是：真实安装版 pwsh 7 的后代在关闭终端时是否被一并回收（该机器没有 MSI 安装）。遗留的环境假定（`scripts/smoke_local.py` 写死 pwsh，三个 Windows 测试假定 pwsh 存在或 ping 输出是英文）已由 #51 处理。 |
 | 实测后待用户本机复测 | Windows：未安装服务时 `xmesh stop --json`，多网卡机器的 LAN 选网卡，无符号链接权限账户上 `go test ./internal/privdir ./internal/cwd`，未提权账户下 L2 被拒的托盘与面板显示；macOS：Gatekeeper 与 `xattr` 放行、登录项自启、`install` 与 launchd 用户服务、向导最后的安装步骤、通知弹窗。 |
 | beta 标签 | 用户已推送 `v0.1.0-beta.1`（指向 `21698d4`），已作为预发布发布：<https://github.com/tzf1003/xmesh/releases/tag/v0.1.0-beta.1>，含 6 个 Go 归档、4 个未签名 UI 安装包和 `SHA256SUMS`（协调线转述）。`release.yml` 的 UI 安装包已由 #53 接入。会话代理仍拒绝推送标签，之后的标签仍需用户推送。 |
@@ -551,6 +551,27 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **兼容性**：`tools/list` 仅暴露合法新名称；`tools/call`、`tools_call`、`tools_search`、`agent.authz`、`agent.disabled_tools`、`gateway.pinned_tools` 与 `config.Parse` 对旧点号名称与 `/` 设备前缀保留调用侧/配置侧向后兼容（注意混合新旧节点时建议两端协同升级，或经新 Gateway 聚合与兼容重写）。
 - **验证状态**：待本次收尾全量检查与 CI 确认；Antigravity / Orca 真机 OAuth MCP 联调与 Windows/macOS 原生 CI 表现待 PR CI 与联调确认，标为「未验证」。
 
+## 2026-11-27 委托禁止再委托硬性保证（#214）
+
+- **契约与符合性**：更新 [delegate.md](contracts/delegate.md)（`policy_denied` 新增 `delegate.redelegate_denied`，补齐硬性机制说明、防绕过威胁模型及 L1 残余边界，移除「一期不做」中的遗留条目）与 [conformance.md](conformance.md) 的 `CTR-DLG-06`。
+- **实现**：
+  - 新增 `internal/delegateguard`：内核级活跃委托进程树追踪、回环 TCP/Unix socket/命名管道对端 PID 识别（Linux `/proc` + `SO_PEERCRED`、macOS `lsof`/`sysctl` + `LOCAL_PEERPID`、Windows Job Object `IsProcessInJob` + `GetNamedPipeClientProcessId` + `GetExtendedTcpTable`），以及 Linux `PR_SET_CHILD_SUBREAPER` 包装入口（`__delegate-reaper`，接入 `cmd/xmesh` 与 `delegatetest`），捕获 `double-fork + setsid` 重挂孙进程并连同 `start-status` 握手与死亡管道一并清理。
+  - 接入 `internal/identity`、`internal/exec`、`internal/pty`（含 `pty.transfer` 防跨委托边界移交）、`internal/delegate`、`internal/role/agent`、`internal/role/gateway`（本地 `exec:*` PAT、OAuth 与 `tools.search`/`tools.call` 均拒 `delegate.*`）、`internal/control`（委托进程树访问 `/v2/*` 返回 HTTP 403 `forbidden`）与 `internal/app`。
+- **残余边界（如实记录）**：`isolation: L1` 下同用户直连**远端**节点绕过本机入口需由 L2 隔离收口；macOS L1 下极快退出的 `double-fork + setsid` 孙进程存在超越 15ms 树采样的理论竞态窗口（Linux/Windows 不存在，全平台 L2 可封闭）。
+- **验证状态**：本机（Linux）完成三平台 `go vet ./...`（linux/windows/darwin）、改动相关的 12 个 Go 包 `go test -race`（760 passed）与 `conformance_check.py`（153/153）；`check_examples.py` 因本机缺少 `rfc3339-validator` 交由 CI 验证，Windows 与 macOS 原生运行时验证交由 GitHub Actions CI。
+
+## 2026-11-27 活会话显式回信与本机预览确认（#215，API 2.9）
+
+- **契约**：在 [delegate.md](contracts/delegate.md) 新增 CTR-DLG-07，同步 [config.md](contracts/config.md)、`schemas/config.schema.json`、`schemas/control-delegate.schema.json`、`schemas/control-routes.json`（API 2.9）、[control.md](contracts/control.md)、[05-tools.md](design/05-tools.md) 与 [符合性矩阵](conformance.md)。明确禁止被动读取本地会话记录；新增 `agent.delegate.allow_session_replies`（默认 `false`）、8 KiB（8192 字节）UTF-8 正文硬上限，以及未预览禁止批准（`preview_required`）、拒绝/超时/过期/热关断立即清空草稿正文与审计脱敏边界。
+- **实现**：
+  - `internal/config/delegate.go` 新增 `allow_session_replies`（`SessionRepliesAllowed()`）。
+  - `internal/delegate/reply.go` 与 `session.go`/`task.go`/`manager.go`/`overview.go` 实现 `delegate.send` 回信任务登记、显式回信草稿提交、待确认队列（上限 64 条）、逐条预览门禁、批准释放至 `delegate.output` 长轮询、拒绝/超时/过期/取消与开关热关断立即清空正文，以及跨调用方 `not_found` 隔离。
+  - `internal/control/delegate.go`、`internal/role/agent/control.go` 与 `api/control/v2/delegate.go` 新增 `/v2/delegate/replies` 列表、提交、逐条预览、批准与拒绝端点（API 2.9）。
+  - `cmd/xmesh/delegate.go` 与 `cmd/xmesh/control.go` 新增活会话显式回信适配器 `xmesh delegate reply` 与本机预览确认入口 `xmesh control delegate`。
+  - `ui/` 同步 TS 控制类型并在「Agent 委托」页新增待确认回信列表、逐条预览正文与批准/拒绝操作。
+- **未验证**：真实运行中的 Claude Code 会话通过 `xmesh delegate reply` 回信及 Windows / macOS 真机流程未在本机执行（待真机验证）。
+- **验证**（2026-11-27，开发容器）：待合入 `master` 后随 CI 与本地回归记录。
+
 ## 2026-11-29 Linux 用户服务开机自启（#235）
 
 - **问题**：`install` 经 `kardianos/service` 生成 systemd 用户单元，库内置模板写死 `WantedBy=multi-user.target`。用户级 systemd 没有该目标，`systemctl --user enable` 后开机或登录都不会拉起内核。
@@ -558,3 +579,11 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **验证**（2026-11-29，开发容器）：`cmd/xmesh/user_systemd_script_linux_test.go` 用假的 `systemctl` 走一遍库的真实 `Install`，断言单元落在 `default.target`、命令与工作目录不变、已 `enable --user`；该用例在库不选 systemd 的主机上跳过，GitHub Actions 的 ubuntu 运行器会执行。linger 提示的启用、未启用、`loginctl` 失败与非 Linux 四种情况有单测。
 - **已安装的旧单元不会被自动改写**：需卸载后重新 `install`，或手工把单元的 `WantedBy` 改为 `default.target` 后 `systemctl --user daemon-reload` 并重新 `enable`。
 - **未验证**：真机重启后的自启效果（需在设备上重装后重启）。
+
+## 2026-11-29 Windows 生产 L2（AppContainer）启动链补齐与文档同步（#207）
+
+- **现状核对**：`agent.policy.windows_appcontainer`（默认关闭 `false`，需重启生效）已在 T1（#7）、T2（#5）、T3（#4）、T9（#31）、T10（#30）中将 `winbox.Runner`、`NewWorkspaceCoordinator`（guard keeper + 内核写入围栏）、启动期 journal 恢复、非提权账户拒绝与 `exec.run` / `exec.RunStream` / `pty.open` 托管执行接入生产启动链；当前 PR 补齐以下细节与文档漂移：
+  - `internal/exec/managed.go`（`managed_windows.go` / `managed_other.go`）：在托管 L2 命令解析 `managedCommand` 中补上 Windows Store 应用执行别名检查（`winjob.IsAppExecLink` → `invalid_args` / `app_execution_alias`），与 L1 及 `pty.open` 保持一致（`Test_WindowsManagedExecRefusesAppExecAlias`）。
+  - `internal/policy/sandbox.go`：Windows 未安装托管运行器（例如默认关闭 `windows_appcontainer`）时，L2 拒绝仍返回 `policy_denied` / `sandbox.unavailable`，并将 `reason` 更正为明确的 Windows 启用说明，而非沿用 Linux `bubblewrap` 提示（`Test_WindowsL2SandboxUnavailableWithoutRunner`）。
+  - `cmd/xmesh/windows_l2_serve_windows_test.go`：新增 `Test_WindowsL2ServeDefaultOffRefusesL2`（默认开关关闭时 `exec.run` 与 `pty.open` 均返回 `sandbox.unavailable` 且不创建 `state/sandbox`）、`Test_WindowsL2ServeExecStdinEnvTimeout`（真实 `serve` 下的 stdin、环境变量传递与超时回收）、`Test_WindowsL2ServePTYDefaultShell`（省略 `shell` 时默认 `auto` shell 的 ConPTY、resize、工作区外拒绝与 `pty.close` 回收）。
+  - 文档同步：更新 [08-security.md](design/08-security.md)、本文件实现状态总表、[real-environment-runbook.md](validation/real-environment-runbook.md) 与 [recovery.md](agent/recovery.md)；**默认开关保持关闭，待 `#201` 真机验收通过后放开**。

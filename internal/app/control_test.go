@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -17,7 +18,9 @@ import (
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
 	"github.com/tzf1003/xmesh/api/control/v2/schemacheck"
 	"github.com/tzf1003/xmesh/internal/config"
+	"github.com/tzf1003/xmesh/internal/connectivity"
 	"github.com/tzf1003/xmesh/internal/control"
+	"github.com/tzf1003/xmesh/internal/device"
 )
 
 type node struct {
@@ -30,10 +33,17 @@ type node struct {
 }
 
 func startNode(t *testing.T) *node {
+	return startNodeWith(t, Options{Local: true}, nil)
+}
+
+func startNodeWith(t *testing.T, opts Options, mutate func(doc map[string]any, root string)) *node {
 	t.Helper()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	n := &node{t: t, stateDir: filepath.Join(root, "state"), gateway: address(t), agent: address(t)}
 	doc := map[string]any{"node": map[string]any{"name": "app-ctl-node", "roles": []string{"agent", "gateway"}}, "mesh": map[string]any{"mode": "lan", "lan": map[string]bool{"mdns": true}}, "gateway": map[string]any{"listen": n.gateway}, "agent": map[string]any{"default_cwd": root, "cwd_policy": map[string]any{"allow": []string{root}}, "authz": map[string]any{"tag:peer": map[string]any{"tools": []string{"*"}, "backends": []string{"*"}}}}}
+	if mutate != nil {
+		mutate(doc, root)
+	}
 	b, _ := json.Marshal(doc)
 	path := filepath.Join(root, "config.json")
 	if err := os.WriteFile(path, b, 0600); err != nil {
@@ -43,9 +53,15 @@ func startNode(t *testing.T) *node {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if opts.Listen == "" {
+		opts.Listen = n.agent
+	}
+	if opts.StateDir == "" {
+		opts.StateDir = n.stateDir
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, store, Options{Local: true, Listen: n.agent, StateDir: n.stateDir}) }()
+	go func() { done <- Run(ctx, store, opts) }()
 	var once sync.Once
 	n.stop = func() {
 		once.Do(func() {
@@ -499,5 +515,243 @@ func TestV2TailnetAuthKeyWarningUsesNestedConfig(t *testing.T) {
 	cfg.Mesh.Tailnet.AuthMethod = "browser"
 	if contains(host.warnings(cfg, v2.StatusResponse{}), v2.WarnAuthkeyUnreadable) {
 		t.Fatal("browser mode emitted key warning")
+	}
+}
+
+func Test_ControlLANPairingEndToEnd(t *testing.T) {
+	n := startNodeWith(t, Options{Local: false}, func(doc map[string]any, _ string) {
+		doc["schema_version"] = 2
+		doc["mesh"] = map[string]any{"lan": map[string]any{"enabled": true, "mdns": false}}
+	})
+	st := n.status()
+	if st.Network.Mode != "lan" {
+		t.Fatalf("mode = %q, want lan", st.Network.Mode)
+	}
+	do := func(method, path string, body any, wantStatus int, def string, out any) {
+		t.Helper()
+		r, err := n.control.Do(context.Background(), method, path, body, nil)
+		if err != nil || r.Status != wantStatus {
+			t.Fatalf("%s %s: status=%v err=%v body=%s", method, path, r.Status, err, r.Body)
+		}
+		if def != "" {
+			if err := schemacheck.Validate(def, r.Body); err != nil {
+				t.Fatalf("%s %s violates %s: %v\n%s", method, path, def, err, r.Body)
+			}
+			if out != nil {
+				if err := json.Unmarshal(r.Body, out); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+
+	var pwState v2.PairPasswordState
+	do("PUT", "/v2/pair/password", v2.PairPasswordRequest{Password: "correct horse battery"}, 200, "PairPasswordState", &pwState)
+	if !pwState.Set {
+		t.Fatalf("password state not set: %+v", pwState)
+	}
+	var discovered v2.PairDiscoveredResponse
+	do("GET", "/v2/pair/discovered", nil, 200, "PairDiscoveredResponse", &discovered)
+	do("DELETE", "/v2/pair/password", nil, 204, "", nil)
+
+	var exported v2.PairExportResponse
+	do("POST", "/v2/pair/export", nil, 200, "PairExportResponse", &exported)
+	if exported.Pair.Version != 2 || exported.Pair.Fingerprint == "" {
+		t.Fatalf("exported = %+v", exported)
+	}
+
+	peerID, err := device.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := peerID.Document("lan-peer-2")
+	fp := strings.TrimPrefix(doc.DeviceID, "dev-")
+	var imported v2.PairImportResponse
+	do("POST", "/v2/pair/import", v2.PairImportRequest{
+		Pair:        v2.PairDocument{Version: 2, Name: doc.Name, DeviceID: doc.DeviceID, PublicKey: doc.PublicKey, Fingerprint: fp, Tags: []string{}},
+		Fingerprint: fp,
+		Tags:        []string{"tag:peer", "tag:device"},
+	}, 200, "PairImportResponse", &imported)
+	if imported.Name != "lan-peer-2" || imported.RestartRequired {
+		t.Fatalf("imported = %+v", imported)
+	}
+
+	var peers v2.PeersResponse
+	n.get("/v2/peers", "PeersResponse", &peers)
+	found := false
+	for _, p := range peers.Peers {
+		if p.DeviceID == doc.DeviceID {
+			found = true
+			if p.TrustState != "paired" || p.Name != "lan-peer-2" {
+				t.Fatalf("unexpected peer row: %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("imported peer missing from /v2/peers: %+v", peers.Peers)
+	}
+
+	var updated v2.PairTrustUpdateResponse
+	do("PATCH", "/v2/pair/trust/"+doc.DeviceID, v2.PairTrustUpdateRequest{Tags: []string{"tag:peer", "tag:device", "tag:admin"}}, 200, "PairTrustUpdateResponse", &updated)
+	if len(updated.Tags) != 3 {
+		t.Fatalf("updated tags = %+v", updated)
+	}
+	do("DELETE", "/v2/pair/trust/"+doc.DeviceID, nil, 204, "", nil)
+	n.get("/v2/peers", "PeersResponse", &peers)
+	for _, p := range peers.Peers {
+		if p.DeviceID == doc.DeviceID {
+			t.Fatalf("revoked peer still in /v2/peers: %+v", p)
+		}
+	}
+
+	// Connect via password pairing to a live TLS peer in LAN mode over /v2/pair/connect.
+	peerRoot := t.TempDir()
+	peerRaw, _ := json.Marshal(map[string]any{
+		"schema_version": 2,
+		"node":           map[string]any{"name": "lan-live-peer", "roles": []string{"agent"}},
+		"mesh":           map[string]any{"lan": map[string]any{"enabled": false}},
+		"agent":          map[string]any{"default_cwd": peerRoot, "cwd_policy": map[string]any{"allow": []string{peerRoot}}},
+	})
+	peerCfg, err := config.Parse(peerRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerNode, err := connectivity.OpenPairingClient(context.Background(), peerCfg, filepath.Join(peerRoot, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peerNode.Close()
+	if err := peerNode.Pairing().SetPassword("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(peerNode.Handler(device.LAN))
+	srv.TLS = peerNode.Pairing().ServerTLS()
+	srv.StartTLS()
+	defer srv.Close()
+
+	peerFP := strings.TrimPrefix(peerNode.Identity().ID, "dev-")
+	wrongFP := strings.Repeat("0", 64)
+	if wrongFP == peerFP {
+		wrongFP = strings.Repeat("1", 64)
+	}
+	do("POST", "/v2/pair/connect", v2.PairConnectRequest{Path: "lan", Address: srv.URL, Fingerprint: wrongFP, Password: "correct horse battery"}, 400, "", nil)
+	do("POST", "/v2/pair/connect", v2.PairConnectRequest{Path: "lan", Address: srv.URL, Fingerprint: peerFP, Password: "not the right password"}, 422, "", nil)
+	var connected v2.PairConnectResponse
+	do("POST", "/v2/pair/connect", v2.PairConnectRequest{Path: "lan", Address: srv.URL, Fingerprint: peerFP, Password: "correct horse battery"}, 200, "PairConnectResponse", &connected)
+	if connected.DeviceID != peerNode.Identity().ID || connected.Name != "lan-live-peer" || connected.Path != "lan" {
+		t.Fatalf("connected = %+v", connected)
+	}
+	n.get("/v2/peers", "PeersResponse", &peers)
+	foundLive := false
+	for _, p := range peers.Peers {
+		if p.DeviceID == peerNode.Identity().ID && p.Online {
+			foundLive = true
+		}
+	}
+	if !foundLive {
+		t.Fatalf("password-paired peer not online in /v2/peers: %+v", peers.Peers)
+	}
+}
+
+func Test_ControlIngressEndToEnd(t *testing.T) {
+	// Without the ingress role, status omits ingress and admin routes return role_disabled.
+	plain := startNode(t)
+	if st := plain.status(); st.Ingress != nil {
+		t.Fatalf("non-ingress status has ingress: %+v", st.Ingress)
+	}
+	for _, req := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/v2/ingress/clients", nil},
+		{"DELETE", "/v2/ingress/clients/claude", nil},
+		{"PUT", "/v2/ingress/password", v2.IngressPasswordRequest{Password: "a long enough password"}},
+		{"PUT", "/v2/ingress/tool-surface", v2.IngressToolSurfaceRequest{ToolSurface: "compact"}},
+	} {
+		r, err := plain.control.Do(context.Background(), req.method, req.path, req.body, nil)
+		if err != nil || r.Status != 409 {
+			t.Fatalf("%s %s: status=%d err=%v body=%s", req.method, req.path, r.Status, err, r.Body)
+		}
+		var apiErr v2.Error
+		if err := json.Unmarshal(r.Body, &apiErr); err != nil || apiErr.Code != v2.ErrRoleDisabled {
+			t.Fatalf("%s %s error = %s (%v)", req.method, req.path, r.Body, err)
+		}
+	}
+	plain.stop()
+
+	pwFile := filepath.Join(t.TempDir(), "oauth-password")
+	if err := os.WriteFile(pwFile, []byte("initial ingress password!\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tunnelAddr := address(t)
+	ing := startNodeWith(t, Options{Local: false, PasswordFile: pwFile, TunnelListen: tunnelAddr}, func(doc map[string]any, _ string) {
+		doc["schema_version"] = 2
+		doc["node"] = map[string]any{"name": "app-ingress-node", "roles": []string{"agent", "gateway", "ingress"}}
+		doc["mesh"] = map[string]any{"lan": map[string]any{"enabled": true, "mdns": false}}
+		doc["ingress"] = map[string]any{
+			"listen": "tunnel",
+			"oauth": map[string]any{
+				"issuer":  "https://ingress.example.com",
+				"clients": map[string]any{"claude": map[string]any{"scopes": []string{"devices:read"}}},
+			},
+		}
+	})
+
+	st := ing.status()
+	if st.Ingress == nil || st.Ingress.Listen != "tunnel" || st.Ingress.Issuer == nil || *st.Ingress.Issuer != "https://ingress.example.com" || st.Ingress.ToolSurface != "unified" {
+		t.Fatalf("ingress status = %+v", st.Ingress)
+	}
+
+	var clients v2.IngressClientsResponse
+	ing.get("/v2/ingress/clients", "IngressClientsResponse", &clients)
+	if clients.Issuer == nil || *clients.Issuer != "https://ingress.example.com" || len(clients.Clients) != 1 || clients.Clients[0].ClientID != "claude" {
+		t.Fatalf("clients = %+v", clients)
+	}
+
+	r, err := ing.control.Do(context.Background(), "DELETE", "/v2/ingress/clients/claude", nil, nil)
+	if err != nil || r.Status != 204 {
+		t.Fatalf("DELETE client: status=%d err=%v body=%s", r.Status, err, r.Body)
+	}
+	r, err = ing.control.Do(context.Background(), "DELETE", "/v2/ingress/clients/claude", nil, nil)
+	if err != nil || r.Status != 404 {
+		t.Fatalf("DELETE missing client: status=%d err=%v body=%s", r.Status, err, r.Body)
+	}
+	ing.get("/v2/ingress/clients", "IngressClientsResponse", &clients)
+	if len(clients.Clients) != 0 {
+		t.Fatalf("revoked client remained: %+v", clients)
+	}
+
+	newPw := "rotated ingress password!!"
+	r, err = ing.control.Do(context.Background(), "PUT", "/v2/ingress/password", v2.IngressPasswordRequest{Password: newPw}, nil)
+	if err != nil || r.Status != 200 {
+		t.Fatalf("PUT password: status=%d err=%v body=%s", r.Status, err, r.Body)
+	}
+	if err := schemacheck.Validate("IngressPasswordResponse", r.Body); err != nil {
+		t.Fatalf("password response schema: %v\n%s", err, r.Body)
+	}
+	if strings.Contains(string(r.Body), newPw) {
+		t.Fatalf("password leaked in response: %s", r.Body)
+	}
+	if got, err := os.ReadFile(pwFile); err != nil || strings.TrimSpace(string(got)) != newPw {
+		t.Fatalf("password file = %q (%v)", got, err)
+	}
+
+	r, err = ing.control.Do(context.Background(), "PUT", "/v2/ingress/tool-surface", v2.IngressToolSurfaceRequest{ToolSurface: "bogus"}, nil)
+	if err != nil || r.Status != 400 {
+		t.Fatalf("PUT invalid tool-surface: status=%d err=%v body=%s", r.Status, err, r.Body)
+	}
+	r, err = ing.control.Do(context.Background(), "PUT", "/v2/ingress/tool-surface", v2.IngressToolSurfaceRequest{ToolSurface: "compact"}, nil)
+	if err != nil || r.Status != 200 {
+		t.Fatalf("PUT tool-surface: status=%d err=%v body=%s", r.Status, err, r.Body)
+	}
+	if err := schemacheck.Validate("IngressToolSurfaceResponse", r.Body); err != nil {
+		t.Fatalf("tool-surface response schema: %v\n%s", err, r.Body)
+	}
+	var surface v2.IngressToolSurfaceResponse
+	if err := json.Unmarshal(r.Body, &surface); err != nil || surface.ToolSurface != "compact" || surface.RestartRequired {
+		t.Fatalf("tool-surface = %+v (%v)", surface, err)
+	}
+	if after := ing.status(); after.Ingress == nil || after.Ingress.ToolSurface != "compact" {
+		t.Fatalf("status did not reflect compact tool_surface: %+v", after.Ingress)
 	}
 }

@@ -962,23 +962,7 @@ func (n *Node) browseLAN(ctx context.Context, p *provider, generation uint64, if
 					entries = nil
 					continue
 				}
-				values := map[string]string{}
-				for _, txt := range entry.Text {
-					k, v, _ := strings.Cut(txt, "=")
-					values[k] = v
-				}
-				id := values["device_id"]
-				if len(id) != 68 || !strings.HasPrefix(id, "dev-") || id == n.identity.ID {
-					continue
-				}
-				for _, addr := range entry.AddrIPv4 {
-					if !addr.IsPrivate() {
-						continue
-					}
-					now := time.Now()
-					c := Candidate{Name: values["name"], DeviceID: id, Kind: device.LAN, Address: "https://" + net.JoinHostPort(addr.String(), fmt.Sprint(entry.Port)), SeenAt: now, ExpiresAt: now.Add(30 * time.Second), Generation: generation}
-					n.recordCandidate(ctx, c)
-				}
+				n.handleLANEntry(ctx, entry, generation)
 			}
 		}
 	next:
@@ -993,6 +977,51 @@ func (n *Node) browseLAN(ctx context.Context, p *provider, generation uint64, if
 				}
 			}
 		}
+	}
+}
+
+func (n *Node) handleLANEntry(ctx context.Context, entry *mdns.Entry, generation uint64) {
+	if entry == nil {
+		return
+	}
+	values := map[string]string{}
+	for _, txt := range entry.Text {
+		k, v, _ := strings.Cut(txt, "=")
+		values[k] = v
+	}
+	id := values["device_id"]
+	if len(id) != 68 || !strings.HasPrefix(id, "dev-") || id == n.identity.ID {
+		return
+	}
+	if entry.TTL == 0 {
+		var lost []string
+		n.mu.Lock()
+		for key, c := range n.candidates {
+			if c.Kind == device.LAN && c.DeviceID == id {
+				delete(n.candidates, key)
+				lost = append(lost, c.Address)
+			}
+		}
+		n.mu.Unlock()
+		for _, addr := range lost {
+			_ = n.directory.Lost(id, device.LAN, addr, generation)
+		}
+		return
+	}
+	if entry.Port <= 0 {
+		return
+	}
+	name := values["name"]
+	if name == "" {
+		name = entry.Instance
+	}
+	for _, addr := range entry.AddrIPv4 {
+		if !addr.IsPrivate() {
+			continue
+		}
+		now := time.Now()
+		c := Candidate{Name: name, DeviceID: id, Kind: device.LAN, Address: "https://" + net.JoinHostPort(addr.String(), fmt.Sprint(entry.Port)), SeenAt: now, ExpiresAt: now.Add(30 * time.Second), Generation: generation}
+		n.recordCandidate(ctx, c)
 	}
 }
 

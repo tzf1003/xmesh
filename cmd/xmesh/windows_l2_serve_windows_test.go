@@ -47,6 +47,10 @@ type l2Node struct {
 }
 
 func newL2Node(t *testing.T) *l2Node {
+	return newL2NodeWithOptIn(t, true)
+}
+
+func newL2NodeWithOptIn(t *testing.T, optIn bool) *l2Node {
 	t.Helper()
 	if os.Getenv("XMESH_TEST_WINDOWS_SANDBOX") != "1" {
 		t.Skip("set XMESH_TEST_WINDOWS_SANDBOX=1 on Windows")
@@ -81,13 +85,17 @@ func newL2Node(t *testing.T) *l2Node {
 	}
 	n.address = listener.Addr().String()
 	listener.Close()
+	policyDoc := map[string]any{"isolation": "L2"}
+	if optIn {
+		policyDoc["windows_appcontainer"] = true
+	}
 	doc := map[string]any{
 		"node": map[string]any{"name": "l2-serve", "roles": []string{"agent"}},
 		"mesh": map[string]any{"mode": "lan", "lan": map[string]any{"mdns": true}},
 		"agent": map[string]any{
 			"default_cwd": n.root,
 			"cwd_policy":  map[string]any{"allow": []string{n.root}},
-			"policy":      map[string]any{"isolation": "L2", "windows_appcontainer": true},
+			"policy":      policyDoc,
 			"authz":       map[string]any{"tag:peer": map[string]any{"tools": []string{"*"}, "backends": []string{}}},
 		},
 	}
@@ -548,5 +556,110 @@ func Test_WindowsL2ServeSandboxCannotOpenControlPipe(t *testing.T) {
 	text := strings.ToLower(fmt.Sprint(refused["stdout"], refused["stderr"]))
 	if refused["exit_code"] == float64(0) || !strings.Contains(text, "denied") {
 		t.Fatalf("the sandboxed command was not refused by the control pipe: %v\n%s", refused, n.log.String())
+	}
+}
+
+func Test_WindowsL2ServeDefaultOffRefusesL2(t *testing.T) {
+	n := newL2NodeWithOptIn(t, false)
+	n.start()
+	if warnings := n.warnings(); strings.Contains(warnings, "sandbox.unavailable") {
+		t.Fatalf("unconfigured L2 reported sandbox.unavailable in sys.info: %s", warnings)
+	}
+	marker := filepath.Join(n.root, "should-not-exist.txt")
+	execRefused := n.call("exec.run", map[string]any{"cmd": "cmd.exe", "args": []string{"/d", "/s", "/c", "echo x>" + marker}})
+	if execRefused["error"] != "policy_denied" || execRefused["rule"] != "sandbox.unavailable" {
+		t.Fatalf("exec.run was not refused with sandbox.unavailable: %v", execRefused)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("refused exec.run executed")
+	}
+	ptyRefused := n.call("pty.open", map[string]any{"cols": 80, "rows": 24})
+	if ptyRefused["error"] != "policy_denied" || ptyRefused["rule"] != "sandbox.unavailable" {
+		t.Fatalf("pty.open was not refused with sandbox.unavailable: %v", ptyRefused)
+	}
+	if _, err := os.Stat(filepath.Join(n.state, "sandbox")); !os.IsNotExist(err) {
+		t.Fatalf("default-off node created sandbox state: %v", err)
+	}
+	n.call("fs.write", map[string]any{"path": "plain.txt", "content": "ok"})
+}
+
+func Test_WindowsL2ServeExecStdinEnvTimeout(t *testing.T) {
+	n := newL2Node(t)
+	n.start()
+	if warnings := n.warnings(); strings.Contains(warnings, "sandbox.unavailable") {
+		t.Fatalf("the runner did not start: %s\n%s", warnings, n.log.String())
+	}
+	before := n.descriptor()
+	echoed := n.call("exec.run", map[string]any{
+		"cmd":   "cmd.exe",
+		"args":  []string{"/d", "/s", "/c", "findstr ."},
+		"stdin": "l2-stdin-line\r\n",
+	})
+	if echoed["exit_code"] != float64(0) || !strings.Contains(fmt.Sprint(echoed["stdout"]), "l2-stdin-line") {
+		t.Fatalf("stdin did not roundtrip through AppContainer exec: %v\n%s", echoed, n.log.String())
+	}
+	envOut := n.call("exec.run", map[string]any{
+		"cmd":  "cmd.exe",
+		"args": []string{"/d", "/c", "echo", "%L2_ENV_OK%"},
+		"env":  map[string]string{"L2_ENV_OK": "yes-123"},
+	})
+	if envOut["exit_code"] != float64(0) || !strings.Contains(fmt.Sprint(envOut["stdout"]), "yes-123") {
+		t.Fatalf("env did not propagate through AppContainer exec: %v\n%s", envOut, n.log.String())
+	}
+	timedOut := n.call("exec.run", map[string]any{
+		"cmd":     "powershell.exe",
+		"args":    []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 60"},
+		"timeout": 8000,
+	})
+	if timedOut["error"] != "timeout" {
+		t.Fatalf("timed-out AppContainer exec did not return timeout: %v\n%s", timedOut, n.log.String())
+	}
+	if names := n.journals(); len(names) != 0 {
+		t.Fatalf("timed-out execution left journals: %v", names)
+	}
+	if after := n.descriptor(); after != before {
+		t.Fatalf("workspace descriptor changed after timeout:\nbefore %s\nafter  %s", before, after)
+	}
+	if keepers := guardKeepers(t, n.binary); len(keepers) != 0 {
+		t.Fatalf("guard keepers remain after timeout: %v", keepers)
+	}
+}
+
+func Test_WindowsL2ServePTYDefaultShell(t *testing.T) {
+	n := newL2Node(t)
+	n.start()
+	if warnings := n.warnings(); strings.Contains(warnings, "sandbox.unavailable") {
+		t.Fatalf("the runner did not start: %s\n%s", warnings, n.log.String())
+	}
+	before := n.descriptor()
+	opened := n.call("pty.open", map[string]any{"cols": 80, "rows": 24})
+	session, _ := opened["session_id"].(string)
+	if session == "" {
+		t.Fatalf("default-shell terminal did not open: %v\n%s", opened, n.log.String())
+	}
+	terminal := &l2Terminal{n: n, session: session}
+	terminal.write("Write-Output ('AUTO-'+'PTY')\r\n")
+	terminal.until(`AUTO-PTY`)
+	n.call("pty.resize", map[string]any{"session_id": session, "cols": 120, "rows": 35})
+	terminal.write("Write-Output ('WIDTH='+$Host.UI.RawUI.WindowSize.Width)\r\n")
+	terminal.until(`WIDTH=120`)
+	secret := filepath.Join(n.outside, "secret.txt")
+	terminal.write("try { Get-Content -Raw -ErrorAction Stop '" + secret + "' } catch { Write-Output ('OUTSIDE-'+'DENIED') }\r\n")
+	terminal.until(`OUTSIDE-DENIED`)
+	if strings.Contains(terminal.text.String(), l2Secret) {
+		t.Fatal("the default-shell sandboxed terminal read outside its workspace")
+	}
+	n.call("pty.close", map[string]any{"session_id": session})
+	terminal.drain()
+	for deadline := time.Now().Add(60 * time.Second); len(n.journals()) != 0; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("closed default-shell terminal left journals: %v", n.journals())
+		}
+	}
+	if after := n.descriptor(); after != before {
+		t.Fatalf("workspace descriptor changed:\nbefore %s\nafter  %s", before, after)
+	}
+	if keepers := guardKeepers(t, n.binary); len(keepers) != 0 {
+		t.Fatalf("guard keepers remain after closed default-shell terminal: %v", keepers)
 	}
 }

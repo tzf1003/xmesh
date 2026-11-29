@@ -329,6 +329,20 @@ test("ingress: the tool list shape is a hot write to /v2/ingress/tool-surface", 
   assert.equal(k.panel.toolSurface, "compact");
 });
 
+test("ingress: routes report role_disabled when the kernel lacks the ingress role", async () => {
+  const { k, service } = await setup();
+  k.panel.hasIngress = false;
+  for (const r of [
+    await service.listIngressClients(),
+    await service.revokeIngressClient("c_7f1a"),
+    await service.rotateIngressPassword("correct horse battery"),
+    await service.setToolSurface("compact"),
+  ]) {
+    assert.ok(!r.ok);
+    assert.equal(r.error.code, "role_disabled");
+  }
+});
+
 test("pair export, and import only with a matching fingerprint", async () => {
   const { k, service } = await setup();
   const exp = await service.exportPair();
@@ -341,6 +355,17 @@ test("pair export, and import only with a matching fingerprint", async () => {
   const good = await service.importPair({ pair, fingerprint: FP, tags: ["tag:device"] });
   assert.ok(good.ok);
   assert.deepEqual(k.panel.imported, [{ name: "peer-2", tags: ["tag:device"] }]);
+
+  const discovered = await service.discoverPairs();
+  assert.ok(discovered.ok && discovered.data.devices.length > 0);
+  const candidate = discovered.data.devices[0]!;
+  const importedFound = await service.importPair({
+    pair: { name: candidate.name, version: 2, device_id: candidate.device_id, fingerprint: candidate.fingerprint, public_key: pair.public_key, tags: [] },
+    fingerprint: candidate.fingerprint,
+  });
+  assert.ok(importedFound.ok);
+  const after = await service.discoverPairs();
+  assert.ok(after.ok && !after.data.devices.some((d) => d.device_id === candidate.device_id), "imported candidate leaves discovery");
 });
 
 test("offers: list holds no credentials, accept and reject reach their routes", async () => {
@@ -434,6 +459,17 @@ test("delegation: the view is the kernel's document, and cancelling a task calls
   assert.ok(Array.isArray(view.data.runners) && Array.isArray(view.data.sessions) && Array.isArray(view.data.tasks));
   assert.ok(last(k, "GET", "/v2/delegate"));
 
+  const listed = await service.delegateReply({ op: "list" });
+  assert.ok(listed.ok);
+  assert.equal(listed.data.replies.length, 1);
+  const id = listed.data.replies[0]!.reply_id;
+  const preview = await service.delegateReply({ op: "preview", reply_id: id });
+  assert.ok(preview.ok);
+  assert.ok(typeof preview.data.body === "string" && preview.data.body.length > 0);
+  const approved = await service.delegateReply({ op: "approve", reply_id: id, body_sha256: preview.data.body_sha256 });
+  assert.ok(approved.ok);
+  assert.equal(approved.data.state, "approved");
+
   const cancelled = await service.cancelDelegateTask("t-5e0a7c41b9d24f6e8a13c0d7f2e4b916");
   assert.deepEqual(cancelled, { ok: true, data: { task_id: "t-5e0a7c41b9d24f6e8a13c0d7f2e4b916", state: "cancelled" } });
   assert.ok(last(k, "POST", "/v2/delegate/tasks/t-5e0a7c41b9d24f6e8a13c0d7f2e4b916/cancel"));
@@ -452,6 +488,9 @@ test("delegation: a kernel that declares no delegate capability is refused local
   const cancelRefused = await service.cancelDelegateTask("t-5e0a7c41b9d24f6e8a13c0d7f2e4b916");
   assert.ok(!cancelRefused.ok);
   assert.equal(cancelRefused.error.code, "not_implemented");
+  const replyRefused = await service.delegateReply({ op: "list" });
+  assert.ok(!replyRefused.ok);
+  assert.equal(replyRefused.error.code, "not_implemented");
   assert.equal(k.requests.slice(before).filter((r) => r.path.startsWith("/v2/delegate")).length, 0);
 });
 
