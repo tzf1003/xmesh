@@ -123,6 +123,8 @@ backend-name = 字母数字、`-`，长度 1 到 63
 | `<device>__backend_acquire` 等 | 与该后端相同的 backend scope |
 | `session_set_defaults` | `devices:read` |
 
+`<backend>_<tool>` 的后端名取 Agent 在该工具 `_meta["xmesh/backend"]` 里记录的真实后端名，Gateway 按「设备 → 对外工具名 → 后端名」的映射判定，不从工具名里反推：对外名超过长度上限时后端前缀会被截断并附哈希，反推会让完整后端名的 scope 失配，也会让另一个恰好叫截断名的后端串用 scope。查不到真实后端名（旧 Agent 未记录、工具不在目录里）时拒绝，不放行。旧点号写法 `<backend>.<tool>` 的点号前就是后端名，仍直接使用。
+
 `fs_read` 类工具不接受只拥有 `fs:write` 的 token。写工具也不接受只拥有 `fs:read` 的 token。（调用侧传入旧点号或 `/` 前缀工具名时，鉴权按归一化后的工具语义判定，不放宽任何限制。）
 
 ## CTR-AUTHZ-01

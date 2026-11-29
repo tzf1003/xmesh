@@ -1,6 +1,11 @@
 package mcpmux
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
 
 func TestFormatExposedName_SanitizesAndBounds(t *testing.T) {
 	cases := []struct {
@@ -70,6 +75,32 @@ func TestSplitDevicePrefix(t *testing.T) {
 		d, tool, ok := SplitDevicePrefix(tc.in)
 		if d != tc.device || tool != tc.tool || ok != tc.ok {
 			t.Fatalf("SplitDevicePrefix(%q) = (%q, %q, %v), want (%q, %q, %v)", tc.in, d, tool, ok, tc.device, tc.tool, tc.ok)
+		}
+	}
+}
+
+func TestWithBackendRecordsRealBackendAndOverwritesSpoof(t *testing.T) {
+	orig := &mcp.Tool{Name: "echo", Meta: mcp.Meta{MetaBackendKey: "spoofed", "other": 1}}
+	got := WithBackend(orig, "real-backend")
+	if ToolBackend(got) != "real-backend" || got.Meta["other"] != 1 {
+		t.Fatalf("meta = %v", got.Meta)
+	}
+	if ToolBackend(orig) != "spoofed" {
+		t.Fatal("WithBackend mutated its input")
+	}
+	if ToolBackend(nil) != "" || ToolBackend(&mcp.Tool{Name: "fs_read"}) != "" {
+		t.Fatal("tools without a recorded backend must report none")
+	}
+}
+
+func TestFormatExposedNameLongBackendShortTool(t *testing.T) {
+	// A long backend prefix with a tool name shorter than the prefix budget used to
+	// slice past the end of the tool name.
+	long := "very-long-backend-name-for-the-windows-device"
+	for _, tool := range []string{"a", "echo", "decompile_function", strings.Repeat("t", 60)} {
+		got := FormatExposedName(long, "_", tool, MaxExposedToolNameLen)
+		if !ValidMCPToolName(got) || len(got) > MaxExposedToolNameLen {
+			t.Errorf("tool %q: %q is not a valid bounded name", tool, got)
 		}
 	}
 }

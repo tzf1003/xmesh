@@ -136,13 +136,17 @@ type view struct {
 	defaults   map[string]json.RawMessage
 	leases     map[string]*leaseBeat
 	oauthAudit string
-	down          map[string]*downstream
+	down       map[string]*downstream
+	// toolBackends maps device → exposed tool name → real backend name, as recorded by the
+	// Agent. It has its own lock because allowed() is called both with and without mu held.
+	backendsMu    sync.RWMutex
+	toolBackends  map[string]map[string]string
 	names         []string
 	exposedToFull map[string]string
 	fullToExposed map[string]string
 	generation    uint64
-	catalog    [32]byte
-	closed     bool
+	catalog       [32]byte
+	closed        bool
 	// surfaceMode is the ?surface= the client connected with; it overrides gateway.tool_surface for this session only (CTR-GW-08).
 	surfaceMode string
 	// listed holds, per device, when tools/list stops waiting for its first
@@ -317,7 +321,44 @@ func (v *view) allowed(device, tool, backend string) bool {
 	if v.p.Delegated && isDelegateTool(tool) {
 		return false
 	}
-	return v.p.Local || oauth.Allows(v.p.Scopes, device, tool, backend)
+	if v.p.Local {
+		return true
+	}
+	if backend == "" {
+		// Scope is checked against the backend the Agent recorded for this tool, not
+		// one guessed from the (possibly truncated) exposed name. oauth.Allows denies
+		// a backend tool whose backend is unknown.
+		backend = v.backendOf(device, tool)
+	}
+	return oauth.Allows(v.p.Scopes, device, tool, backend)
+}
+
+// backendOf returns the real backend of an exposed tool on device, or "" for
+// built-in tools, legacy dotted names and tools it does not know.
+func (v *view) backendOf(device, tool string) string {
+	v.backendsMu.RLock()
+	defer v.backendsMu.RUnlock()
+	return v.toolBackends[device][tool]
+}
+
+// setBackends replaces the exposed-name → backend table of device. tools nil clears it.
+func (v *view) setBackends(device string, tools []*mcp.Tool) {
+	table := map[string]string{}
+	for _, t := range tools {
+		if b := mcpmux.ToolBackend(t); b != "" {
+			table[t.Name] = b
+		}
+	}
+	v.backendsMu.Lock()
+	defer v.backendsMu.Unlock()
+	if v.toolBackends == nil {
+		v.toolBackends = map[string]map[string]string{}
+	}
+	if len(table) == 0 {
+		delete(v.toolBackends, device)
+		return
+	}
+	v.toolBackends[device] = table
 }
 
 // ConnContext returns an http.Server ConnContext hook for Gateway HTTP servers.
@@ -511,10 +552,11 @@ func (g *Gateway) newView(p Principal) *view {
 					if v.p.Delegated && isDelegateTool(tool) {
 						return agent.Result(nil, delegate.RedelegateDeniedError()), nil
 					}
-					if v.p.Delegated && isDelegateTool(tool) {
-		return agent.Result(nil, delegate.RedelegateDeniedError()), nil
-	}
-	if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
+					if !v.p.Local {
+						// The scope check resolves a backend tool's real backend from the device's catalogue.
+						v.waitReady(ctx, deviceName)
+					}
+					if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
 						return agent.Result(nil, toolerr.New("unauthorized", "scope 不允许此工具", "scope", strings.Join(v.p.Scopes, " "), "tool", req.Params.Name)), nil
 					}
 					devices, _ := g.snapshot()
@@ -636,6 +678,9 @@ func (v *view) close() {
 		connections = append(connections, d.bridge)
 	}
 	v.down = map[string]*downstream{}
+	v.backendsMu.Lock()
+	v.toolBackends = nil
+	v.backendsMu.Unlock()
 	v.mu.Unlock()
 	v.refreshMu.Unlock()
 	v.g.mu.Lock()
@@ -664,6 +709,7 @@ func (v *view) refresh() {
 		if !exists || !peer.online || d.dead || d.peerID != peer.peer.ID || d.peerAddress != peer.peer.Address {
 			removed = append(removed, d.bridge)
 			delete(v.down, name)
+			v.setBackends(name, nil)
 		}
 	}
 	for name, job := range v.jobs {
@@ -824,6 +870,7 @@ func (v *view) refreshPeer(ctx context.Context, name string, job *refreshJob, d 
 			v.down[name] = d
 			if err == nil {
 				d.tools, d.info, d.updated, d.failedSince = tools, info, time.Now(), time.Time{}
+				v.setBackends(name, tools)
 				if job.dirty {
 					// A change after Tools() must not become fresh when sys.info finishes later.
 					d.updated = time.Time{}
@@ -835,6 +882,7 @@ func (v *view) refreshPeer(ctx context.Context, name string, job *refreshJob, d 
 				}
 				if time.Since(d.failedSince) > toolsExpiry {
 					d.tools = nil
+					v.setBackends(name, nil)
 				}
 			}
 		}
@@ -1003,7 +1051,7 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 			resultTool = strings.TrimSuffix(strings.TrimSuffix(tool, ".run"), ".script") + ".result"
 		}
 		args := map[string]json.RawMessage{"run_id": json.RawMessage(strconv.Quote(runID))}
-		if !v.allowed(deviceName, resultTool, "") || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, resultTool, args)) {
+		if !v.allowed(deviceName, resultTool, v.backendOf(deviceName, tool)) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, resultTool, args)) {
 			return nil, toolerr.New("unauthorized", "调用方不允许读取任务结果")
 		}
 		v.mu.Lock()

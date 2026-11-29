@@ -291,3 +291,23 @@ func Test_CONSEC06_PolicyReloadRetainsProcessAndLease(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestBuildExposedToolsRecordsBackend(t *testing.T) {
+	const name = "very-long-backend-name-for-the-windows-device"
+	tools := []*mcp.Tool{{Name: "decompile_function", Meta: mcp.Meta{mcpmux.MetaBackendKey: "spoofed"}}, {Name: "echo"}}
+	exposed, toOrig, _ := buildExposedTools(name, tools)
+	if len(exposed) != 2 {
+		t.Fatalf("exposed = %d", len(exposed))
+	}
+	for _, e := range exposed {
+		if got := mcpmux.ToolBackend(e); got != name {
+			t.Errorf("%s: backend = %q, want %q", e.Name, got, name)
+		}
+		if toOrig[e.Name] == "" {
+			t.Errorf("%s missing from exposedToOrig", e.Name)
+		}
+	}
+	if mcpmux.ToolBackend(tools[0]) != "spoofed" {
+		t.Fatal("buildExposedTools mutated the backend's own tool")
+	}
+}

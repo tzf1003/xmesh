@@ -390,7 +390,7 @@ func buildExposedTools(backendName string, tools []*mcp.Tool) ([]*mcp.Tool, map[
 		}
 		toOrig[name] = tool.Name
 		dotToExposed[backendName+"."+tool.Name] = name
-		exposed = append(exposed, mcpmux.Rename(tool, name))
+		exposed = append(exposed, mcpmux.WithBackend(mcpmux.Rename(tool, name), backendName))
 	}
 	return exposed, toOrig, dotToExposed
 }
