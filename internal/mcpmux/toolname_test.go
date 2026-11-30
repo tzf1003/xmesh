@@ -104,3 +104,23 @@ func TestFormatExposedNameLongBackendShortTool(t *testing.T) {
 		}
 	}
 }
+
+// Backends whose names share a long prefix, and the same tool, must still get
+// different exposed names: the hash covers the full backend name.
+func TestFormatExposedNameLongBackendHashesAreUnique(t *testing.T) {
+	base := "very-long-backend-name-for-the-windows-device"
+	seen := map[string]string{}
+	for _, backend := range []string{base, base + "-2", base + "-3", base[:len(base)-1] + "x", base + "-" + base} {
+		for _, tool := range []string{"decompile_function", "echo", "rename_symbol"} {
+			got := FormatExposedName(backend, "_", tool, MaxExposedToolNameLen)
+			if len(got) > MaxExposedToolNameLen || !ValidMCPToolName(got) {
+				t.Errorf("%s/%s: %q is not a valid bounded name", backend, tool, got)
+			}
+			key := backend + "/" + tool
+			if prev, dup := seen[got]; dup {
+				t.Errorf("%q and %q both expose as %q", prev, key, got)
+			}
+			seen[got] = key
+		}
+	}
+}

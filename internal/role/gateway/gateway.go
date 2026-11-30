@@ -341,12 +341,18 @@ func (v *view) backendOf(device, tool string) string {
 	return v.toolBackends[device][tool]
 }
 
-// setBackends replaces the exposed-name → backend table of device. tools nil clears it.
-func (v *view) setBackends(device string, tools []*mcp.Tool) {
+// setBackends replaces the exposed-name → backend table of device. The table is
+// built only from Agents whose sys.info declares backend_meta: an older Agent
+// passes a backend's own _meta through untouched, so a backend could name another
+// backend there and borrow its scope. Without the declaration the table stays
+// empty and backend tools are denied. tools nil clears it.
+func (v *view) setBackends(device string, tools []*mcp.Tool, info map[string]any) {
 	table := map[string]string{}
-	for _, t := range tools {
-		if b := mcpmux.ToolBackend(t); b != "" {
-			table[t.Name] = b
+	if trusted, _ := info["backend_meta"].(bool); trusted {
+		for _, t := range tools {
+			if b := mcpmux.ToolBackend(t); b != "" {
+				table[t.Name] = b
+			}
 		}
 	}
 	v.backendsMu.Lock()
@@ -359,6 +365,17 @@ func (v *view) setBackends(device string, tools []*mcp.Tool) {
 		return
 	}
 	v.toolBackends[device] = table
+}
+
+// unauthorized is the error for a refused call. When the refusal is because the
+// tool's backend could not be resolved, it says so: the usual cause is a target
+// Agent too old to report backends.
+func (v *view) unauthorized(device, tool, requested string) *toolerr.Error {
+	kv := []any{"scope", strings.Join(v.p.Scopes, " "), "tool", requested}
+	if !v.p.Local && !strings.Contains(tool, ".") && !builtin(tool) && v.backendOf(device, tool) == "" {
+		return toolerr.New("unauthorized", "scope 不允许此工具：无法确认该工具所属的后端，目标设备上的 Agent 需要升级", kv...)
+	}
+	return toolerr.New("unauthorized", "scope 不允许此工具", kv...)
 }
 
 // ConnContext returns an http.Server ConnContext hook for Gateway HTTP servers.
@@ -557,7 +574,7 @@ func (g *Gateway) newView(p Principal) *view {
 						v.waitReady(ctx, deviceName)
 					}
 					if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
-						return agent.Result(nil, toolerr.New("unauthorized", "scope 不允许此工具", "scope", strings.Join(v.p.Scopes, " "), "tool", req.Params.Name)), nil
+						return agent.Result(nil, v.unauthorized(deviceName, tool, req.Params.Name)), nil
 					}
 					devices, _ := g.snapshot()
 					d, exists := devices[deviceName]
@@ -709,7 +726,7 @@ func (v *view) refresh() {
 		if !exists || !peer.online || d.dead || d.peerID != peer.peer.ID || d.peerAddress != peer.peer.Address {
 			removed = append(removed, d.bridge)
 			delete(v.down, name)
-			v.setBackends(name, nil)
+			v.setBackends(name, nil, nil)
 		}
 	}
 	for name, job := range v.jobs {
@@ -870,7 +887,7 @@ func (v *view) refreshPeer(ctx context.Context, name string, job *refreshJob, d 
 			v.down[name] = d
 			if err == nil {
 				d.tools, d.info, d.updated, d.failedSince = tools, info, time.Now(), time.Time{}
-				v.setBackends(name, tools)
+				v.setBackends(name, tools, info)
 				if job.dirty {
 					// A change after Tools() must not become fresh when sys.info finishes later.
 					d.updated = time.Time{}
@@ -882,7 +899,7 @@ func (v *view) refreshPeer(ctx context.Context, name string, job *refreshJob, d 
 				}
 				if time.Since(d.failedSince) > toolsExpiry {
 					d.tools = nil
-					v.setBackends(name, nil)
+					v.setBackends(name, nil, nil)
 				}
 			}
 		}
@@ -1025,7 +1042,7 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 		return agent.Result(nil, delegate.RedelegateDeniedError()), nil
 	}
 	if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
-		return agent.Result(nil, toolerr.New("unauthorized", "scope 不允许此工具", "scope", strings.Join(v.p.Scopes, " "), "tool", r.Params.Name)), nil
+		return agent.Result(nil, v.unauthorized(deviceName, tool, r.Params.Name)), nil
 	}
 	v.mu.Lock()
 	d := v.down[deviceName]
