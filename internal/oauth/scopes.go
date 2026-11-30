@@ -77,11 +77,13 @@ func Allows(scopes []string, device, tool, backend string) bool {
 		}
 	default:
 		if backend == "" {
-			if strings.Contains(tool, ".") {
-				backend, _, _ = strings.Cut(tool, ".")
-			} else {
-				backend, _, _ = strings.Cut(tool, "_")
+			// The legacy "<backend>.<tool>" spelling names the backend exactly. An
+			// exposed "<backend>_<tool>" name may have a truncated prefix, so the
+			// caller must resolve the real backend and pass it in; with none, deny.
+			if !strings.Contains(tool, ".") {
+				return false
 			}
+			backend, _, _ = strings.Cut(tool, ".")
 		}
 		required = "backend:" + device + ":" + backend
 	}

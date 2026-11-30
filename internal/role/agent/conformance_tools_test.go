@@ -178,6 +178,9 @@ func Test_CTRSYS01_FieldsMatchContractAndConfiguration(t *testing.T) {
 	if info["path_sep"] != string(os.PathSeparator) || len(info["path_sep"].(string)) != 1 {
 		t.Errorf("path_sep = %q", info["path_sep"])
 	}
+	if info["backend_meta"] != true {
+		t.Errorf("sys.info must declare backend_meta so a Gateway trusts the backend recorded on each tool, got %v", info["backend_meta"])
+	}
 	wantShell, shellErr := pty.DefaultShell("auto")
 	shells, _ := info["shells"].([]any)
 	if shellErr != nil {

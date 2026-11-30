@@ -551,6 +551,15 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **兼容性**：`tools/list` 仅暴露合法新名称；`tools/call`、`tools_call`、`tools_search`、`agent.authz`、`agent.disabled_tools`、`gateway.pinned_tools` 与 `config.Parse` 对旧点号名称与 `/` 设备前缀保留调用侧/配置侧向后兼容（注意混合新旧节点时建议两端协同升级，或经新 Gateway 聚合与兼容重写）。
 - **验证状态**：待本次收尾全量检查与 CI 确认；Antigravity / Orca 真机 OAuth MCP 联调与 Windows/macOS 原生 CI 表现待 PR CI 与联调确认，标为「未验证」。
 
+## 2026-11-30 后端 scope 按真实后端名判定，不再从对外工具名反推（#239）
+
+- **问题**：`oauth.Allows` 默认分支用 `Cut(tool, "_")` 取后端名，但对外工具名超长时后端前缀会被截断并附哈希（`FormatExposedName`），完整后端名的 scope 因此失配，也可能和恰好叫截断名的另一个后端串用 scope。
+- **实现**：Agent 在每个后端工具的 `_meta["xmesh/backend"]` 记录真实后端名（`mcpmux.WithBackend`，覆盖后端自带的同名键）；Gateway 为每台设备维护「对外工具名 → 后端名」映射（`view.setBackends`，随目录刷新、过期、设备移除同步清理），`view.allowed` 查到真实后端名再交给 `oauth.Allows`。`oauth.Allows` 对下划线写法且后端未解析的工具拒绝（fail closed）；点号旧写法点号前就是后端名，行为不变。
+- **顺带修复**：`FormatExposedName` 在「后端名很长、工具名很短」时（如 45 字符后端加 `echo`）会切片越界 panic，现按工具名实际长度取。同时删除 Gateway 里解冲突残留的重复 `Delegated && isDelegateTool` 判断。
+- **信任边界**：旧 Agent 会原样透传后端自带的 `_meta`，后端可冒充别的后端名；因此 Agent 在 `sys_info` 里声明 `backend_meta: true`，Gateway 只信任声明了的 Agent 给出的后端名，其余按缺失处理并拒绝，拒绝提示写明需要升级 Agent。新 Agent 对后端工具无条件覆盖 `xmesh/backend`。
+- **兼容性**：旧 Agent 不声明 `backend_meta`，经新 Gateway 的 OAuth 受限客户端调用其后端工具会被拒绝，需要升级 Agent（本机 `Local` 主体不受 scope 限制）。
+- **验证状态**：`go vet` 与相关包单测通过；真机多节点联调未验证。
+
 ## 2026-11-27 委托禁止再委托硬性保证（#214）
 
 - **契约与符合性**：更新 [delegate.md](contracts/delegate.md)（`policy_denied` 新增 `delegate.redelegate_denied`，补齐硬性机制说明、防绕过威胁模型及 L1 残余边界，移除「一期不做」中的遗留条目）与 [conformance.md](conformance.md) 的 `CTR-DLG-06`。

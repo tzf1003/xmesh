@@ -19,6 +19,7 @@
   "authkey_readable": true,
   "warnings": [],
   "path_sep": "\\",
+  "backend_meta": true,
   "shells": ["pwsh"],
   "workspaces": [
     {"alias": "foo", "path": "C:\\Users\\x\\repos\\foo", "desc": "主项目 (Rust)"}
@@ -54,6 +55,7 @@
 | `authkey_readable` | `mesh.mode = tailnet` 时 `authkey_file` 当前是否可读；其他模式恒为 `false`。不返回 key 内容 |
 | `warnings` | 面向人的警告字符串数组，可为空：需要重启、热加载曾失败、`allow_dangerous` 已启用。调用方不得依赖具体措辞，机器判断用上面的布尔与计数字段 |
 | `path_sep` | 单字符 `\` 或 `/` |
+| `backend_meta` | 恒为 `true`，声明本 Agent 会在每个后端工具的 `_meta["xmesh/backend"]` 里写真实后端名，并覆盖后端自带的同名键。Gateway 只信任声明了它的 Agent 给出的值（[oauth-authz](oauth-authz.md)）；缺失或非 `true` 时按未知处理 |
 | `shells` | 该平台实际会选用的 shell 列表，第一项是 `auto` 的解析结果 |
 | `workspaces` | 与配置别名一一对应，`path` 已解析为绝对路径。解析失败的别名仍然列出，并带 `error` |
 | `backends[].state` | `stopped`、`running`、`crashed` 之一 |

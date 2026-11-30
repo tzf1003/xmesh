@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -80,7 +82,9 @@ func allocateBudget(pLen, tLen, avail int, sep string) (int, int) {
 		if pLen <= pMax {
 			return pLen, avail - pLen
 		}
-		return pMax, avail - pMax
+		// A short tool name must not be asked for more bytes than it has.
+		tKeep := min(tLen, avail-pMax)
+		return min(pLen, avail-tKeep), tKeep
 	}
 	half := avail / 2
 	switch {
@@ -127,4 +131,33 @@ func HasDevicePrefix(name string) bool {
 // "exec.run") to underscore-separated names ("exec_run").
 func CanonicalToolBase(name string) string {
 	return strings.ReplaceAll(name, ".", "_")
+}
+
+// MetaBackendKey is the _meta key an Agent sets on every backend tool it
+// exposes. It carries the real backend name, because the exposed name may be
+// truncated (FormatExposedName) and so cannot be reversed reliably.
+const MetaBackendKey = "xmesh/backend"
+
+// ToolBackend returns the backend name an Agent recorded on an exposed tool,
+// or "" when the tool is not a backend tool (or was exposed by an Agent that
+// does not record it).
+func ToolBackend(t *mcp.Tool) string {
+	if t == nil {
+		return ""
+	}
+	name, _ := t.Meta[MetaBackendKey].(string)
+	return name
+}
+
+// WithBackend returns a copy of tool whose _meta names its backend. Any value a
+// backend put under MetaBackendKey itself is overwritten.
+func WithBackend(tool *mcp.Tool, backend string) *mcp.Tool {
+	out := *tool
+	meta := make(mcp.Meta, len(tool.Meta)+1)
+	for k, v := range tool.Meta {
+		meta[k] = v
+	}
+	meta[MetaBackendKey] = backend
+	out.Meta = meta
+	return &out
 }
