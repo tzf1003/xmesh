@@ -1,6 +1,10 @@
 # agent-desktop 1.3.1 验收记录
 
-状态：**待验收（pending）**。由 `scripts/agent_desktop_upstream.py` 生成。人工验收通过之前，不要把 `1.3.1` 加入 `validation.validated_versions`。
+状态：**待验收（pending）**。由 `scripts/agent_desktop_upstream.py` 生成。验收由 CI 自动完成（`computer / agent-desktop`），不做人工验收。CI 通过后把 `1.3.1` 加入 `validation.validated_versions`，并在本文件写明依据（CI 作业与运行链接）。
+
+## 已验收版本
+
+`validation.validated_versions` 当前为 `1.0.2` 与 `1.2.0`。`1.0.2` 的依据是 `docs/validation/2026-12-02-agent-desktop-automated.md`（linux-x64 与 win32-x64 的 CI 自动验收）；`1.2.0` 的依据是 `docs/validation/2026-11-09-agent-desktop-1.2.0.md`（只在 darwin-arm64 上验收）。本文件只覆盖 1.3.1。
 
 ## 来源
 
