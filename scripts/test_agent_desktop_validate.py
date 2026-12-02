@@ -68,6 +68,30 @@ class MeasureWheelTest(unittest.TestCase):
             adv.measure_wheel(engine, (10, 10), engine.read)
 
 
+class WheelStepTest(unittest.TestCase):
+    """The 'wheel moves view' step passes only for the direction the contract records (#217)."""
+
+    def wheel(self, direction, start=0.0, offsets=(150.0, 0.0)):
+        return {
+            "positive_dy_moves_view": direction,
+            "start": start,
+            "samples": [{"dy": -15, "offset": offsets[0]}, {"dy": 15, "offset": offsets[1]}],
+        }
+
+    def test_recorded_direction_with_movement_passes(self):
+        self.assertEqual(adv.WHEEL_POSITIVE_DY, "up")
+        self.assertTrue(adv.wheel_moves_as_documented(self.wheel("up")))
+
+    def test_opposite_direction_fails_even_though_the_view_moved(self):
+        self.assertFalse(adv.wheel_moves_as_documented(self.wheel("down")))
+
+    def test_unclear_direction_fails(self):
+        self.assertFalse(adv.wheel_moves_as_documented(self.wheel("unclear", offsets=(0.0, 0.0))))
+
+    def test_recorded_direction_without_movement_fails(self):
+        self.assertFalse(adv.wheel_moves_as_documented(self.wheel("up", offsets=(0.0, 0.0))))
+
+
 FAILED = {"ok": False, "error": {"code": "ACTION_FAILED", "message": "refused"}}
 DENIED = {"ok": False, "error": {"code": "POLICY_DENIED", "message": "Target is not actionable"}}
 STALE = {"ok": False, "error": {"code": "STALE_REF", "message": "ref expired"}}
@@ -208,6 +232,65 @@ class WindowAreaTest(unittest.TestCase):
     def test_unlisted_or_failed_listing_is_zero(self):
         self.assertEqual(adv.window_area(Routes({"list-windows": FAILED}), {"id": "w-1"}), 0.0)
         self.assertEqual(adv.window_area(Routes({"list-windows": {"ok": True, "data": []}}), {"id": "w-1"}), 0.0)
+
+
+class ScriptedListing:
+    """list-windows answers from a fixed sequence; the last answer repeats. list-apps answers with apps."""
+
+    def __init__(self, *envelopes, apps=None):
+        self.envelopes = list(envelopes)
+        self.apps = apps or {"ok": True, "data": [{"name": "electron", "pid": 7}]}
+
+    def call(self, *args, timeout=240):
+        if args == ("list-apps",):
+            return self.apps
+        assert args == ("list-windows",), args
+        return self.envelopes.pop(0) if len(self.envelopes) > 1 else self.envelopes[0]
+
+
+class FakeProc:
+    def __init__(self, returncode=None):
+        self.returncode = returncode
+
+    def poll(self):
+        return self.returncode
+
+
+class FindWindowTest(unittest.TestCase):
+    def test_returns_the_window_whose_title_matches(self):
+        listing = ScriptedListing({"ok": True, "data": [
+            {"id": "w-1", "title": "other"}, {"id": "w-2", "title": "xmesh-ad-electron"}]})
+        self.assertEqual(adv.find_window(listing, "xmesh-ad-electron", timeout=5)["id"], "w-2")
+
+    def test_exited_fixture_fails_at_once_and_names_the_windows_it_saw(self):
+        listing = ScriptedListing({"ok": True, "data": [
+            {"id": "w-1", "title": "electron", "app_name": "electron", "pid": 7, "visible": False}]})
+        with self.assertRaises(adv.HarnessError) as raised:
+            adv.find_window(listing, "xmesh-ad-electron", timeout=120, proc=FakeProc(returncode=1))
+        message = str(raised.exception)
+        self.assertIn("exited with code 1", message)
+        self.assertIn("title='electron'", message)
+        self.assertIn("pid=7", message)
+
+    def test_timeout_reports_the_listing_error_when_the_engine_fails(self):
+        listing = ScriptedListing({"ok": False, "error": {"code": "ACTION_NOT_SUPPORTED"}})
+        with mock.patch.object(adv.time, "monotonic", side_effect=[0.0, 1000.0]):
+            with self.assertRaises(adv.HarnessError) as raised:
+                adv.find_window(listing, "xmesh-ad-electron", timeout=5, proc=FakeProc(returncode=None))
+        self.assertIn("not found", str(raised.exception))
+        self.assertIn("ACTION_NOT_SUPPORTED", str(raised.exception))
+        self.assertIn("fixture running", str(raised.exception))
+        self.assertIn('"name": "electron"', str(raised.exception))
+        self.assertIn("ACTION_NOT_SUPPORTED", str(raised.exception))
+
+
+class ElectronFlagsTest(unittest.TestCase):
+    def test_linux_turns_on_renderer_accessibility(self):
+        self.assertEqual(adv.electron_flags("linux"),
+                         ["--no-sandbox", "--disable-gpu", "--force-renderer-accessibility"])
+
+    def test_windows_keeps_the_flags_it_passed_with(self):
+        self.assertEqual(adv.electron_flags("win32"), ["--no-sandbox", "--disable-gpu"])
 
 
 class FakeNotepad:

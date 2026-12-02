@@ -35,6 +35,11 @@ FIXTURES = HERE / "agent_desktop_fixtures"
 MANIFEST = REPO / "internal/computer/adengine/manifest.json"
 PLATFORM_KEYS = {"linux": "linux-x64", "win32": "win32-x64"}
 WHEEL_DY = 15
+# Measured on linux-x64 (X11) and win32-x64 in CI on 2026-12-02: a positive dy scrolls the view up and a
+# negative dy scrolls it down, which is what the engine's --dy help says. The step fails on any other result,
+# so a change in upstream behaviour shows up as a red run. Change this only together with
+# docs/contracts/computer.md, after measuring again.
+WHEEL_POSITIVE_DY = "up"
 TEXT = "agent-desktop"
 EDITABLE_ROLES = ("document", "edit", "textfield", "textarea", "text")  # most specific first
 CHUNK = 1 << 20
@@ -129,21 +134,42 @@ def wait_for(predicate, timeout, interval=0.3):
     return True
 
 
-def find_window(engine, needle, timeout):
+def describe_windows(windows):
+    return "; ".join(
+        f"app={window.get('app_name')!r} title={window.get('title')!r} pid={window.get('pid')} "
+        f"visible={window.get('visible')}"
+        for window in windows
+    ) or "none"
+
+
+def find_window(engine, needle, timeout, proc=None):
+    """Poll list-windows until a title contains needle. Stops early if the fixture process exits."""
     deadline = time.monotonic() + timeout
     last = None
     while True:
         envelope = engine.call("list-windows")
         if ok(envelope):
-            for window in envelope.get("data") or []:
+            windows = envelope.get("data") or []
+            for window in windows:
                 if needle in (window.get("title") or ""):
                     return window
-            last = f"no window title contains {needle!r}"
+            last = f"no window title contains {needle!r}; listed: {describe_windows(windows)}"
         else:
             last = envelope.get("error")
+        if proc is not None and proc.poll() is not None:
+            raise HarnessError(f"fixture exited with code {proc.returncode} before its window appeared; last: {last}")
         if time.monotonic() > deadline:
-            raise HarnessError(f"window {needle!r} not found: {last}")
+            state = "unknown" if proc is None else ("running" if proc.poll() is None else "exited")
+            raise HarnessError(f"window {needle!r} not found: {last}; fixture {state}; apps: {describe_apps(engine)}")
         time.sleep(1)
+
+
+def describe_apps(engine):
+    """Which applications the accessibility bus knows about. An app listed with no windows points at the
+    toolkit's accessibility setup rather than at the window lookup."""
+    envelope = engine.call("list-apps")
+    payload = envelope.get("data") if ok(envelope) else envelope.get("error")
+    return json.dumps(payload, ensure_ascii=False)[:1000]
 
 
 def snapshot_with_retry(engine, window_id, attempts, saved_to):
@@ -286,6 +312,13 @@ def measure_wheel(engine, point, read_scroll):
     return {"positive_dy_moves_view": direction, "start": top, "samples": samples}
 
 
+def wheel_moves_as_documented(wheel):
+    """The view moved, and in the direction WHEEL_POSITIVE_DY records for a positive dy."""
+    return wheel["positive_dy_moves_view"] == WHEEL_POSITIVE_DY and any(
+        sample["offset"] != wheel["start"] for sample in wheel["samples"]
+    )
+
+
 def wheel_point(engine, window):
     """Centre of the scroll target. A full snapshot is needed because -i drops it; falls back to the window centre."""
     envelope = engine.call("snapshot", "--window-id", window["id"], "--include-bounds", "--timeout-ms", "30000")
@@ -355,8 +388,7 @@ def exercise(engine, window, state_path, report, attempts, artifacts):
     step("hover scroll target", ok(primed), error=primed.get("error"))
     wheel = measure_wheel(engine, point, lambda: read_state(state_path).get("scroll", 0))
     report["wheel"] = dict(wheel, point=list(point), point_source=point_source)
-    step("wheel moves view", wheel["positive_dy_moves_view"] in ("up", "down") and any(
-        sample["offset"] != wheel["start"] for sample in wheel["samples"]), **wheel)
+    step("wheel moves view", wheel_moves_as_documented(wheel), **wheel)
 
 
 def launch_command(kind, args):
@@ -366,10 +398,21 @@ def launch_command(kind, args):
         return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA",
                 "-File", str(FIXTURES / "winforms_fixture.ps1")]
     if kind == "electron":
-        return [args.electron, str(FIXTURES / "electron"), "--no-sandbox", "--disable-gpu"]
+        return [args.electron, str(FIXTURES / "electron"), *electron_flags(sys.platform)]
     if kind == "notepad":
         return ["notepad.exe"]
     raise HarnessError(f"unknown fixture {kind!r}")
+
+
+def electron_flags(platform):
+    """Chromium switches for the Electron fixture. On Linux, the CI run of 2026-12-02 (PR #245 at 5a37e91)
+    saw the app start and render but never list its window, which is the engine troubleshooting table's
+    "bus entry but no windows" case; that table names --force-renderer-accessibility as the fix. Windows
+    exposed the window without it and passed, so the switch is passed on Linux only."""
+    flags = ["--no-sandbox", "--disable-gpu"]
+    if platform.startswith("linux"):
+        flags.append("--force-renderer-accessibility")
+    return flags
 
 
 def stop(proc):
@@ -402,7 +445,7 @@ def run_app(kind, needle, engine, args, workdir):
         start_new_session=sys.platform != "win32",
     )
     try:
-        window = find_window(engine, needle, timeout=120)
+        window = find_window(engine, needle, timeout=120, proc=None if kind == "notepad" else proc)
         report["window"] = {"title": window.get("title"), "bounds": window.get("bounds")}
         exercise(engine, window, state_path, report, attempts=4 if kind == "notepad" else 2, artifacts=artifacts)
         report["ok"] = True
