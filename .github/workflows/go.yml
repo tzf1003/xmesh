@@ -118,6 +118,11 @@ jobs:
         env:
           XMESH_TEST_CLAUDE_CODE_BIN: ${{ runner.temp }}/claude-code/node_modules/.bin/claude
         run: go test -race ./internal/delegate -run '^Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession$' -count=1 -timeout=300s -v
+      - name: Browser login follows the loopback callback
+        if: runner.os == 'Linux'
+        env:
+          XMESH_TEST_BROWSER: google-chrome
+        run: go test -race ./internal/oauth -run '^Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin$' -count=1 -timeout=300s -v
       - run: go vet ./...
       - name: 1 GiB file transfer roundtrip
         if: needs.contracts.outputs.extended == 'true'
