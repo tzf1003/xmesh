@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { getApi } from "../../api";
 import { Banner, Confirm, Dialog, Empty, Field, ResourceView } from "../../components";
 import { useResource } from "../../hooks";
@@ -17,6 +17,8 @@ export function MeshPolicyPublish({ ctx, status, reloadStatus, draft, statusLabe
   const [plan, setPlan] = useState<MeshPlanResult>();
   const [error, setError] = useState<ActionError>();
   const [busy, setBusy] = useState(false);
+  // Disabled while a preview is in flight, so it loses focus; the plan dialog returns focus here.
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => { setPlan(undefined); }, [draft.text, draft.base?.version]);
   const blocked = busy || draft.busy || draft.error !== undefined;
 
@@ -48,14 +50,14 @@ export function MeshPolicyPublish({ ctx, status, reloadStatus, draft, statusLabe
         {statusLabel}
         <div class="row module-policy-actions">
           {children}
-          <button type="button" class="btn primary" disabled={blocked || !draft.dirty} onClick={() => void preview()} data-testid="mesh-draft-preview">{t(status.capabilities.policyWrite ? "mesh.draft.apply" : "mesh.draft.preview")}</button>
+          <button ref={trigger} type="button" class="btn primary" disabled={blocked || !draft.dirty} onClick={() => void preview()} data-testid="mesh-draft-preview">{t(status.capabilities.policyWrite ? "mesh.draft.apply" : "mesh.draft.preview")}</button>
         </div>
       </div>
       {draft.busy && <p role="status">{t("common.loading")}</p>}
       {draft.error && <MeshError error={draft.error} toast={ctx.toast} />}
       {error && <MeshError error={error.code === "conflict" ? { ...error, message: t("mesh.draft.conflict") } : error} toast={ctx.toast} />}
     </section>
-    {plan && <div class="module-policy-preview"><Dialog title={t("mesh.draft.preview")} testid="mesh-policy-plan" onClose={() => { if (!busy) setPlan(undefined); }}>
+    {plan && <div class="module-policy-preview"><Dialog title={t("mesh.draft.preview")} testid="mesh-policy-plan" returnFocus={trigger} onClose={() => { if (!busy) setPlan(undefined); }}>
       <div class="module-policy-preview-body">
         <PlanView plan={plan.plan} />
         {plan.plan.writable && <p class="hint">{t("mesh.draft.saveHint")}</p>}
