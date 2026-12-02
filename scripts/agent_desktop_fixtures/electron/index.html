@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>xmesh-ad-electron</title>
+<style>
+  body { font-family: sans-serif; margin: 8px; }
+  #scroll { height: 300px; overflow: auto; border: 1px solid #888; margin-top: 8px; }
+  #scroll div { height: 30px; line-height: 30px; }
+</style>
+</head>
+<body>
+<input id="text" type="text" aria-label="Text target">
+<button id="click" type="button">Click target</button>
+<div id="scroll" aria-label="Scroll target"></div>
+<script>
+  const fs = require("fs");
+  const statePath = process.env.XMESH_AD_STATE;
+  const state = { clicks: 0, text: "", scroll: 0 };
+  function writeState() {
+    const tmp = statePath + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(state));
+    fs.renameSync(tmp, statePath);
+  }
+  const scroll = document.getElementById("scroll");
+  for (let i = 0; i < 100; i++) {
+    const row = document.createElement("div");
+    row.textContent = "row-" + String(i).padStart(3, "0");
+    scroll.appendChild(row);
+  }
+  document.getElementById("text").addEventListener("input", (event) => {
+    state.text = event.target.value;
+    writeState();
+  });
+  document.getElementById("click").addEventListener("click", () => {
+    state.clicks += 1;
+    writeState();
+  });
+  scroll.addEventListener("scroll", () => {
+    state.scroll = scroll.scrollTop;
+    writeState();
+  });
+  writeState();
+</script>
+</body>
+</html>

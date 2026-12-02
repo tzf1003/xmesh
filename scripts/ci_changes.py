@@ -100,7 +100,8 @@ def select(paths, full=False):
                    "scripts/oauth_client.py", "ui/src/main/*", "ui/src/shared/*",
                    "ui/scripts/*computer*", "ui/scripts/test-native-desktop.mjs",
                    "ui/scripts/build-*.mjs", "ui/package*.json", "ui/tsconfig*",
-                   "ui/electron.vite.config.*"):
+                   "ui/electron.vite.config.*", "scripts/agent_desktop_*.py",
+                   "scripts/agent_desktop_fixtures/*", "internal/computer/adengine/manifest.json"):
             selected["computer"] = True
     return selected
 

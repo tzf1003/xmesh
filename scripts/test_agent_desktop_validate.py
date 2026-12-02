@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Unit tests for the decision logic in agent_desktop_validate.py (no engine, no display)."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import agent_desktop_validate as adv  # noqa: E402
+
+
+class FakeWheel:
+    """Stands in for the engine. A scroll moves the offset by 10 per step, clamped to [0, 1000].
+
+    direction 'up': positive dy scrolls toward the top (the measured Linux/X11 behaviour).
+    direction 'down': positive dy scrolls toward the bottom.
+    direction 'none': the wheel does nothing.
+    """
+
+    def __init__(self, direction, fail=False):
+        self.direction = direction
+        self.fail = fail
+        self.offset = 0.0
+        self.calls = []
+
+    def call(self, *args, timeout=240):
+        self.calls.append(args)
+        if self.fail:
+            return {"ok": False, "error": {"code": "ACTION_NOT_SUPPORTED", "message": "no pointer"}}
+        dy = int(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--dy=")))
+        sign = {"up": -1, "down": 1, "none": 0}[self.direction]
+        self.offset = min(1000.0, max(0.0, self.offset + sign * dy * 10))
+        return {"ok": True}
+
+    def read(self):
+        return self.offset
+
+
+class MeasureWheelTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(adv, "settled", lambda read: read())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_positive_dy_moving_toward_top_is_up(self):
+        engine = FakeWheel("up")
+        result = adv.measure_wheel(engine, (10, 10), engine.read)
+        self.assertEqual(result["positive_dy_moves_view"], "up")
+        self.assertEqual([sample["dy"] for sample in result["samples"]], [-15, 15])
+
+    def test_positive_dy_moving_toward_bottom_is_down(self):
+        engine = FakeWheel("down")
+        result = adv.measure_wheel(engine, (10, 10), engine.read)
+        self.assertEqual(result["positive_dy_moves_view"], "down")
+
+    def test_no_movement_is_unclear(self):
+        engine = FakeWheel("none")
+        result = adv.measure_wheel(engine, (10, 10), engine.read)
+        self.assertEqual(result["positive_dy_moves_view"], "unclear")
+
+    def test_wheel_failure_raises(self):
+        engine = FakeWheel("up", fail=True)
+        with self.assertRaises(adv.HarnessError):
+            adv.measure_wheel(engine, (10, 10), engine.read)
+
+
+class TypeFallbackTest(unittest.TestCase):
+    WINDOW = {"id": "w-1"}
+
+    class Engine:
+        """Answers the semantic `type` with `semantic`; every other command succeeds."""
+
+        def __init__(self, semantic, focus_ok=True):
+            self.semantic = semantic
+            self.focus_ok = focus_ok
+            self.calls = []
+
+        def call(self, *args, timeout=240):
+            self.calls.append(args)
+            if args[0] == "focus-window":
+                return {"ok": True} if self.focus_ok else {"ok": False, "error": {"code": "ACTION_FAILED"}}
+            if args[0] == "type" and "--headed" not in args:
+                return self.semantic
+            return {"ok": True}
+
+    def test_semantic_success_does_not_use_focus(self):
+        engine = self.Engine({"ok": True})
+        _, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+        self.assertEqual(mode, "semantic")
+        self.assertFalse(any(call[0] in ("focus-window", "type") and "--headed" in call for call in engine.calls))
+
+    def test_policy_denied_focuses_the_window_then_types_headed(self):
+        denied = {"ok": False, "error": {"code": "POLICY_DENIED", "message": "Target is not actionable"}}
+        engine = self.Engine(denied)
+        envelope, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+        self.assertEqual(mode, "headed_focus")
+        self.assertTrue(envelope["ok"])
+        order = [call[0] for call in engine.calls]
+        self.assertEqual(order, ["type", "focus-window", "type"])
+
+    def test_failed_focus_is_reported_instead_of_typing(self):
+        denied = {"ok": False, "error": {"code": "POLICY_DENIED", "message": "Target is not actionable"}}
+        engine = self.Engine(denied, focus_ok=False)
+        envelope, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+        self.assertEqual(mode, "headed_focus")
+        self.assertFalse(envelope["ok"])
+        self.assertFalse(any(call[0] == "type" and "--headed" in call for call in engine.calls))
+
+    def test_other_errors_are_not_retried_with_focus(self):
+        stale = {"ok": False, "error": {"code": "STALE_REF", "message": "ref expired"}}
+        engine = self.Engine(stale)
+        envelope, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+        self.assertEqual(mode, "semantic")
+        self.assertEqual(envelope["error"]["code"], "STALE_REF")
+
+
+class FindEditableTest(unittest.TestCase):
+    def test_document_area_beats_a_text_label_with_a_ref(self):
+        tree = {"role": "window", "children": [
+            {"role": "text", "name": "Status", "ref_id": "@s1:e2"},
+            {"role": "document", "name": "Text Editor", "ref_id": "@s1:e5"},
+        ]}
+        self.assertEqual(adv.find_editable(tree)["ref_id"], "@s1:e5")
+
+    def test_no_editable_element_returns_none(self):
+        self.assertIsNone(adv.find_editable({"role": "button", "ref_id": "@s1:e1"}))
+
+
+class TreeHelpersTest(unittest.TestCase):
+    TREE = {
+        "role": "window",
+        "children": [
+            {"role": "text", "name": "Scroll target"},
+            {"role": "group", "name": "Scroll target", "ref_id": "@s1:e7", "bounds": {"x": 0, "y": 0, "width": 4, "height": 2}},
+        ],
+    }
+
+    def test_find_node_skips_nodes_without_a_ref_by_default(self):
+        self.assertEqual(adv.find_node(self.TREE, "Scroll target")["ref_id"], "@s1:e7")
+
+    def test_find_node_without_ref_requirement_returns_first_match(self):
+        self.assertEqual(adv.find_node(self.TREE, "Scroll target", need_ref=False)["role"], "text")
+
+    def test_center_of_accepts_dict_and_list_bounds(self):
+        self.assertEqual(adv.center_of({"x": 480.0, "y": 260.0, "width": 640.0, "height": 480.0}), (800, 500))
+        self.assertEqual(adv.center_of([10, 20, 100, 50]), (60, 45))
+
+    def test_center_of_rejects_empty_or_missing_bounds(self):
+        self.assertIsNone(adv.center_of({"x": 0, "y": 0, "width": 0, "height": 10}))
+        self.assertIsNone(adv.center_of(None))
+
+
+if __name__ == "__main__":
+    unittest.main()
