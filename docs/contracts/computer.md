@@ -120,10 +120,10 @@ ref_read 的 op 与 property：get 读取 text、title、role、bounds、states�
 
 ### agent-desktop 命令映射与暴露
 
-映射清单 `internal/computer/agentdesktop_catalog.json` 是 agent-desktop 命令表（1.0.2 README，60 个命令名）到 xmesh 工具的唯一来源。每条记录给出映射的工具（`tool`）、ref 操作（`op`）和风险类别（observe、pointer、keyboard、text、clipboard、app_control、system）。`table_version` 标明该表对应的上游版本；升级上游时必须重新核对本表。
+映射清单 `internal/computer/agentdesktop_catalog.json` 是 agent-desktop 命令表（`table_version` 所示版本的 README Commands 表）到 xmesh 工具的唯一来源。每条记录给出映射的工具（`tool`）、ref 操作（`op`）和风险类别（observe、pointer、keyboard、text、clipboard、app_control、system）。`table_version` 标明该表对应的上游版本；升级上游时必须重新核对本表。
 
 - **默认拒绝**：没有 `tool` 的命令属于未映射。适配器在调用 CLI 之前拒绝运行这类命令，不会产生任何输入；未映射命令同时列在 `computer_info` 的 `unmapped_commands` 中，只供审阅，不进入 MCP 或云端。上游新增的命令必须先映射、实现并通过审阅，才会出现为工具。
-- **当前映射**：27 个命令。`permissions`、`list-displays` 属于 `computer_info`；`screenshot` 属于 `computer_observe`；`snapshot` 属于 `computer_snapshot`；`mouse-move`、`mouse-click`、`mouse-wheel`、`drag`、`press` 属于 `computer_act`；14 个元素命令属于 `computer_ref_act`，`get`、`is` 属于 `computer_ref_read`；`list-apps`、`list-windows` 属于 `computer_list_apps`、`computer_list_windows`，只读，返回上游数据原样，名称来自其他应用，视为不可信，且只在引擎上报 `engine:agent-desktop` 时列出。其余 33 个未映射，包括 `find`（输出样本尚未在真机核对）、剪贴板、应用与窗口控制、通知、`batch` 等。clipboard、app_control、system 类在映射时应默认关闭。
+- **当前映射**：27 个命令。`permissions`、`list-displays` 属于 `computer_info`；`screenshot` 属于 `computer_observe`；`snapshot` 属于 `computer_snapshot`；`mouse-move`、`mouse-click`、`mouse-wheel`、`drag`、`press` 属于 `computer_act`；14 个元素命令属于 `computer_ref_act`，`get`、`is` 属于 `computer_ref_read`；`list-apps`、`list-windows` 属于 `computer_list_apps`、`computer_list_windows`，只读，返回上游数据原样，名称来自其他应用，视为不可信，且只在引擎上报 `engine:agent-desktop` 时列出。其余命令未映射，包括 `find`（输出样本尚未在真机核对）、剪贴板、应用与窗口控制、通知、`batch`、`sandbox`（1.3.1 新增）等。clipboard、app_control、system 类在映射时应默认关闭。
 - **能力过滤**：`tool_requires` 声明工具所需的引擎能力，`computer_snapshot`、`computer_ref_read` 与 `computer_ref_act` 需要 `refs`。Agent 按引擎最近一次上报的能力决定 tools/list：能力集合变化（例如切换引擎或授予权限）时重建所有已打开视图，工具随之出现或消失，无需重启。在收到第一次上报前，工具全部列出，调用仍在运行时检查。原生引擎不报告 `refs`，因此 tools/list 不再列出必然失败的 snapshot、ref_read 与 ref_act。
 - **云端暴露**：工具由 Agent 注册，Gateway 的 unified 列表只列出 `gateway.listed_groups` 中的组，默认为 fs、exec、pty、sys，computer 不在其中。管理员可把 `computer` 加入 `listed_groups`，或用 `pinned_tools` 逐个固定工具。`tools_call` 始终可达，授权在每次调用时检查。版本门控（只有通过验收的 agent-desktop 版本才上报 `engine:agent-desktop`）由引擎清单决定，本映射不另行判定版本。
 

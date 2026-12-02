@@ -14,9 +14,10 @@ Run daily by .github/workflows/agent-desktop-upstream.yml. For the npm dist-tag
 4. rewrites only version, tarball, platforms and validation.record in the
    manifest, and writes a pending validation record for the new version.
 
-It never adds a version to validation.validated_versions. People do that after
-acceptance testing. The daily run does not reopen a proposal that was closed; name
-the version by hand to propose it again.
+It never adds a version to validation.validated_versions. A version is added in a
+pull request once the computer / agent-desktop CI acceptance job has passed for it.
+The daily run does not reopen a proposal that was closed; name the version by hand
+to propose it again.
 """
 
 import argparse
@@ -318,7 +319,7 @@ def render_record(target, pinned, platforms, unmapped):
         f"# agent-desktop {target.version} 验收记录",
         "",
         "状态：**待验收（pending）**。由 `scripts/agent_desktop_upstream.py` 生成。"
-        f"人工验收通过之前，不要把 `{target.version}` 加入 `validation.validated_versions`。",
+        f"`computer / agent-desktop` 自动验收通过之前，不要把 `{target.version}` 加入 `validation.validated_versions`。",
         "",
         "## 来源",
         "",
@@ -354,11 +355,9 @@ def render_record(target, pinned, platforms, unmapped):
         "",
         "## 验收清单",
         "",
-        "- [ ] macOS arm64 与 x64：P0 矩阵（snapshot、ref_act、中文输入、拖拽），核对 ref 的 stale 语义",
-        "- [ ] macOS：替换二进制后，辅助功能与屏幕录制授权是否需要重新授予",
-        "- [ ] Windows：P0 矩阵，确认 Notepad 快照超时是否复现",
-        "- [ ] Linux：参数语义与映射清单一致",
+        "- [ ] `computer / agent-desktop` 自动验收通过，记录运行链接（当前 CI 覆盖 Ubuntu 与 Windows）",
         "- [ ] 对照上游变更（README、发布说明）；新命令保持未映射、不暴露",
+        "- [ ] 未被 CI 覆盖的项（如 macOS、Wayland）写为已知限制，不做人工验收",
         "- [ ] 验收结论与证据补在本文件；通过后再把版本加入 `validation.validated_versions`",
     ]
     return "\n".join(lines) + "\n"

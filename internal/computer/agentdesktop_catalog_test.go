@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// adReadmeCommands is the Commands table of the agent-desktop 1.0.2 README: 60 command names. The catalog
+// adReadmeCommands is the Commands table of the agent-desktop 1.3.1 README: 61 command names. The catalog
 // must list each of them exactly once, so a command missing from the table cannot slip past review.
 var adReadmeCommands = strings.Fields(`
 	snapshot find get is screenshot list-surfaces
@@ -19,6 +19,7 @@ var adReadmeCommands = strings.Fields(`
 	clipboard-get clipboard-set clipboard-clear
 	wait
 	session trace cursor-overlay
+	sandbox
 	status permissions version batch skills`)
 
 // adAdapterMapping is what the adapter invokes today: upstream command to xmesh tool.
@@ -47,8 +48,8 @@ var adRefOps = map[string]string{
 var adRefReadOps = map[string]string{"get": "get", "is": "is"}
 
 func TestCatalogListsEveryCommandOfTheUpstreamTableOnce(t *testing.T) {
-	if len(adReadmeCommands) != 60 {
-		t.Fatalf("the reference table has %d names, want 60", len(adReadmeCommands))
+	if len(adReadmeCommands) != 61 {
+		t.Fatalf("the reference table has %d names, want 61", len(adReadmeCommands))
 	}
 	names := make([]string, 0, len(adCatalogTable.Commands))
 	for _, cmd := range adCatalogTable.Commands {
@@ -93,8 +94,8 @@ func TestMappingsAreTheCallsTheAdapterMakes(t *testing.T) {
 			t.Fatalf("unexpected mapped op %q", op)
 		}
 	}
-	if want := len(adAdapterMapping) + len(adRefOps) + len(adRefReadOps); len(adCatalogTable.Commands) != 60 || countMapped() != want {
-		t.Fatalf("mapped commands = %d, want %d of 60", countMapped(), want)
+	if want := len(adAdapterMapping) + len(adRefOps) + len(adRefReadOps); len(adCatalogTable.Commands) != len(adReadmeCommands) || countMapped() != want {
+		t.Fatalf("mapped commands = %d, want %d of %d", countMapped(), want, len(adReadmeCommands))
 	}
 }
 
@@ -110,8 +111,8 @@ func countMapped() int {
 
 func TestUnmappedCommandsAreExactlyTheRest(t *testing.T) {
 	got := adCatalogTable.unmapped()
-	if len(got) != 60-countMapped() {
-		t.Fatalf("unmapped %d, want %d", len(got), 60-countMapped())
+	if len(got) != len(adReadmeCommands)-countMapped() {
+		t.Fatalf("unmapped %d, want %d", len(got), len(adReadmeCommands)-countMapped())
 	}
 	if !slices.IsSorted(got) {
 		t.Fatalf("unmapped is not sorted: %v", got)
@@ -194,7 +195,7 @@ func TestInfoReportsTheUnmappedCommandsOfTheCatalog(t *testing.T) {
 	if !slices.Equal(info.UnmappedCommands, adCatalogTable.unmapped()) {
 		t.Fatalf("unmapped_commands = %v", info.UnmappedCommands)
 	}
-	if len(info.UnmappedCommands) != 33 || !slices.Contains(info.UnmappedCommands, "find") || slices.Contains(info.UnmappedCommands, "mouse-click") {
+	if !slices.Contains(info.UnmappedCommands, "find") || !slices.Contains(info.UnmappedCommands, "sandbox") || slices.Contains(info.UnmappedCommands, "mouse-click") {
 		t.Fatalf("unmapped_commands = %v", info.UnmappedCommands)
 	}
 }
