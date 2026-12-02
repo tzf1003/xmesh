@@ -1,0 +1,6 @@
+{
+  "name": "xmesh-ad-electron-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "main": "main.js"
+}

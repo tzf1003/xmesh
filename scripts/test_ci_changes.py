@@ -69,6 +69,14 @@ class CIChanges(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(all(select([path])[s] for s in SUITES))
 
+    def test_agent_desktop_validation_inputs_run_computer_suite(self):
+        for path in ["scripts/agent_desktop_validate.py", "scripts/agent_desktop_upstream.py",
+                     "scripts/agent_desktop_fixtures/gtk_fixture.py",
+                     "scripts/agent_desktop_fixtures/linux-session.sh",
+                     "internal/computer/adengine/manifest.json"]:
+            with self.subTest(path=path):
+                self.assertTrue(select([path])["computer"])
+
     def test_tag_manual_and_schedule_always_run_full(self):
         for env in [{"GITHUB_REF": "refs/tags/v1.2.3", "GITHUB_EVENT_NAME": "push"},
                     {"GITHUB_EVENT_NAME": "workflow_dispatch"}, {"GITHUB_EVENT_NAME": "schedule"}]:

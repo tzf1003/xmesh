@@ -4,7 +4,7 @@
 设备：Mac（macOS 27.2，arm64，平台键 `darwin-arm64`）。测试对象是 agent-desktop 1.2.0，安装在测试目录 `xmesh-ad-test/1.2.0` 下。
 测试窗口：Finder 窗口 `xmesh-ad-test`。所有动作只针对该窗口或窗口内的元素。
 固定版本：未改动，仍为 1.0.2。通过后只把 1.2.0 加入 `validation.validated_versions`，`validated_platforms` 保持 `["darwin-arm64"]`。
-1.0.2 的安装与 CLI 版本验收仍见 `docs/validation/2026-11-01-agent-browser-desktop-p0.md`。本记录覆盖 1.2.0 的动作验收，并作为 `validation.record` 指向的记录。
+1.0.2 的安装与 CLI 版本验收仍见 `docs/validation/2026-11-01-agent-browser-desktop-p0.md`。本记录覆盖 1.2.0 在 darwin-arm64 上的动作验收。自 2026-12-02 起，`validation.record` 指向 `docs/validation/2026-12-02-agent-desktop-automated.md`（linux-x64 与 win32-x64 上 1.0.2 的自动化验收）。
 
 ## 结论
 
@@ -82,5 +82,5 @@ Mac（darwin-arm64）上的动作验收计划已全部完成，结论为通过�
 本次验收计划的物理动作项都已完成。以下内容仍待确认，或不在本次范围内：
 
 - 滚轮方向未验证：需要在没有反向滚动插件的 Mac 上，对列表做 `--dy=15` 与 `--dy=-15` 的检查。结果决定 xmesh 契约“正值向右或向下”是否成立，也决定是否需要反馈上游。
-- Windows 与 Linux 没有测试。`validated_platforms` 只保留 `darwin-arm64`。
+- Windows 与 Linux 的 1.0.2 动作验收见 `docs/validation/2026-12-02-agent-desktop-automated.md`。1.2.0 尚未在这两个平台上验收。
 - 固定版本仍为 1.0.2。升级固定版本需要另外的 PR。
