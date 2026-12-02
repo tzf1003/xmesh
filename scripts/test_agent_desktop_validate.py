@@ -67,54 +67,97 @@ class MeasureWheelTest(unittest.TestCase):
             adv.measure_wheel(engine, (10, 10), engine.read)
 
 
-class TypeFallbackTest(unittest.TestCase):
+FAILED = {"ok": False, "error": {"code": "ACTION_FAILED", "message": "refused"}}
+DENIED = {"ok": False, "error": {"code": "POLICY_DENIED", "message": "Target is not actionable"}}
+STALE = {"ok": False, "error": {"code": "STALE_REF", "message": "ref expired"}}
+GOOD = {"ok": True}
+
+
+class Routes:
+    """Scripted engine. Each call is recorded as its command name, plus ' --headed' for physical delivery.
+    Commands without a scripted answer succeed."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.keys = []
+
+    def call(self, *args, timeout=240):
+        key = args[0] + (" --headed" if "--headed" in args else "")
+        self.keys.append(key)
+        return self.answers.get(key, GOOD)
+
+
+class TypeRouteTest(unittest.TestCase):
     WINDOW = {"id": "w-1"}
 
-    class Engine:
-        """Answers the semantic `type` with `semantic`; every other command succeeds."""
+    def run_type(self, answers):
+        engine = Routes(answers)
+        envelope, mode, trail = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+        return envelope, mode, trail, engine.keys
 
-        def __init__(self, semantic, focus_ok=True):
-            self.semantic = semantic
-            self.focus_ok = focus_ok
-            self.calls = []
-
-        def call(self, *args, timeout=240):
-            self.calls.append(args)
-            if args[0] == "focus-window":
-                return {"ok": True} if self.focus_ok else {"ok": False, "error": {"code": "ACTION_FAILED"}}
-            if args[0] == "type" and "--headed" not in args:
-                return self.semantic
-            return {"ok": True}
-
-    def test_semantic_success_does_not_use_focus(self):
-        engine = self.Engine({"ok": True})
-        _, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
-        self.assertEqual(mode, "semantic")
-        self.assertFalse(any(call[0] in ("focus-window", "type") and "--headed" in call for call in engine.calls))
-
-    def test_policy_denied_focuses_the_window_then_types_headed(self):
-        denied = {"ok": False, "error": {"code": "POLICY_DENIED", "message": "Target is not actionable"}}
-        engine = self.Engine(denied)
-        envelope, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
-        self.assertEqual(mode, "headed_focus")
+    def test_semantic_success_never_uses_focus_or_physical_input(self):
+        envelope, mode, trail, keys = self.run_type({})
         self.assertTrue(envelope["ok"])
-        order = [call[0] for call in engine.calls]
-        self.assertEqual(order, ["type", "focus-window", "type"])
+        self.assertEqual(mode, "semantic")
+        self.assertEqual(keys, ["type"])
+        self.assertEqual(trail, [("type", "ok")])
 
-    def test_failed_focus_is_reported_instead_of_typing(self):
-        denied = {"ok": False, "error": {"code": "POLICY_DENIED", "message": "Target is not actionable"}}
-        engine = self.Engine(denied, focus_ok=False)
-        envelope, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+    def test_denied_then_front_and_physical_typing_even_if_element_focus_is_refused(self):
+        # Electron refuses SetFocus on the field but still takes physical keys once the window is fronted.
+        envelope, mode, trail, keys = self.run_type({"type": DENIED, "focus": DENIED})
+        self.assertTrue(envelope["ok"])
         self.assertEqual(mode, "headed_focus")
-        self.assertFalse(envelope["ok"])
-        self.assertFalse(any(call[0] == "type" and "--headed" in call for call in engine.calls))
+        self.assertEqual(keys, ["type", "focus-window", "focus", "type --headed"])
+        self.assertIn(("focus", "POLICY_DENIED"), trail)
 
-    def test_other_errors_are_not_retried_with_focus(self):
-        stale = {"ok": False, "error": {"code": "STALE_REF", "message": "ref expired"}}
-        engine = self.Engine(stale)
-        envelope, mode = adv.type_text(engine, self.WINDOW, "@s1:e4", "agent-desktop")
+    def test_failed_window_focus_never_sends_physical_input(self):
+        envelope, mode, _, keys = self.run_type({"type": DENIED, "focus-window": FAILED})
+        self.assertEqual(mode, "set_value")
+        self.assertTrue(envelope["ok"])
+        self.assertEqual(keys, ["type", "focus-window", "set-value"])
+
+    def test_refused_physical_typing_falls_back_to_set_value(self):
+        envelope, mode, _, keys = self.run_type({"type": DENIED, "type --headed": FAILED})
+        self.assertEqual(mode, "set_value")
+        self.assertTrue(envelope["ok"])
+        self.assertEqual(keys, ["type", "focus-window", "focus", "type --headed", "set-value"])
+
+    def test_other_errors_are_not_retried(self):
+        envelope, mode, _, keys = self.run_type({"type": STALE})
         self.assertEqual(mode, "semantic")
         self.assertEqual(envelope["error"]["code"], "STALE_REF")
+        self.assertEqual(keys, ["type"])
+
+
+class ClickRouteTest(unittest.TestCase):
+    WINDOW = {"id": "w-1"}
+
+    def run_click(self, answers):
+        engine = Routes(answers)
+        envelope, mode, trail = adv.click_ref(engine, self.WINDOW, "@s1:e5")
+        return envelope, mode, trail, engine.keys
+
+    def test_semantic_click(self):
+        envelope, mode, _, keys = self.run_click({})
+        self.assertTrue(envelope["ok"])
+        self.assertEqual((mode, keys), ("semantic", ["click"]))
+
+    def test_denied_click_uses_physical_click_after_front_and_focus(self):
+        envelope, mode, _, keys = self.run_click({"click": DENIED, "focus": DENIED})
+        self.assertTrue(envelope["ok"])
+        self.assertEqual(mode, "headed_focus")
+        self.assertEqual(keys, ["click", "focus-window", "focus", "click --headed"])
+
+    def test_refused_physical_click_is_a_failure(self):
+        envelope, mode, _, keys = self.run_click({"click": DENIED, "click --headed": FAILED})
+        self.assertFalse(envelope["ok"])
+        self.assertEqual(mode, "headed_focus")
+        self.assertEqual(keys, ["click", "focus-window", "focus", "click --headed"])
+
+    def test_failed_window_focus_never_sends_physical_click(self):
+        envelope, mode, _, keys = self.run_click({"click": DENIED, "focus-window": FAILED})
+        self.assertFalse(envelope["ok"])
+        self.assertEqual(keys, ["click", "focus-window"])
 
 
 class FindEditableTest(unittest.TestCase):

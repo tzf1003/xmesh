@@ -166,15 +166,57 @@ def focus_window(engine, window):
     return engine.call("focus-window", "--window-id", window["id"])
 
 
-def type_text(engine, window, ref, text):
-    """Semantic typing first. Only an element without a semantic text action falls back to focus input."""
-    envelope = engine.call("type", ref, text)
+def outcome(envelope):
+    return "ok" if ok(envelope) else error_code(envelope)
+
+
+def focus_element(engine, ref, trail):
+    """Best-effort SetFocus on the element. Electron refuses it, yet physical input still reaches its focused
+    field, so the caller decides what a refusal means; the result is recorded in the trail."""
+    envelope = engine.call("focus", ref)
+    trail.append(("focus", outcome(envelope)))
+    return envelope
+
+
+def click_ref(engine, window, ref):
+    """Semantic click first. When the element has no semantic Click (Notepad's editor), the window is fronted
+    and then a physical click is sent. Physical input is sent only after the window focus succeeds, so it can
+    never reach another window. Returns (envelope, mode, trail)."""
+    trail = []
+    envelope = engine.call("click", ref)
+    trail.append(("click", outcome(envelope)))
     if ok(envelope) or error_code(envelope) != "POLICY_DENIED":
-        return envelope, "semantic"
-    focused = focus_window(engine, window)
-    if not ok(focused):
-        return focused, "headed_focus"
-    return engine.call("type", "--headed", ref, text), "headed_focus"
+        return envelope, "semantic", trail
+    fronted = focus_window(engine, window)
+    trail.append(("focus-window", outcome(fronted)))
+    if not ok(fronted):
+        return fronted, "headed_focus", trail
+    focus_element(engine, ref, trail)
+    envelope = engine.call("click", "--headed", ref)
+    trail.append(("click --headed", outcome(envelope)))
+    return envelope, "headed_focus", trail
+
+
+def type_text(engine, window, ref, text):
+    """Semantic type first. On POLICY_DENIED: front the window, then physical typing. If the window cannot be
+    fronted, or physical typing is refused, set-value (an accessibility write, which sends no keys) is the last
+    route. Returns (envelope, mode, trail)."""
+    trail = []
+    envelope = engine.call("type", ref, text)
+    trail.append(("type", outcome(envelope)))
+    if ok(envelope) or error_code(envelope) != "POLICY_DENIED":
+        return envelope, "semantic", trail
+    fronted = focus_window(engine, window)
+    trail.append(("focus-window", outcome(fronted)))
+    if ok(fronted):
+        focus_element(engine, ref, trail)
+        physical = engine.call("type", "--headed", ref, text)
+        trail.append(("type --headed", outcome(physical)))
+        if ok(physical):
+            return physical, "headed_focus", trail
+    envelope = engine.call("set-value", ref, text)
+    trail.append(("set-value", outcome(envelope)))
+    return envelope, "set_value", trail
 
 
 def hover(engine, window, point):
@@ -263,10 +305,10 @@ def exercise(engine, window, state_path, report, attempts, artifacts):
         # Notepad has no fixture state, so the text is read back through the engine.
         target = find_editable(tree)
         step("find editor", target is not None, role=(target or {}).get("role"))
-        envelope = engine.call("click", target["ref_id"])
-        step("click editor", ok(envelope), error=envelope.get("error"))
-        envelope, mode = type_text(engine, window, target["ref_id"], TEXT)
-        step("type", ok(envelope), mode=mode, error=envelope.get("error"))
+        envelope, mode, trail = click_ref(engine, window, target["ref_id"])
+        step("click editor", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
+        envelope, mode, trail = type_text(engine, window, target["ref_id"], TEXT)
+        step("type", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
         envelope = engine.call("get", target["ref_id"], "--property", "value")
         step("read value", ok(envelope) and TEXT in json.dumps(envelope.get("data"), ensure_ascii=False),
              data=envelope.get("data"), error=envelope.get("error"))
@@ -276,13 +318,13 @@ def exercise(engine, window, state_path, report, attempts, artifacts):
     button = find_node(tree, "Click target")
     step("find controls", entry is not None and button is not None, text_target=bool(entry), click_target=bool(button))
 
-    envelope = engine.call("click", button["ref_id"])
-    step("click", ok(envelope), error=envelope.get("error"))
+    envelope, mode, trail = click_ref(engine, window, button["ref_id"])
+    step("click", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
     step("click effect", wait_for(lambda: read_state(state_path).get("clicks") == 1, 10),
          state=read_state(state_path))
 
-    envelope, mode = type_text(engine, window, entry["ref_id"], TEXT)
-    step("type", ok(envelope), mode=mode, error=envelope.get("error"))
+    envelope, mode, trail = type_text(engine, window, entry["ref_id"], TEXT)
+    step("type", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
     step("type effect", wait_for(lambda: read_state(state_path).get("text") == TEXT, 10),
          state=read_state(state_path))
 
@@ -361,8 +403,17 @@ def fixture_plan(platform):
 
 
 def default_electron(platform):
-    return REPO / ("ui/node_modules/electron/dist/electron.exe" if platform == "win32"
-                   else "ui/node_modules/electron/dist/electron")
+    """Resolve the Electron binary through the npm package. npm ci skips its download (the package has no
+    postinstall); requiring the package runs its lazy installer, which fetches the binary when it is missing."""
+    result = subprocess.run(["node", "-p", "require('electron')"], cwd=REPO / "ui",
+                            capture_output=True, text=True, check=False, timeout=900)
+    lines = result.stdout.strip().splitlines()
+    if result.returncode != 0 or not lines:
+        raise HarnessError(f"electron binary unavailable: {result.stderr.strip()[-400:]}")
+    path = Path(lines[-1])
+    if not path.is_file():
+        raise HarnessError(f"electron binary missing at {path} ({platform})")
+    return path
 
 
 def engine_path(manifest, platform_key, dest):
