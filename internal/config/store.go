@@ -6,11 +6,12 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 )
 
 // RestartPaths are the configuration sections a running process reads only at
@@ -116,7 +117,7 @@ type Store struct {
 }
 
 func NewStore(path string) (*Store, error) {
-	b, e := os.ReadFile(path)
+	b, e := atomicfile.ReadFile(path)
 	if e != nil {
 		return nil, e
 	}
@@ -203,7 +204,7 @@ func (s *Store) RefreshSnapshot() ReloadSnapshot {
 	var raw []byte
 	var readErr error
 	if s.path != "" {
-		raw, readErr = os.ReadFile(s.path)
+		raw, readErr = atomicfile.ReadFile(s.path)
 	}
 	c, adopted := s.load(raw, readErr)
 	s.mu.Lock()

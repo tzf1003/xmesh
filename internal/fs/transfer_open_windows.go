@@ -1,5 +1,9 @@
 package fs
 
-import "os"
+import (
+	"os"
 
-func openTransferRead(path string) (*os.File, error) { return openRead(path) }
+	"github.com/tzf1003/xmesh/internal/atomicfile"
+)
+
+func openTransferRead(path string) (*os.File, error) { return atomicfile.Open(path) }

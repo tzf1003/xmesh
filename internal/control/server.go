@@ -19,6 +19,7 @@ import (
 	"time"
 
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/audit"
 	"github.com/tzf1003/xmesh/internal/backendenv"
 	"github.com/tzf1003/xmesh/internal/computer"
@@ -158,7 +159,7 @@ func Start(o Options) (*Server, error) {
 	s.handlers = s.table()
 	s.digest = s.fileDigest()
 	if path := o.Store.Path(); path != "" {
-		if raw, err := os.ReadFile(path); err == nil {
+		if raw, err := atomicfile.ReadFile(path); err == nil {
 			s.lastParsed = parsedOf(raw)
 		}
 	}
@@ -566,7 +567,7 @@ func (s *Server) fileDigest() string {
 	if path == "" {
 		return ""
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := atomicfile.ReadFile(path)
 	if err != nil {
 		return ""
 	}

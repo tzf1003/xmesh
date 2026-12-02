@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/ci"
 	"github.com/tzf1003/xmesh/internal/config"
 )
@@ -167,7 +167,7 @@ func (s *Server) createCIAccount(w http.ResponseWriter, r *http.Request, _ *call
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return
@@ -235,7 +235,7 @@ func (s *Server) deleteCIAccount(w http.ResponseWriter, r *http.Request, _ *call
 	id := pathPart(r, 3)
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return
@@ -499,7 +499,7 @@ func (s *Server) createCIBinding(w http.ResponseWriter, r *http.Request, _ *call
 
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return
@@ -642,7 +642,7 @@ func (s *Server) patchCIBinding(w http.ResponseWriter, r *http.Request, _ *call)
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return
@@ -701,7 +701,7 @@ func (s *Server) deleteCIBinding(w http.ResponseWriter, r *http.Request, _ *call
 	force := r.URL.Query().Get("force") == "true"
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return

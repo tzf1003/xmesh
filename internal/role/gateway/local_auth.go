@@ -7,10 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
-	"os"
 	"runtime"
 	"strings"
 
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/oauth"
 )
@@ -41,7 +41,7 @@ func LocalAuthentication(store *config.Store) func(*http.Request) (Principal, er
 		matched := ""
 		var scopes []string
 		for id, pat := range pats {
-			file, err := os.Open(pat.TokenFile)
+			file, err := atomicfile.Open(pat.TokenFile)
 			if err != nil {
 				return fail()
 			}

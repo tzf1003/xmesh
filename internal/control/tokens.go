@@ -3,6 +3,7 @@ package control
 import (
 	"os"
 
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/privdir"
 )
@@ -24,7 +25,7 @@ func EnsureDefaultPAT(store *config.Store, stateDir string) (bool, error) {
 	if path == "" || !cfg.HasRole("gateway") || len(cfg.Gateway.PATs) > 0 {
 		return false, nil
 	}
-	old, err := os.ReadFile(path)
+	old, err := atomicfile.ReadFile(path)
 	if err != nil {
 		return false, err
 	}
