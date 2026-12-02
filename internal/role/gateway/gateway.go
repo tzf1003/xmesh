@@ -378,6 +378,89 @@ func (v *view) unauthorized(device, tool, requested string) *toolerr.Error {
 	return toolerr.New("unauthorized", "scope 不允许此工具", kv...)
 }
 
+// refreshMissingBackend makes a backend tool's scope check use the Agent's current catalogue.
+// A backend that restarts is listed again by its Agent before the list_changed reaches this view,
+// so for a moment the view's catalogue lacks the tool. Refusing a call in that window as an
+// unresolved backend is wrong: CTR-BE-02 lets a caller use the catalogue's tools as soon as
+// backend_acquire returns. So a tool the catalogue does not list is read again before the decision.
+// A tool the catalogue lists without a recorded backend (an Agent that does not declare backend_meta)
+// is refused at once: a fresh read gives the same answer.
+// A caller holding no backend scope that covers this device is refused before any read: a read cannot make its call allowed.
+func (v *view) refreshMissingBackend(ctx context.Context, name, tool, backend string) {
+	if v.p.Local || backend != "" || strings.Contains(tool, ".") || builtin(tool) {
+		return
+	}
+	v.mu.Lock()
+	d := v.down[name]
+	missing := d != nil && d.tools != nil && !hasToolNamed(d.tools, tool)
+	v.mu.Unlock()
+	if !missing || v.allowed(name, tool, backend) {
+		return
+	}
+	if !v.holdsBackendScope(name) {
+		return
+	}
+	devices, _ := v.g.snapshot()
+	device, exists := devices[name]
+	if !exists || !device.online {
+		return
+	}
+	v.mu.Lock()
+	if v.closed || v.down[name] == nil || v.down[name].dead {
+		v.mu.Unlock()
+		return
+	}
+	if old := v.jobs[name]; old != nil && !old.running && time.Now().Before(old.retryAt) {
+		v.mu.Unlock()
+		return
+	}
+	// The new read supersedes one still in flight: cancel that read; refreshPeer discards its result
+	// because it is no longer the current job.
+	if old := v.jobs[name]; old != nil && old.running {
+		old.cancel()
+	}
+	fetchCtx, cancel := context.WithTimeout(v.ctx, 10*time.Second)
+	job := &refreshJob{peer: device.peer, done: make(chan struct{}), cancel: cancel, running: true}
+	v.jobs[name] = job
+	v.workers.Add(1)
+	go v.refreshPeer(fetchCtx, name, job, v.down[name])
+	v.mu.Unlock()
+	// Wait for the read that started after this call. A later change that supersedes it becomes the current job.
+	var waited *refreshJob
+	for {
+		v.mu.Lock()
+		current := v.jobs[name]
+		v.mu.Unlock()
+		if current == nil || current == waited {
+			return
+		}
+		select {
+		case <-current.done:
+		case <-ctx.Done():
+			return
+		}
+		waited = current
+	}
+}
+
+// holdsBackendScope reports whether the principal holds a backend scope for this device, or for
+// every device. It only decides which callers may trigger the device read; oauth.Allows still decides
+// access. Only the device part is checked, because the backend a missing tool belongs to is unknown
+// until the catalogue is read, and matching the exposed name's prefix would be wrong for truncated names.
+func (v *view) holdsBackendScope(device string) bool {
+	expanded, e := oauth.Expand(v.p.Scopes)
+	if e != nil {
+		return false
+	}
+	for _, scope := range expanded {
+		p := strings.Split(scope, ":")
+		if len(p) == 3 && p[0] == "backend" && (p[1] == "*" || p[1] == device) {
+			return true
+		}
+	}
+	return false
+}
+
 // ConnContext returns an http.Server ConnContext hook for Gateway HTTP servers.
 func (g *Gateway) ConnContext() func(context.Context, net.Conn) context.Context {
 	return delegateguard.ConnContext(g.opts.DelegateGuard)
@@ -573,6 +656,7 @@ func (g *Gateway) newView(p Principal) *view {
 						// The scope check resolves a backend tool's real backend from the device's catalogue.
 						v.waitReady(ctx, deviceName)
 					}
+					v.refreshMissingBackend(ctx, deviceName, tool, backend)
 					if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
 						return agent.Result(nil, v.unauthorized(deviceName, tool, req.Params.Name)), nil
 					}
@@ -1041,6 +1125,7 @@ func (v *view) forward(ctx context.Context, r *mcp.CallToolRequest, name string)
 	if v.p.Delegated && isDelegateTool(tool) {
 		return agent.Result(nil, delegate.RedelegateDeniedError()), nil
 	}
+	v.refreshMissingBackend(ctx, deviceName, tool, backend)
 	if !v.allowed(deviceName, tool, backend) || (!v.p.Local && !oauth.AllowsArguments(v.p.Scopes, deviceName, tool, args)) {
 		return agent.Result(nil, v.unauthorized(deviceName, tool, r.Params.Name)), nil
 	}

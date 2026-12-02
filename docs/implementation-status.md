@@ -516,7 +516,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **验证**（2026-11-16，开发容器）：`go vet ./...` 通过；`go test -race ./...` 39 个包通过，无数据竞争；`GOOS=windows` 与 `GOOS=darwin` 下委托相关包 `go vet` 通过，`GOOS=windows go build ./cmd/xmesh` 通过；`scripts/conformance_check.py` 153/153；`docs/contracts/schemas/check_examples.py` 通过。
 - **Codex 运行器冒烟**（2026-11-26，Linux）：修正续聊时 `--sandbox` 的位置。真实 Codex CLI 0.172.0 上的新任务和按 `session_id` 续聊已通过，见 [验证记录](validation/2026-11-26-codex-delegate-runner.md)。
 - **未验证**：
-  - 向真实运行中的 Claude Code 会话注入：目前只有对伪造 socket 的单元测试。Claude Code 在忙碌回合中如何排队注入消息，未测。
+  - 向真实运行中的 Claude Code 会话注入：2026-12-02 起由真实 Claude Code 进程的自动测试覆盖（`-p` 模式，见下方 2026-12-02 一节）；交互式 TUI 的忙碌回合排队仍未覆盖。
   - Windows 上的命名管道写入、进程存活判断与进程树终止，以及 macOS 上的进程树终止：只做了交叉编译，未在对应系统上运行。
 - **补充单测（#211）**：用内存连接和虚拟时钟覆盖注入写入的 `write_timeout` 与 `write_failed` 两个原因码。
 - **契约已补充的两处细节**（见 [delegate.md](contracts/delegate.md)）：`mode: write` 未开启时，在解析 `cwd` 之前即返回 `policy_denied`；`session_id` 续聊限定为同一调用方、同一运行器的任务返回过的值。
@@ -550,6 +550,13 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **目标**：全部暴露给 MCP 客户端的工具名统一满足 `^[a-zA-Z0-9_-]{1,64}$`（`.` 改为 `_`，Gateway `full` 模式设备分隔 `/` 改为 `__`，并限制暴露长度 `<= 48` 字符以预留至少 16 字符的客户端前缀如 `mcp_xmesh_`，超长时带 8 位确定性哈希截断），避免 Antigravity 等客户端整 server 拒绝加载。
 - **兼容性**：`tools/list` 仅暴露合法新名称；`tools/call`、`tools_call`、`tools_search`、`agent.authz`、`agent.disabled_tools`、`gateway.pinned_tools` 与 `config.Parse` 对旧点号名称与 `/` 设备前缀保留调用侧/配置侧向后兼容（注意混合新旧节点时建议两端协同升级，或经新 Gateway 聚合与兼容重写）。
 - **验证状态**：待本次收尾全量检查与 CI 确认；Antigravity / Orca 真机 OAuth MCP 联调与 Windows/macOS 原生 CI 表现待 PR CI 与联调确认，标为「未验证」。
+
+## 2026-12-02 后端重启后的工具调用先重读设备目录（#249）
+
+- **问题**：`scripts/smoke_backend.py:167` 偶发返回 `unauthorized`（本机 master 连续 200 次中 7 次失败；CI 的 Windows 与 macOS 有记录）。后端崩溃时 Agent 移除工具，Gateway 的设备目录与后端映射（`view.setBackends`）只在 `list_changed` 送达或刷新完成后更新。`backend_acquire` 返回后（CTR-BE-02）立即调用同名工具，若映射尚未更新，`oauth.Allows` 因查不到后端拒绝。
+- **实现**：`internal/role/gateway/gateway.go` 的 `view.refreshMissingBackend`，在转发与接收中间件鉴权前调用。仅对非本机主体、非点号写法、非内置工具且设备目录缺该工具名的调用，取消在途读取、重读设备目录并等待完成。映射仍只来自声明 `backend_meta` 的 Agent，#239 的信任边界不变。
+- **代价**：只有持有覆盖该设备的后端 scope（设备段为 `*` 或该设备名，后端段任意）的调用方，调用目录中不存在的后端工具名时才多一次 `tools/list` 与 `sys.info` 远端调用；其余调用不读取设备，直接拒绝。已知限制：每次此类调用都重读，无冷却；同设备并发时新调用取消在途读取，持续并发下等待可能延长；`Tools()` 或 `sys.info` 失败后 5 秒内同设备的此类调用不再重读，直接拒绝（沿用刷新退避，未改）。持有同设备其他后端 scope 的调用方也会重读一次（缺失工具属于哪个后端，读完目录才知道），再按真实后端拒绝。
+- **验证状态**：`go test -race ./internal/role/gateway/` 通过；回归测试 `Test_BackendToolCallRefreshesCatalogueBeforeRefusing` 在未修复的 `gateway.go` 上失败、修复后 `-count=20 -race` 通过；`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope` 覆盖 scope 预剪枝；本机 smoke 在最终树（含预剪枝）上连续 200 次 0 失败。Windows 与 macOS 未验证，以 CI 为准。
 
 ## 2026-11-30 后端 scope 按真实后端名判定，不再从对外工具名反推（#239）
 
@@ -596,3 +603,18 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
   - `internal/policy/sandbox.go`：Windows 未安装托管运行器（例如默认关闭 `windows_appcontainer`）时，L2 拒绝仍返回 `policy_denied` / `sandbox.unavailable`，并将 `reason` 更正为明确的 Windows 启用说明，而非沿用 Linux `bubblewrap` 提示（`Test_WindowsL2SandboxUnavailableWithoutRunner`）。
   - `cmd/xmesh/windows_l2_serve_windows_test.go`：新增 `Test_WindowsL2ServeDefaultOffRefusesL2`（默认开关关闭时 `exec.run` 与 `pty.open` 均返回 `sandbox.unavailable` 且不创建 `state/sandbox`）、`Test_WindowsL2ServeExecStdinEnvTimeout`（真实 `serve` 下的 stdin、环境变量传递与超时回收）、`Test_WindowsL2ServePTYDefaultShell`（省略 `shell` 时默认 `auto` shell 的 ConPTY、resize、工作区外拒绝与 `pty.close` 回收）。
   - 文档同步：更新 [08-security.md](design/08-security.md)、本文件实现状态总表、[real-environment-runbook.md](validation/real-environment-runbook.md) 与 [recovery.md](agent/recovery.md)；**默认开关保持关闭，待 `#201` 真机验收通过后放开**。
+
+## 2026-12-02 委托注入的真实 Claude Code 进程测试（#209）
+
+- **测试**：`internal/delegate/claude_code_integration_test.go` 的 `Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession` 启动真实 Claude Code 进程（`-p` 非交互模式），模型端点指向本机 mock Messages API，无需认证。流程：回合 1 挂起期间 `delegate.list` 报告 `status: busy`；`allow_sessions` 为假时 `sessions` 为空、`send` 返回 `policy_denied`（`rule: delegate.sessions_disabled`）；开启后注入，回执为 `delivered`、`tier: push`、`status: busy`；框定文本在回合 1 结束后的请求中出现，且全部请求体中恰好一次；进程退出后会话不再列出。
+- **CI**：`.github/workflows/go.yml` 的 `test` 作业在 Linux 上用 npm 安装固定版本 `@anthropic-ai/claude-code@2.1.332`，经 `XMESH_TEST_CLAUDE_CODE_BIN` 传给测试；Windows 与 macOS 上该测试跳过。
+- **验证**（本机 Linux，Claude Code 2.1.332）：`go test -race ./internal/delegate/` 通过，固定版本的 npm 安装件连续两次运行均通过。
+- **已知限制（未自动化）**：交互式 TUI（非 `-p`）的忙碌回合排队未覆盖；Windows、macOS 上的真实进程注入未运行。Claude Code 的收件协议是其内部接口，升级版本后须重跑该测试。
+
+## 2026-12-02 ingress 授权登录后跳回本机回调（#251）
+
+- **问题**：登录页的 CSP `form-action 'self'` 让浏览器拒绝跟随提交口令后的 302 到 `http://127.0.0.1:<端口>/callback`，页面停在登录页，用户只能手动打开响应头里的 Location。Chromium 控制台记录为 `violates the following Content Security Policy directive: "form-action 'self'"`。此前的 Python 模拟客户端与 Go 测试只校验 302 与 Location，不执行 CSP，因此未暴露。
+- **修复**：`internal/oauth/server.go` 的 `loginCSP` 在 `redirect_uri` 为 `http://127.0.0.1`（任意端口）时把回调 origin 追加到 `form-action`；`https` 回调不追加。
+- **测试**：`Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin`（`internal/oauth/browser_login_test.go`）用真实 Chromium 走完登录页、口令提交、302 到本机回调、token 交换；未设置 `XMESH_TEST_BROWSER` 时跳过。`Test_CTROAUTH01_LoginCSPAllowsOnlyLoopbackCallback` 与 `Test_CTROAUTH01_LoginRedirectAllowedByCSP` 在任何平台运行。去掉修复后，E2E 失败于同一条 `form-action` 违规。
+- **CI**：`.github/workflows/go.yml` 的 `test` 作业在 Linux 上以 `XMESH_TEST_BROWSER=google-chrome` 运行 E2E；其他平台跳过。
+- **未验证**：E2E 把 issuer 映射到回环地址。issuer 为公网或局域网地址时，Chrome 的 Private Network Access / Local Network Access 是否额外拦截回环跳转，未在真实部署环境验证。

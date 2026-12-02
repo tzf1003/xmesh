@@ -63,7 +63,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-CONC-02 CON-CONC-06 CON-CONC-07 CON-CONC-08 CON-CONC-11 CON-CONC-12 | 身份、actor 串行、token、重启清空、断线 Orphan、id 重映射 |
 | CON-IMPL-02 | 映射测试不依赖真实后端二进制与 tsnet |
 | INV-01 INV-04 | 一个持有者；剥离 token |
-| CTR-BE-01 CTR-BE-02 CTR-LEASE-01 | 两个客户端同时调 exclusive 工具，无租约方得到 `resource_busy` |
+| CTR-BE-01 CTR-BE-02 CTR-LEASE-01 | 两个客户端同时调 exclusive 工具，无租约方得到 `resource_busy`；后端刚重启、目录通知未到时，调用先重读设备目录，不因未知后端被拒（`Test_BackendToolCallRefreshesCatalogueBeforeRefusing`、`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope`） |
 | CTR-MUX-01 CTR-MUX-02 CTR-MUX-03 CTR-MUX-04 | 相同上游 id 不串线；进度不广播；无持有者拒绝 sampling；崩溃后旧 token 失效且两端都收到 `backend_unavailable` |
 | RUL-03 RUL-06 | acquire 不自动续期；renew 与 release 的参数名也是 `_lease_token` |
 
@@ -93,7 +93,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-SEC-02 CON-SEC-09 CON-SEC-11 | 入口不能关认证；PKCE 与动态注册可用；注册和登录口令超限返回 429 |
 | INV-03 INV-08 | Gateway 无设备状态；云端工具名没有 `local__`（也不含 `local/`） |
 | CTR-GW-01 CTR-GW-02 CTR-GW-03 | 前缀、搜索、会话默认值只活在当前连接 |
-| CTR-OAUTH-01 CTR-OAUTH-02 | 发现文档、授权码、scope 展开与 `tools/list` 过滤 |
+| CTR-OAUTH-01 CTR-OAUTH-02 | 发现文档、授权码（含登录页放行本机回调后的浏览器跳转）、scope 展开与 `tools/list` 过滤 |
 | RUL-02 RUL-09 RUL-13 | 入网后本机环回用本节点 ID；入口会话带 oauth client 头；`fs:*` 展开；orphaned 接管要求同一个 oauth client；active 的 transfer 是 owner 自愿交接 |
 
 claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-dev-01__exec_run`（或 `unified` 模式下的 `exec_run`）并成功调用一次。连接器只显示已连接、对话里没有工具，视为门 4 失败。
@@ -167,7 +167,7 @@ claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-
 | CTR-DLG-01 | `delegate_list` 的字段；`enabled: false` 时五个工具不出现在 `tools/list`，调用返回 `policy_denied`、`rule: delegate.disabled`；`allow_sessions: false` 时 `sessions[]` 为空 |
 | CTR-DLG-02 | `delegate_run` 的参数校验与执行顺序；`mode: write` 被拒（`delegate.write_disabled`）；超过 `max_timeout` 按上限执行；`wait_ms` 内结束则直接带回结果；幂等重试返回原任务，参数不同返回 `invalid_args` |
 | CTR-DLG-03 | `delegate_output` 按序号分页与长轮询；`delegate_cancel` 终止进程树且幂等；并发达到上限返回 `delegate_saturated`；他人的 `task_id` 返回 `not_found`；已结束任务按保留时长与 64 个上限淘汰 |
-| CTR-DLG-04 | 会话发现：cwd 不在允许范围或进程已退出的会话不列出、不可寻址；注入帧的框定与转义，对端文本不能闭合或伪造框；收件 socket 不存在或写失败返回 `delegate_unavailable` 并带 `reason` |
+| CTR-DLG-04 | 会话发现：cwd 不在允许范围或进程已退出的会话不列出、不可寻址；注入帧的框定与转义，对端文本不能闭合或伪造框；收件 socket 不存在或写失败返回 `delegate_unavailable` 并带 `reason`；真实 Claude Code 进程（Linux，`-p` 模式）收到框定文本，忙碌回合的注入排到回合结束后的请求中，`allow_sessions` 为假时 `sessions` 为空、`send` 返回 `policy_denied` |
 | CTR-DLG-05 | 运行器参数拼接（续聊替代、模式追加、末尾 `-` 之前插入、提示词只经标准输入）；Claude 的会话 id 与最终答复；非 JSON 行记为 `raw`；非零退出为 `failed`；超时终止进程树为 `timeout` |
 | CTR-DLG-06 | draining 时 `delegate_run` 与 `delegate_send` 被拒（`mesh.draining`）；`enabled` 关闭或 Agent 关闭时终止全部任务；审计不含提示词与输出正文；`agent.delegate` 的缺省值与校验（`max_timeout` 不小于 `default_timeout`；后端不得叫 `delegate`）；被委托任务内禁止再委托硬性保证（不依赖 `XMESH_DELEGATE`，覆盖 `Agent`、`Gateway` PAT、`exec_run` 间接派生、会话劫持与控制通道 HTTP 403，`policy_denied` 的 `rule: delegate.redelegate_denied`） |
 | CTR-DLG-07 | 活会话显式回信：`allow_session_replies` 默认关闭且关闭时拒绝回信/批准；正文超过 8 KiB（8192 字节）或非合法 UTF-8 拒绝；未获本机预览与批准前 `delegate_output` 不可读到正文；未预览直接批准返回 `preview_required`；批准后 `delegate_output` 返回已确认正文；拒绝、确认超时过期、回信窗口超时、取消及开关热关断各自落入对应终态并清空未发送草稿；审计与 `GET /v2/delegate` 不含回信正文 |

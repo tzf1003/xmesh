@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/toolerr"
 )
 
@@ -240,9 +241,9 @@ func (s *Service) transfer(ctx context.Context, path string, a Args, upload bool
 			return abort(err)
 		}
 		if t.force {
-			err = atomicReplace(t.temp, path)
+			err = atomicfile.Replace(t.temp, path)
 		} else {
-			err = atomicCreate(t.temp, path)
+			err = atomicfile.Create(t.temp, path)
 		}
 		if err != nil {
 			if !t.force {

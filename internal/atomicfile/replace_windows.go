@@ -1,6 +1,6 @@
 //go:build windows
 
-package fs
+package atomicfile
 
 import (
 	"os"
@@ -17,15 +17,18 @@ type renameInfo struct {
 	Name          [1]uint16
 }
 
-func atomicReplace(source, target string) error {
-	return atomicRename(source, target, windows.FILE_RENAME_REPLACE_IF_EXISTS|windows.FILE_RENAME_POSIX_SEMANTICS)
+// Replace publishes source at target, replacing an existing target. Readers
+// that hold the old target keep its bytes, and new opens see the replacement.
+func Replace(source, target string) error {
+	return rename(source, target, windows.FILE_RENAME_REPLACE_IF_EXISTS|windows.FILE_RENAME_POSIX_SEMANTICS)
 }
 
-func atomicCreate(source, target string) error {
-	return atomicRename(source, target, windows.FILE_RENAME_POSIX_SEMANTICS)
+// Create publishes source at target only when target does not exist.
+func Create(source, target string) error {
+	return rename(source, target, windows.FILE_RENAME_POSIX_SEMANTICS)
 }
 
-func atomicRename(source, target string, flags uint32) error {
+func rename(source, target string, flags uint32) error {
 	nativeSource, err := nativePath(source)
 	if err != nil {
 		return err

@@ -12,26 +12,26 @@ SUITES = ("go", "windows_native", "l2_unix", "headscale", "ui", "ui_mcp", "compu
 
 # Keep expensive integration suites scoped to their runtime dependencies.
 NETWORK_PACKAGES = {
-    "app", "audit", "backend", "backendenv", "config", "connectivity", "control",
+    "app", "atomicfile", "audit", "backend", "backendenv", "config", "connectivity", "control",
     "cwd", "delegate", "device", "devicelink", "exec", "filelock", "fs", "identity", "lease",
     "localendpoint", "mcpmux", "mdns", "mesh", "oauth", "policy", "privdir", "pty",
     "quota", "role", "sandbox", "spake2", "toolerr", "winbox", "winjob",
 }
 WINDOWS_PACKAGES = {
-    "app", "config", "control", "cwd", "delegate", "exec", "filelock", "fs", "identity",
-    "localendpoint", "policy", "privdir", "pty", "quota", "role", "sandbox",
+    "app", "atomicfile", "config", "control", "cwd", "delegate", "exec", "filelock", "fs",
+    "identity", "localendpoint", "policy", "privdir", "pty", "quota", "role", "sandbox",
     "toolerr", "winbox", "winjob",
 }
 L2_PACKAGES = {
-    "app", "config", "control", "cwd", "delegate", "exec", "identity", "localendpoint",
+    "app", "atomicfile", "config", "control", "cwd", "delegate", "exec", "identity", "localendpoint",
     "policy", "privdir", "pty", "sandbox", "toolerr",
 }
 COMPUTER_PACKAGES = {
-    "app", "computer", "config", "control", "desktopbroker", "localendpoint",
+    "app", "atomicfile", "computer", "config", "control", "desktopbroker", "localendpoint",
     "privdir", "role", "toolerr",
 }
 MCP_PACKAGES = {
-    "app", "backend", "backendenv", "config", "control", "cwd", "delegate", "exec", "identity",
+    "app", "atomicfile", "backend", "backendenv", "config", "control", "cwd", "delegate", "exec", "identity",
     "lease", "localendpoint", "mcpmux", "mesh", "oauth", "policy", "privdir", "pty",
     "quota", "role", "sandbox", "toolerr", "winbox", "winjob",
 }
@@ -100,7 +100,8 @@ def select(paths, full=False):
                    "scripts/oauth_client.py", "ui/src/main/*", "ui/src/shared/*",
                    "ui/scripts/*computer*", "ui/scripts/test-native-desktop.mjs",
                    "ui/scripts/build-*.mjs", "ui/package*.json", "ui/tsconfig*",
-                   "ui/electron.vite.config.*"):
+                   "ui/electron.vite.config.*", "scripts/agent_desktop_*.py",
+                   "scripts/agent_desktop_fixtures/*", "internal/computer/adengine/manifest.json"):
             selected["computer"] = True
     return selected
 

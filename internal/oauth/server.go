@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -293,6 +294,39 @@ func redirectValid(raw string) bool {
 	u, e := url.Parse(raw)
 	return e == nil && u.IsAbs() && u.Host != "" && u.User == nil && u.Fragment == "" && (u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "127.0.0.1"))
 }
+
+// loginCSP is the login page's policy. Submitting the form answers with a 302
+// to redirect_uri, and browsers apply form-action to that redirect as well, so
+// 'self' alone keeps Chrome on the login page. Only a loopback callback origin
+// is added: the CLI listens there, while any other origin would receive the
+// code as soon as the password is typed.
+func loginCSP(redirect string) string {
+	source := "'self'"
+	if origin := loopbackOrigin(redirect); origin != "" {
+		source += " " + origin
+	}
+	return "default-src 'none'; form-action " + source + "; frame-ancestors 'none'"
+}
+
+// loopbackOrigin returns the origin of an http://127.0.0.1 redirect, or "" for
+// anything else. The port is re-encoded from a bounded number, so a malformed
+// redirect cannot add directives to the policy.
+func loopbackOrigin(redirect string) string {
+	u, e := url.Parse(redirect)
+	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		return "http://127.0.0.1"
+	}
+	n, e := strconv.ParseUint(port, 10, 16)
+	if e != nil || n == 0 {
+		return ""
+	}
+	return "http://127.0.0.1:" + strconv.FormatUint(n, 10)
+}
+
 func (s *Server) saveClients() error {
 	if s.path == "" {
 		return nil
@@ -547,7 +581,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.csrf[digest(csrf+"|"+r.URL.RawQuery)] = s.now().Add(5 * time.Minute)
 		http.SetCookie(w, &http.Cookie{Name: "xmesh_csrf", Value: csrf, Path: "/oauth/authorize", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 300})
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", loginCSP(redirect))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = loginPage.Execute(w, map[string]string{"Name": c.Name, "Scopes": strings.Join(scopes, " "), "Action": "/oauth/authorize?" + r.URL.RawQuery, "CSRF": csrf})
 		return

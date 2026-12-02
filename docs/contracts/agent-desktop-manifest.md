@@ -31,6 +31,7 @@
 ## 门控语义
 
 - 版本可用：`version` 在 `validated_versions` 中，且当前平台在 `validated_platforms` 中（缺省为全部平台）。否则 `engine_status` 为 `version_unsupported`，Host 回退 native。
+- `validated_platforms` 不分版本，对 `validated_versions` 中的每个版本都生效。1.2.0 目前只有 darwin-arm64 的验收证据，但它在 linux-x64 与 win32-x64 上也会通过门控；这是已知限制，见下方验收记录。
 - `engine update` 只安装可用的钉住版本。
 - 自动更新只准备同一 `major.minor` 的补丁版本，且只在已验收、非 macOS 的设备上进行（见 `docs/contracts/computer.md`）。
 
@@ -66,4 +67,7 @@
 
 ## 验收记录
 
-`validated_platforms: ["darwin-arm64"]` 的含义是部分验收：P0 只在 Mac 上验证了安装与 CLI 版本，桌面截图与快照仍受系统授权限制，未测。Mac 授权后补测的结果应写入新的验收记录，并据此调整 `validated_platforms`。
+- `darwin-arm64`：部分验收。P0 只在 Mac 上验证了安装与 CLI 版本，桌面截图与快照仍受系统授权限制，未测（`docs/validation/2026-11-01-agent-browser-desktop-p0.md`）；1.2.0 的动作验收见 `docs/validation/2026-11-09-agent-desktop-1.2.0.md`。
+- `linux-x64`、`win32-x64`：1.0.2 的动作验收由 `scripts/agent_desktop_validate.py` 在 CI 中自动完成，记录见 `docs/validation/2026-12-02-agent-desktop-automated.md`，即 `validation.record` 所指。自动化覆盖的范围与未覆盖项见该记录的「未完成」一节。
+
+Mac 授权后补测的结果应写入新的验收记录，并据此调整 `validated_platforms`。
