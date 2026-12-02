@@ -555,8 +555,8 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 
 - **问题**：`scripts/smoke_backend.py:167` 偶发返回 `unauthorized`（本机 master 连续 200 次中 7 次失败；CI 的 Windows 与 macOS 有记录）。后端崩溃时 Agent 移除工具，Gateway 的设备目录与后端映射（`view.setBackends`）只在 `list_changed` 送达或刷新完成后更新。`backend_acquire` 返回后（CTR-BE-02）立即调用同名工具，若映射尚未更新，`oauth.Allows` 因查不到后端拒绝。
 - **实现**：`internal/role/gateway/gateway.go` 的 `view.refreshMissingBackend`，在转发与接收中间件鉴权前调用。仅对非本机主体、非点号写法、非内置工具且设备目录缺该工具名的调用，取消在途读取、重读设备目录并等待完成。映射仍只来自声明 `backend_meta` 的 Agent，#239 的信任边界不变。
-- **代价**：每次调用目录中不存在的后端工具名，多一次 `tools/list` 与 `sys.info` 远端调用；该读取发生在鉴权之前，未授权主体也能触发。同设备的并发调用未合并。
-- **验证状态**：`go test -race ./internal/role/gateway/` 通过；回归测试 `Test_BackendToolCallRefreshesCatalogueBeforeRefusing` 在未修复的 `gateway.go` 上失败、修复后 `-count=20 -race` 通过；本机 smoke 修复后连续 200 次 0 失败。Windows 与 macOS 未验证，以 CI 为准。
+- **代价**：只有持有 `backend:<设备>:*` 或 `backend:*:*` scope 的调用方，调用目录中不存在的后端工具名时才多一次 `tools/list` 与 `sys.info` 远端调用；其余调用不读取设备，直接拒绝。已知限制：每次此类调用都重读，无冷却；同设备并发时新调用取消在途读取，持续并发下等待可能延长；`Tools()` 或 `sys.info` 失败后 5 秒内同设备的此类调用不再重读，直接拒绝（沿用刷新退避，未改）。
+- **验证状态**：`go test -race ./internal/role/gateway/` 通过；回归测试 `Test_BackendToolCallRefreshesCatalogueBeforeRefusing` 在未修复的 `gateway.go` 上失败、修复后 `-count=20 -race` 通过；`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope` 覆盖 scope 预剪枝；本机 smoke 在最终树（含预剪枝）上连续 200 次 0 失败。Windows 与 macOS 未验证，以 CI 为准。
 
 ## 2026-11-30 后端 scope 按真实后端名判定，不再从对外工具名反推（#239）
 

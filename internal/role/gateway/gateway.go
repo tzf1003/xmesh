@@ -385,6 +385,7 @@ func (v *view) unauthorized(device, tool, requested string) *toolerr.Error {
 // backend_acquire returns. So a tool the catalogue does not list is read again before the decision.
 // A tool the catalogue lists without a recorded backend (an Agent that does not declare backend_meta)
 // is refused at once: a fresh read gives the same answer.
+// A caller with no backend scope on this device is refused before any read: a read cannot make its call allowed.
 func (v *view) refreshMissingBackend(ctx context.Context, name, tool, backend string) {
 	if v.p.Local || backend != "" || strings.Contains(tool, ".") || builtin(tool) {
 		return
@@ -394,6 +395,9 @@ func (v *view) refreshMissingBackend(ctx context.Context, name, tool, backend st
 	missing := d != nil && d.tools != nil && !hasToolNamed(d.tools, tool)
 	v.mu.Unlock()
 	if !missing || v.allowed(name, tool, backend) {
+		return
+	}
+	if !v.holdsBackendScope(name) {
 		return
 	}
 	devices, _ := v.g.snapshot()
@@ -437,6 +441,24 @@ func (v *view) refreshMissingBackend(ctx context.Context, name, tool, backend st
 		}
 		waited = current
 	}
+}
+
+// holdsBackendScope reports whether the principal holds a backend scope for this device, or for
+// every device. It only decides which callers may trigger the device read; oauth.Allows still decides
+// access. Only the device part is checked, because the backend a missing tool belongs to is unknown
+// until the catalogue is read, and matching the exposed name's prefix would be wrong for truncated names.
+func (v *view) holdsBackendScope(device string) bool {
+	expanded, e := oauth.Expand(v.p.Scopes)
+	if e != nil {
+		return false
+	}
+	for _, scope := range expanded {
+		p := strings.Split(scope, ":")
+		if len(p) == 3 && p[0] == "backend" && (p[1] == "*" || p[1] == device) {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnContext returns an http.Server ConnContext hook for Gateway HTTP servers.
