@@ -2,6 +2,7 @@
 """Unit tests for the decision logic in agent_desktop_validate.py (no engine, no display)."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -194,6 +195,66 @@ class TreeHelpersTest(unittest.TestCase):
     def test_center_of_rejects_empty_or_missing_bounds(self):
         self.assertIsNone(adv.center_of({"x": 0, "y": 0, "width": 0, "height": 10}))
         self.assertIsNone(adv.center_of(None))
+
+
+class WindowAreaTest(unittest.TestCase):
+    def test_area_of_the_listed_window(self):
+        engine = Routes({"list-windows": {"ok": True, "data": [
+            {"id": "w-1", "bounds": {"width": 640, "height": 480}},
+            {"id": "w-2", "bounds": {"width": 10, "height": 10}},
+        ]}})
+        self.assertEqual(adv.window_area(engine, {"id": "w-1"}), 640 * 480)
+
+    def test_unlisted_or_failed_listing_is_zero(self):
+        self.assertEqual(adv.window_area(Routes({"list-windows": FAILED}), {"id": "w-1"}), 0.0)
+        self.assertEqual(adv.window_area(Routes({"list-windows": {"ok": True, "data": []}}), {"id": "w-1"}), 0.0)
+
+
+class FakeNotepad:
+    """Scripted Notepad. The caption Maximize button enlarges the window and the editor gets a new ref in the
+    re-snapshot, so the test fails if the harness types into a ref from the first snapshot."""
+
+    BEFORE = {"role": "window", "name": "Untitled - Notepad", "children": [
+        {"role": "button", "name": "Maximize", "ref_id": "@s1:e11"},
+        {"role": "document", "name": "Text Editor", "ref_id": "@s1:e1"},
+    ]}
+    AFTER = {"role": "window", "name": "Untitled - Notepad", "children": [
+        {"role": "button", "name": "Restore", "ref_id": "@s2:e11"},
+        {"role": "document", "name": "Text Editor", "ref_id": "@s2:e4"},
+    ]}
+
+    def __init__(self):
+        self.maximized = False
+        self.calls = []
+
+    def call(self, *args, timeout=240):
+        self.calls.append(args)
+        if args[0] == "snapshot":
+            return {"ok": True, "data": {"ref_count": 3, "tree": self.AFTER if self.maximized else self.BEFORE}}
+        if args[0] == "list-windows":
+            width, height = (1600, 900) if self.maximized else (800, 600)
+            return {"ok": True, "data": [{"id": "w-1", "bounds": {"width": width, "height": height}}]}
+        if args[0] == "click" and args[1] == "@s1:e11":
+            self.maximized = True
+        if args[0] == "get":
+            return {"ok": True, "data": {"value": adv.TEXT}}
+        return GOOD
+
+
+class NotepadRouteTest(unittest.TestCase):
+    def test_maximize_then_type_into_the_re_snapshotted_editor(self):
+        engine = FakeNotepad()
+        report = {"steps": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            adv.exercise(engine, {"id": "w-1"}, None, report, attempts=1, artifacts=Path(tmp))
+        self.assertEqual([step["step"] for step in report["steps"]], [
+            "snapshot", "find maximize", "window listed", "click maximize", "maximize effect",
+            "snapshot maximized", "find editor", "type", "read value",
+        ])
+        self.assertTrue(all(step["ok"] for step in report["steps"]))
+        self.assertIn(("click", "@s1:e11"), engine.calls)
+        self.assertIn(("type", "@s2:e4", adv.TEXT), engine.calls)
+        self.assertFalse(any(call[0] == "type" and call[1] == "@s1:e1" for call in engine.calls))
 
 
 if __name__ == "__main__":

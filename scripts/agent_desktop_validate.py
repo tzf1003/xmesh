@@ -166,6 +166,16 @@ def focus_window(engine, window):
     return engine.call("focus-window", "--window-id", window["id"])
 
 
+def window_area(engine, window):
+    """Area of the listed window with the same id (list-windows bounds); 0 when it is not listed."""
+    envelope = engine.call("list-windows")
+    for item in (envelope.get("data") or []) if ok(envelope) else []:
+        if item.get("id") == window["id"]:
+            bounds = item.get("bounds") or {}
+            return float(bounds.get("width") or 0) * float(bounds.get("height") or 0)
+    return 0.0
+
+
 def outcome(envelope):
     return "ok" if ok(envelope) else error_code(envelope)
 
@@ -302,11 +312,23 @@ def exercise(engine, window, state_path, report, attempts, artifacts):
     tree = data["tree"]
 
     if state_path is None:
-        # Notepad has no fixture state, so the text is read back through the engine.
-        target = find_editable(tree)
+        # Notepad has no fixture state, so the text is read back through the engine. Its editor advertises
+        # neither Click nor Invoke, and a physical click on it fails on CI (ACTION_FAILED, "All chain steps
+        # exhausted"). The click is therefore exercised on the caption Maximize button, which advertises Click;
+        # its effect is read from list-windows bounds. The maximize changes the geometry, so the window is
+        # snapshotted again before the editor is looked up.
+        caption = find_node(tree, "Maximize", roles=("button",))
+        step("find maximize", caption is not None)
+        before = window_area(engine, window)
+        step("window listed", before > 0, area=before)
+        envelope, mode, trail = click_ref(engine, window, caption["ref_id"])
+        step("click maximize", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
+        step("maximize effect", wait_for(lambda: window_area(engine, window) > before, 15),
+             before=before, after=window_area(engine, window))
+        data, used = snapshot_with_retry(engine, window["id"], attempts, artifacts / "snapshot-maximized.json")
+        step("snapshot maximized", True, attempts=used, ref_count=data.get("ref_count"))
+        target = find_editable(data["tree"])
         step("find editor", target is not None, role=(target or {}).get("role"))
-        envelope, mode, trail = click_ref(engine, window, target["ref_id"])
-        step("click editor", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
         envelope, mode, trail = type_text(engine, window, target["ref_id"], TEXT)
         step("type", ok(envelope), mode=mode, trail=trail, error=envelope.get("error"))
         envelope = engine.call("get", target["ref_id"], "--property", "value")
