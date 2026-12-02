@@ -172,7 +172,7 @@ Agent 委托：云端 Agent 把一段完整任务交给设备上的本地 Agent�
 
 注入只尝试一次，不自动重试。
 
-忙碌回合中的注入：`status` 为 `busy` 时注入照常进行，回执的 `status` 返回 `busy`。消息在当前回合结束后的下一次 API 请求中才出现（Claude Code 2.1.332，`-p` 非交互模式，见 `Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession`）：回合 1 的请求尚未返回时注入，回合 1 照常完成，框定文本只出现在之后的请求中，且全部请求体中恰好一次。
+忙碌回合中的注入：`status` 为 `busy` 时注入照常进行，回执的 `status` 返回 `busy`。消息在当前回合结束后的某次 API 请求中才出现（Claude Code 2.1.332，`-p` 非交互模式，见 `Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession`）：回合 1 的请求尚未返回时注入，回合 1 照常完成，框定文本只出现在之后的请求中，且全部请求体中恰好一次。
 
 验证范围：上述行为由 Linux 上的真实 Claude Code 进程测试覆盖（CI 安装固定版本），模型端点为本机 mock，不需要认证。交互式 TUI（非 `-p`）的忙碌回合排队未覆盖；Windows 与 macOS 上的真实进程注入未运行，测试在这两个平台跳过。Claude Code 的收件协议是其内部接口，升级版本后须重跑该测试。
 

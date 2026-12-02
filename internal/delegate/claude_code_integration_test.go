@@ -318,6 +318,9 @@ func Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession(t *testing.T) {
 	if idx == 0 {
 		t.Fatal("the frame reached the first request, which was already in flight")
 	}
+	if reqs[0].end.IsZero() {
+		t.Fatal("the frame request arrived before turn 1 ended")
+	}
 	if !reqs[idx].start.After(reqs[0].end) {
 		t.Fatalf("queued request started at %v, before turn 1 ended at %v", reqs[idx].start, reqs[0].end)
 	}
