@@ -167,7 +167,7 @@ claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-
 | CTR-DLG-01 | `delegate_list` 的字段；`enabled: false` 时五个工具不出现在 `tools/list`，调用返回 `policy_denied`、`rule: delegate.disabled`；`allow_sessions: false` 时 `sessions[]` 为空 |
 | CTR-DLG-02 | `delegate_run` 的参数校验与执行顺序；`mode: write` 被拒（`delegate.write_disabled`）；超过 `max_timeout` 按上限执行；`wait_ms` 内结束则直接带回结果；幂等重试返回原任务，参数不同返回 `invalid_args` |
 | CTR-DLG-03 | `delegate_output` 按序号分页与长轮询；`delegate_cancel` 终止进程树且幂等；并发达到上限返回 `delegate_saturated`；他人的 `task_id` 返回 `not_found`；已结束任务按保留时长与 64 个上限淘汰 |
-| CTR-DLG-04 | 会话发现：cwd 不在允许范围或进程已退出的会话不列出、不可寻址；注入帧的框定与转义，对端文本不能闭合或伪造框；收件 socket 不存在或写失败返回 `delegate_unavailable` 并带 `reason` |
+| CTR-DLG-04 | 会话发现：cwd 不在允许范围或进程已退出的会话不列出、不可寻址；注入帧的框定与转义，对端文本不能闭合或伪造框；收件 socket 不存在或写失败返回 `delegate_unavailable` 并带 `reason`；真实 Claude Code 进程（Linux，`-p` 模式）收到框定文本，忙碌回合的注入排到回合结束后的请求中，`allow_sessions` 为假时 `sessions` 为空、`send` 返回 `policy_denied` |
 | CTR-DLG-05 | 运行器参数拼接（续聊替代、模式追加、末尾 `-` 之前插入、提示词只经标准输入）；Claude 的会话 id 与最终答复；非 JSON 行记为 `raw`；非零退出为 `failed`；超时终止进程树为 `timeout` |
 | CTR-DLG-06 | draining 时 `delegate_run` 与 `delegate_send` 被拒（`mesh.draining`）；`enabled` 关闭或 Agent 关闭时终止全部任务；审计不含提示词与输出正文；`agent.delegate` 的缺省值与校验（`max_timeout` 不小于 `default_timeout`；后端不得叫 `delegate`）；被委托任务内禁止再委托硬性保证（不依赖 `XMESH_DELEGATE`，覆盖 `Agent`、`Gateway` PAT、`exec_run` 间接派生、会话劫持与控制通道 HTTP 403，`policy_denied` 的 `rule: delegate.redelegate_denied`） |
 | CTR-DLG-07 | 活会话显式回信：`allow_session_replies` 默认关闭且关闭时拒绝回信/批准；正文超过 8 KiB（8192 字节）或非合法 UTF-8 拒绝；未获本机预览与批准前 `delegate_output` 不可读到正文；未预览直接批准返回 `preview_required`；批准后 `delegate_output` 返回已确认正文；拒绝、确认超时过期、回信窗口超时、取消及开关热关断各自落入对应终态并清空未发送草稿；审计与 `GET /v2/delegate` 不含回信正文 |
