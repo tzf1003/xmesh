@@ -21,7 +21,7 @@ Gateway 与入口不保存设备资源，见 [INV-03](../constraints/invariants.
 ### 转发
 
 1. 若本连接设置过默认 device，且工具名不含设备前缀（`__` 或 `/`），则补上默认 device 的前缀。`session_set_defaults`、`devices_list`、`tools_search`、`tools_call`（及其旧点号别名）不加前缀。
-2. 鉴权，见 [CTR-AUTHZ-01](oauth-authz.md#ctr-authz-01)。
+2. 鉴权，见 [CTR-AUTHZ-01](oauth-authz.md#ctr-authz-01)。后端工具（非内置、非点号写法）在设备目录里暂未出现时（后端刚重启，`list_changed` 尚未送达），持有覆盖该设备的后端 scope（设备段为 `*` 或该设备名，后端段任意）的调用方先重新读取该设备目录再判定，其余调用直接拒绝，见 [CTR-BE-02](backend-lease.md#ctr-be-02)。
 3. 补全默认 `cwd` 与 `env`：仅当参数里没有这两个键，且目标是 `sys_*`、`exec_*`、`pty_*`、`fs_*` 这类内置工具并在其输入模式里声明了该参数。后端工具（如 `ida_*`）的参数原样透传，哪怕它也有名为 `cwd` 或 `env` 的参数。调用方显式传入的值，包括空字符串，都不覆盖。
 4. 写审计开始记录。
 5. 把请求发给目标 Agent。

@@ -551,6 +551,13 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **兼容性**：`tools/list` 仅暴露合法新名称；`tools/call`、`tools_call`、`tools_search`、`agent.authz`、`agent.disabled_tools`、`gateway.pinned_tools` 与 `config.Parse` 对旧点号名称与 `/` 设备前缀保留调用侧/配置侧向后兼容（注意混合新旧节点时建议两端协同升级，或经新 Gateway 聚合与兼容重写）。
 - **验证状态**：待本次收尾全量检查与 CI 确认；Antigravity / Orca 真机 OAuth MCP 联调与 Windows/macOS 原生 CI 表现待 PR CI 与联调确认，标为「未验证」。
 
+## 2026-12-02 后端重启后的工具调用先重读设备目录（#249）
+
+- **问题**：`scripts/smoke_backend.py:167` 偶发返回 `unauthorized`（本机 master 连续 200 次中 7 次失败；CI 的 Windows 与 macOS 有记录）。后端崩溃时 Agent 移除工具，Gateway 的设备目录与后端映射（`view.setBackends`）只在 `list_changed` 送达或刷新完成后更新。`backend_acquire` 返回后（CTR-BE-02）立即调用同名工具，若映射尚未更新，`oauth.Allows` 因查不到后端拒绝。
+- **实现**：`internal/role/gateway/gateway.go` 的 `view.refreshMissingBackend`，在转发与接收中间件鉴权前调用。仅对非本机主体、非点号写法、非内置工具且设备目录缺该工具名的调用，取消在途读取、重读设备目录并等待完成。映射仍只来自声明 `backend_meta` 的 Agent，#239 的信任边界不变。
+- **代价**：只有持有覆盖该设备的后端 scope（设备段为 `*` 或该设备名，后端段任意）的调用方，调用目录中不存在的后端工具名时才多一次 `tools/list` 与 `sys.info` 远端调用；其余调用不读取设备，直接拒绝。已知限制：每次此类调用都重读，无冷却；同设备并发时新调用取消在途读取，持续并发下等待可能延长；`Tools()` 或 `sys.info` 失败后 5 秒内同设备的此类调用不再重读，直接拒绝（沿用刷新退避，未改）。持有同设备其他后端 scope 的调用方也会重读一次（缺失工具属于哪个后端，读完目录才知道），再按真实后端拒绝。
+- **验证状态**：`go test -race ./internal/role/gateway/` 通过；回归测试 `Test_BackendToolCallRefreshesCatalogueBeforeRefusing` 在未修复的 `gateway.go` 上失败、修复后 `-count=20 -race` 通过；`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope` 覆盖 scope 预剪枝；本机 smoke 在最终树（含预剪枝）上连续 200 次 0 失败。Windows 与 macOS 未验证，以 CI 为准。
+
 ## 2026-11-30 后端 scope 按真实后端名判定，不再从对外工具名反推（#239）
 
 - **问题**：`oauth.Allows` 默认分支用 `Cut(tool, "_")` 取后端名，但对外工具名超长时后端前缀会被截断并附哈希（`FormatExposedName`），完整后端名的 scope 因此失配，也可能和恰好叫截断名的另一个后端串用 scope。
