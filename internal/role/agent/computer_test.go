@@ -401,4 +401,11 @@ func TestComputerSchemasExposeSupportedActionsAndCoordinateRequirements(t *testi
 	if description := specs["computer_act"].desc; !strings.Contains(description, "image pixel") || !strings.Contains(description, "unknown") {
 		t.Fatal("Agent action guidance omits observation or uncertainty semantics", description)
 	}
+	advertisedAction := specs["computer_act"].schema["properties"].(map[string]any)["actions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	if dy := advertisedAction["delta_y"].(map[string]any)["description"].(string); !strings.Contains(dy, "Positive moves the view up") || !strings.Contains(dy, "negative moves it down") {
+		t.Fatal("Advertised delta_y omits the measured vertical direction", dy)
+	}
+	if dx := advertisedAction["delta_x"].(map[string]any)["description"].(string); !strings.Contains(dx, "not verified") || strings.Contains(dx, "right") || strings.Contains(dx, "left") {
+		t.Fatal("Advertised delta_x states a horizontal direction", dx)
+	}
 }

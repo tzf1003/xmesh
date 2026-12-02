@@ -157,9 +157,8 @@ func computerSpecs() map[string]spec {
 	actionProps["button"] = map[string]any{"type": "string", "enum": []string{"left", "middle", "right"}, "default": "left"}
 	actionProps["clicks"] = map[string]any{"type": "integer", "minimum": 0, "maximum": 3, "description": "Click count; omitted or zero means one click."}
 	actionProps["duration_ms"] = map[string]any{"type": "integer", "minimum": 0, "maximum": 2000, "description": "Finite drag or wait duration. Explicit durations in a batch total at most 4000 ms."}
-	for _, k := range []string{"delta_x", "delta_y"} {
-		actionProps[k] = map[string]any{"type": "integer", "minimum": -10000, "maximum": 10000, "description": "Discrete wheel steps; positive means right or down. The pointer moves to x,y before scrolling."}
-	}
+	actionProps["delta_x"] = map[string]any{"type": "integer", "minimum": -10000, "maximum": 10000, "description": "Discrete horizontal wheel steps; the horizontal direction is not verified. The pointer moves to x,y before scrolling."}
+	actionProps["delta_y"] = map[string]any{"type": "integer", "minimum": -10000, "maximum": 10000, "description": "Discrete vertical wheel steps. Positive moves the view up toward the start of the content; negative moves it down. Verified on Linux (X11) and Windows; macOS is not verified. The pointer moves to x,y before scrolling."}
 	actionProps["text"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 65536, "x-max-utf8-bytes": 65536, "description": "Unicode text, limited by the server to 65536 UTF-8 bytes. maxLength is the JSON Schema code-point upper bound; clients must also count encoded bytes and split larger text into finite actions. Uses native text input; clipboard permission is separate."}
 	actionProps["keys"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 32}, "description": "One finite chord, pressed in order and released in reverse. Supports single characters, Control, Alt, Shift, Meta/Command/Win, Enter, Tab, Escape, Backspace, Delete, Space, arrows, Home, End, PageUp, PageDown and F1-F12."}
 	when := func(types []string, fields ...string) map[string]any {
