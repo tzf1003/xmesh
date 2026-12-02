@@ -1,4 +1,4 @@
-import type { ComponentChildren, JSX } from "preact";
+import type { ComponentChildren, JSX, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ActionError } from "../shared/ipc";
 import { errorText, useT } from "./i18n";
@@ -62,19 +62,25 @@ export function ResourceView<T>({
   return <>{children(resource.data, false)}</>;
 }
 
-/** A dialog the user must answer. Escape cancels; focus starts on the first button and stays inside. */
+/**
+ * A dialog the user must answer. Escape cancels; focus starts on the first button and stays inside.
+ * Closing returns focus to `returnFocus` if given, else to whatever had focus when the dialog mounted.
+ */
 export function Dialog({
   title,
   children,
   onClose,
   testid = "dialog",
   drawer = false,
+  returnFocus,
 }: {
   title: string;
   children: ComponentChildren;
   onClose: () => void;
   testid?: string;
   drawer?: boolean;
+  /** Read on close. Give the opener when it may be disabled while the dialog is pending: a focused control that is disabled loses focus, so it is not active when the dialog mounts. */
+  returnFocus?: RefObject<HTMLElement>;
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
@@ -108,7 +114,7 @@ export function Dialog({
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      previous?.focus?.();
+      (returnFocus?.current ?? previous)?.focus?.();
     };
   }, []);
   return (

@@ -10,6 +10,7 @@
 | --- | --- | --- | --- | --- |
 | #219 加入 AGENTS.md 与 HANDOFF.md | claude | `claude/project-thread-tse5ie` | 进行中，PR 待评审 | 等另一个会话交叉评审和 CI 全绿后合并；看板需用户先建，见下 |
 | #215 委托：活会话回复回收 | antigravity | `antigravity/delegate-session-reply` | 待评审，已开草稿 PR | 等 CI 全绿与另一个会话交叉评审 |
+| #248 策略预览关闭后焦点未回到「应用到云端」 | claude | `claude/policy-preview-focus-248` | 待评审，已开草稿 PR | 根因：预览期间按钮禁用丢焦，Dialog 挂载时捕获到 body；已用 `returnFocus` 修复。等全量 CI 全绿与另一个会话交叉评审，不合并 |
 
 ## 需要用户做的事
 

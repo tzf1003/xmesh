@@ -354,8 +354,12 @@ test("policy: applying previews the draft, and saving writes the reviewed policy
   await refresh.click();
   await page.getByTestId("confirm-cancel").click();
   await expect(page.getByTestId("mesh-policy-text")).toHaveValue(/save-draft/);
+  // The trigger is disabled while the preview request runs, and a focused control that is
+  // disabled drops focus. Hold the request open across frames so that path runs every time.
+  await patch({ delayMs: 200 });
   await applyDraft.click();
   await expect(page.getByTestId("mesh-policy-plan").getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  await patch({ delayMs: 0 });
   await expect(page.getByTestId("mesh-diff")).toContainText("save-draft");
   const preview = page.getByRole("dialog", { name: "预览完整策略差异" });
   await expect(preview).toHaveAttribute("aria-modal", "true");
