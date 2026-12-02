@@ -97,6 +97,9 @@ func authCode(t *testing.T, h *httptest.Server, id, verifier string, requestedSc
 		t.Fatal(resp.StatusCode, string(b))
 	}
 	redirect, _ := url.Parse(resp.Header.Get("Location"))
+	if got := redirect.Scheme + "://" + redirect.Host + redirect.Path; got != "http://127.0.0.1:1234/callback" {
+		t.Fatal("302 went to", got)
+	}
 	if redirect.Query().Get("state") != "test-state" {
 		t.Fatal(redirect)
 	}

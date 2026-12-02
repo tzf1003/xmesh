@@ -603,3 +603,11 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **CI**：`.github/workflows/go.yml` 的 `test` 作业在 Linux 上用 npm 安装固定版本 `@anthropic-ai/claude-code@2.1.332`，经 `XMESH_TEST_CLAUDE_CODE_BIN` 传给测试；Windows 与 macOS 上该测试跳过。
 - **验证**（本机 Linux，Claude Code 2.1.332）：`go test -race ./internal/delegate/` 通过，固定版本的 npm 安装件连续两次运行均通过。
 - **已知限制（未自动化）**：交互式 TUI（非 `-p`）的忙碌回合排队未覆盖；Windows、macOS 上的真实进程注入未运行。Claude Code 的收件协议是其内部接口，升级版本后须重跑该测试。
+
+## 2026-12-02 ingress 授权登录后跳回本机回调（#251）
+
+- **问题**：登录页的 CSP `form-action 'self'` 让浏览器拒绝跟随提交口令后的 302 到 `http://127.0.0.1:<端口>/callback`，页面停在登录页，用户只能手动打开响应头里的 Location。Chromium 控制台记录为 `violates the following Content Security Policy directive: "form-action 'self'"`。此前的 Python 模拟客户端与 Go 测试只校验 302 与 Location，不执行 CSP，因此未暴露。
+- **修复**：`internal/oauth/server.go` 的 `loginCSP` 在 `redirect_uri` 为 `http://127.0.0.1`（任意端口）时把回调 origin 追加到 `form-action`；`https` 回调不追加。
+- **测试**：`Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin`（`internal/oauth/browser_login_test.go`）用真实 Chromium 走完登录页、口令提交、302 到本机回调、token 交换；未设置 `XMESH_TEST_BROWSER` 时跳过。`Test_CTROAUTH01_LoginCSPAllowsOnlyLoopbackCallback` 与 `Test_CTROAUTH01_LoginRedirectAllowedByCSP` 在任何平台运行。去掉修复后，E2E 失败于同一条 `form-action` 违规。
+- **CI**：`.github/workflows/go.yml` 的 `test` 作业在 Linux 上以 `XMESH_TEST_BROWSER=google-chrome` 运行 E2E；其他平台跳过。
+- **未验证**：E2E 把 issuer 映射到回环地址。issuer 为公网或局域网地址时，Chrome 的 Private Network Access / Local Network Access 是否额外拦截回环跳转，未在真实部署环境验证。
