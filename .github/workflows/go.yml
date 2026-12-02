@@ -105,7 +105,19 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: "22"
+      - name: Install pinned Claude Code for the delegate injection test
+        if: runner.os == 'Linux'
+        run: npm install --prefix "$RUNNER_TEMP/claude-code" --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
       - run: go test -race ./... -timeout=120s
+      - name: Delegate injection into a real Claude Code process
+        if: runner.os == 'Linux'
+        env:
+          XMESH_TEST_CLAUDE_CODE_BIN: ${{ runner.temp }}/claude-code/node_modules/.bin/claude
+        run: go test -race ./internal/delegate -run '^Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession$' -count=1 -timeout=300s -v
       - run: go vet ./...
       - name: 1 GiB file transfer roundtrip
         if: needs.contracts.outputs.extended == 'true'

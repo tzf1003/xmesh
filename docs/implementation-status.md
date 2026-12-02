@@ -516,7 +516,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **验证**（2026-11-16，开发容器）：`go vet ./...` 通过；`go test -race ./...` 39 个包通过，无数据竞争；`GOOS=windows` 与 `GOOS=darwin` 下委托相关包 `go vet` 通过，`GOOS=windows go build ./cmd/xmesh` 通过；`scripts/conformance_check.py` 153/153；`docs/contracts/schemas/check_examples.py` 通过。
 - **Codex 运行器冒烟**（2026-11-26，Linux）：修正续聊时 `--sandbox` 的位置。真实 Codex CLI 0.172.0 上的新任务和按 `session_id` 续聊已通过，见 [验证记录](validation/2026-11-26-codex-delegate-runner.md)。
 - **未验证**：
-  - 向真实运行中的 Claude Code 会话注入：目前只有对伪造 socket 的单元测试。Claude Code 在忙碌回合中如何排队注入消息，未测。
+  - 向真实运行中的 Claude Code 会话注入：2026-12-02 起由真实 Claude Code 进程的自动测试覆盖（`-p` 模式，见下方 2026-12-02 一节）；交互式 TUI 的忙碌回合排队仍未覆盖。
   - Windows 上的命名管道写入、进程存活判断与进程树终止，以及 macOS 上的进程树终止：只做了交叉编译，未在对应系统上运行。
 - **补充单测（#211）**：用内存连接和虚拟时钟覆盖注入写入的 `write_timeout` 与 `write_failed` 两个原因码。
 - **契约已补充的两处细节**（见 [delegate.md](contracts/delegate.md)）：`mode: write` 未开启时，在解析 `cwd` 之前即返回 `policy_denied`；`session_id` 续聊限定为同一调用方、同一运行器的任务返回过的值。
@@ -596,3 +596,10 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
   - `internal/policy/sandbox.go`：Windows 未安装托管运行器（例如默认关闭 `windows_appcontainer`）时，L2 拒绝仍返回 `policy_denied` / `sandbox.unavailable`，并将 `reason` 更正为明确的 Windows 启用说明，而非沿用 Linux `bubblewrap` 提示（`Test_WindowsL2SandboxUnavailableWithoutRunner`）。
   - `cmd/xmesh/windows_l2_serve_windows_test.go`：新增 `Test_WindowsL2ServeDefaultOffRefusesL2`（默认开关关闭时 `exec.run` 与 `pty.open` 均返回 `sandbox.unavailable` 且不创建 `state/sandbox`）、`Test_WindowsL2ServeExecStdinEnvTimeout`（真实 `serve` 下的 stdin、环境变量传递与超时回收）、`Test_WindowsL2ServePTYDefaultShell`（省略 `shell` 时默认 `auto` shell 的 ConPTY、resize、工作区外拒绝与 `pty.close` 回收）。
   - 文档同步：更新 [08-security.md](design/08-security.md)、本文件实现状态总表、[real-environment-runbook.md](validation/real-environment-runbook.md) 与 [recovery.md](agent/recovery.md)；**默认开关保持关闭，待 `#201` 真机验收通过后放开**。
+
+## 2026-12-02 委托注入的真实 Claude Code 进程测试（#209）
+
+- **测试**：`internal/delegate/claude_code_integration_test.go` 的 `Test_CTRDLG04_InjectsIntoRunningClaudeCodeSession` 启动真实 Claude Code 进程（`-p` 非交互模式），模型端点指向本机 mock Messages API，无需认证。流程：回合 1 挂起期间 `delegate.list` 报告 `status: busy`；`allow_sessions` 为假时 `sessions` 为空、`send` 返回 `policy_denied`（`rule: delegate.sessions_disabled`）；开启后注入，回执为 `delivered`、`tier: push`、`status: busy`；框定文本在回合 1 结束后的请求中出现，且全部请求体中恰好一次；进程退出后会话不再列出。
+- **CI**：`.github/workflows/go.yml` 的 `test` 作业在 Linux 上用 npm 安装固定版本 `@anthropic-ai/claude-code@2.1.332`，经 `XMESH_TEST_CLAUDE_CODE_BIN` 传给测试；Windows 与 macOS 上该测试跳过。
+- **验证**（本机 Linux，Claude Code 2.1.332）：`go test -race ./internal/delegate/` 通过，固定版本的 npm 安装件连续两次运行均通过。
+- **已知限制（未自动化）**：交互式 TUI（非 `-p`）的忙碌回合排队未覆盖；Windows、macOS 上的真实进程注入未运行。Claude Code 的收件协议是其内部接口，升级版本后须重跑该测试。
