@@ -95,21 +95,25 @@ func Test_BackendToolCallRefreshesCatalogueBeforeRefusing(t *testing.T) {
 	}
 }
 
-// Only a caller holding a backend scope on the device makes the view read the device for a missing
-// tool. The backend is unknown until the read, so only the device part of the scope can be checked
-// first. A caller without one is refused with no device read at all.
+// Only a caller holding a backend scope that covers this device makes the view read the device for a
+// missing tool. The backend is unknown until the read, so only the device part of a scope is checked
+// first. A caller without one is refused with no device read. A caller holding another backend on this
+// device is read, then refused by its real backend.
 // conformance: CTR-BE-02
 func Test_MissingBackendToolReadsDeviceOnlyForDeviceScope(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		scopes    []string
-		forwarded bool
+		forwarded bool // the call reaches the Agent
+		read      bool // the view reads the device for the missing tool
 	}{
-		{"device scope", []string{"backend:device:*"}, true},
-		{"wildcard scope", []string{"backend:*:*"}, true},
-		{"other device", []string{"backend:other:*"}, false},
-		{"no backend scope", []string{"devices:read", "sys:*"}, false},
-		{"invalid scope", []string{"backend:*:*", "not-a-scope"}, false},
+		{"device scope", []string{"backend:device:*"}, true, true},
+		{"device specific backend", []string{"backend:device:ida"}, true, true},
+		{"wildcard scope", []string{"backend:*:*"}, true, true},
+		{"device, other backend", []string{"backend:device:other"}, false, true},
+		{"other device", []string{"backend:other:*"}, false, false},
+		{"no backend scope", []string{"devices:read", "sys:*"}, false, false},
+		{"invalid scope", []string{"backend:*:*", "not-a-scope"}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -120,27 +124,23 @@ func Test_MissingBackendToolReadsDeviceOnlyForDeviceScope(t *testing.T) {
 			session := l.openCaller(t, ctx)
 			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "local__ida_echo", Arguments: map[string]any{"value": 1}})
 			refused := err != nil || res.IsError
-			reads := l.reads.Load() - before
+			if reads := l.reads.Load() - before; (reads > 0) != tc.read {
+				t.Fatalf("device reads = %d, want read=%t", reads, tc.read)
+			}
 			if tc.forwarded {
 				if refused {
-					t.Fatalf("a caller with a device backend scope was refused: err=%v result=%+v", err, res)
+					t.Fatalf("a caller holding a scope for this backend was refused: err=%v result=%+v", err, res)
 				}
 				if n := l.echoes.Load(); n != 1 {
 					t.Fatalf("backend tool reached the Agent %d times, want 1", n)
 				}
-				if reads == 0 {
-					t.Fatal("a missing backend tool was not read from the device")
-				}
 				return
 			}
 			if !refused {
-				t.Fatal("a caller without a device backend scope was forwarded")
+				t.Fatal("a caller without a scope for this backend was forwarded")
 			}
 			if n := l.echoes.Load(); n != 0 {
 				t.Fatalf("refused call reached the Agent %d times", n)
-			}
-			if reads != 0 {
-				t.Fatalf("refused caller made %d device reads, want 0", reads)
 			}
 		})
 	}

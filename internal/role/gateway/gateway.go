@@ -385,7 +385,7 @@ func (v *view) unauthorized(device, tool, requested string) *toolerr.Error {
 // backend_acquire returns. So a tool the catalogue does not list is read again before the decision.
 // A tool the catalogue lists without a recorded backend (an Agent that does not declare backend_meta)
 // is refused at once: a fresh read gives the same answer.
-// A caller with no backend scope on this device is refused before any read: a read cannot make its call allowed.
+// A caller holding no backend scope that covers this device is refused before any read: a read cannot make its call allowed.
 func (v *view) refreshMissingBackend(ctx context.Context, name, tool, backend string) {
 	if v.p.Local || backend != "" || strings.Contains(tool, ".") || builtin(tool) {
 		return
