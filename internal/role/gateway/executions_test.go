@@ -31,6 +31,10 @@ func TestGatewayAsyncExecutionUsesAcceptingTransport(t *testing.T) {
 	t.Cleanup(logger.Close)
 	var complete atomic.Bool
 	var wrongSession atomic.Bool
+	// The fixture keeps reporting accepted until the test has read the accepted
+	// snapshot. The monitor's first poll lands about one second after acceptance, so
+	// reporting running earlier would make the snapshot depend on scheduler speed (#256).
+	var acceptedObserved atomic.Bool
 	dial := func(ctx context.Context, _ mesh.Peer, _ Principal, opts mcpmux.Options) (*mcpmux.Bridge, error) {
 		server := mcp.NewServer(&mcp.Implementation{Name: "ui-fixture", Version: "1"}, nil)
 		var mu sync.Mutex
@@ -47,7 +51,10 @@ func TestGatewayAsyncExecutionUsesAcceptingTransport(t *testing.T) {
 					if acceptedSession != req.Session.ID() {
 						wrongSession.Store(true)
 					}
-					status := "running"
+					status := "accepted"
+					if acceptedObserved.Load() {
+						status = "running"
+					}
 					if complete.Load() {
 						status = "passed"
 					}
@@ -76,6 +83,7 @@ func TestGatewayAsyncExecutionUsesAcceptingTransport(t *testing.T) {
 	if len(active) != 1 || active[0].State != "async" || active[0].TaskStatus != "accepted" || active[0].Layer != "gateway" {
 		t.Fatalf("accepted task snapshot: %+v", active)
 	}
+	acceptedObserved.Store(true)
 	id := active[0].ID
 	waitFor(t, "task reaches running state", 4*time.Second, func() bool {
 		active, _ := logger.Executions()
