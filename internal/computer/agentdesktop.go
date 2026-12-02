@@ -612,7 +612,7 @@ func foregroundCommand(a Action, f *Frame, ds []adDisplay) ([][]string, error) {
 			}
 			return [][]string{{"--headed", "mouse-click", "--xy", xy(x, y), "--button", b, "--count", strconv.Itoa(n)}}, nil
 		}
-		// Wheel deltas are discrete steps. Measured with agent-desktop 1.0.2 on linux-x64 (X11) and win32-x64: positive dy moves the view up, toward the start of the content, and negative dy moves it down. dx direction is not measured; macOS is not verified.
+		// Wheel deltas are discrete steps. Measured with agent-desktop 1.0.2 and 1.3.1 on linux-x64 (X11) and win32-x64: positive dy moves the view up, toward the start of the content, and negative dy moves it down. dx direction is not measured; macOS is not verified.
 		return [][]string{{"--headed", "mouse-wheel", "--x", strconv.Itoa(x), "--y", strconv.Itoa(y), "--dx", strconv.Itoa(a.DeltaX), "--dy", strconv.Itoa(a.DeltaY)}}, nil
 	case "drag":
 		x, y, err := desktopPoint(f, ds, *a.X, *a.Y)
