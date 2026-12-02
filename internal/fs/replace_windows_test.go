@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 )
 
 func Test_WindowsAtomicReplaceExactFilename(t *testing.T) {
@@ -56,7 +58,7 @@ func Test_WindowsAtomicReplaceOpenReader(t *testing.T) {
 	if err := atomicWrite(target, []byte("old"), ""); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := openRead(target)
+	reader, err := atomicfile.Open(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +86,7 @@ func Test_WindowsAtomicReplaceLongPath(t *testing.T) {
 	if err := atomicWrite(target, []byte("old"), ""); err != nil {
 		t.Fatal(err, errors.Unwrap(err))
 	}
-	reader, err := openRead(target)
+	reader, err := atomicfile.Open(target)
 	if err != nil {
 		t.Fatal(err)
 	}

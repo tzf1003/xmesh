@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/tzf1003/xmesh/docs/contracts/schemas"
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/cfpreferred"
 	"github.com/tzf1003/xmesh/internal/computer"
 	"github.com/tzf1003/xmesh/internal/cwd"
@@ -498,7 +498,7 @@ func (c *Config) HasRole(role string) bool {
 	return false
 }
 func Load(path string) (*Config, error) {
-	b, e := os.ReadFile(path)
+	b, e := atomicfile.ReadFile(path)
 	if e != nil {
 		return nil, e
 	}
