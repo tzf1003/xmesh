@@ -398,21 +398,27 @@ def launch_command(kind, args):
         return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA",
                 "-File", str(FIXTURES / "winforms_fixture.ps1")]
     if kind == "electron":
-        return [args.electron, str(FIXTURES / "electron"), *electron_flags(sys.platform)]
+        return [args.electron, str(FIXTURES / "electron"), *electron_flags()]
     if kind == "notepad":
         return ["notepad.exe"]
     raise HarnessError(f"unknown fixture {kind!r}")
 
 
-def electron_flags(platform):
-    """Chromium switches for the Electron fixture. On Linux, the CI run of 2026-12-02 (PR #245 at 5a37e91)
-    saw the app start and render but never list its window, which is the engine troubleshooting table's
-    "bus entry but no windows" case; that table names --force-renderer-accessibility as the fix. Windows
-    exposed the window without it and passed, so the switch is passed on Linux only."""
-    flags = ["--no-sandbox", "--disable-gpu"]
+def electron_flags():
+    """Chromium switches for the Electron fixture: --no-sandbox because the unpacked fixture's chrome-sandbox
+    is not setuid, --disable-gpu for the headless runners."""
+    return ["--no-sandbox", "--disable-gpu"]
+
+
+def electron_env(platform):
+    """Environment for the Electron fixture. On Linux, Chromium registers an app with AT-SPI only when
+    accessibility is on: a GNOME session turns it on through org.gnome.desktop.interface toolkit-accessibility,
+    and ACCESSIBILITY_ENABLED, GNOME_ACCESSIBILITY or QT_ACCESSIBILITY does the same. A bare CI runner has none
+    of them, so list-apps showed no electron app (ubuntu-24.04, uid 1001, PR #245 at 5a37e91 and 26dcc21).
+    ACCESSIBILITY_ENABLED=1 fixed it in that container; --force-renderer-accessibility alone did not."""
     if platform.startswith("linux"):
-        flags.append("--force-renderer-accessibility")
-    return flags
+        return {"ACCESSIBILITY_ENABLED": "1"}
+    return {}
 
 
 def stop(proc):
@@ -435,6 +441,8 @@ def run_app(kind, needle, engine, args, workdir):
     report = {"app": kind, "window_title": needle, "steps": [], "ok": False}
     state_path = None
     env = dict(os.environ, XMESH_AD_TITLE=needle)
+    if kind == "electron":
+        env.update(electron_env(sys.platform))
     if kind != "notepad":
         state_path = artifacts / "state.json"
         state_path.unlink(missing_ok=True)

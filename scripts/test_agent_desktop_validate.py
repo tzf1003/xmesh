@@ -284,13 +284,15 @@ class FindWindowTest(unittest.TestCase):
         self.assertIn("ACTION_NOT_SUPPORTED", str(raised.exception))
 
 
-class ElectronFlagsTest(unittest.TestCase):
-    def test_linux_turns_on_renderer_accessibility(self):
-        self.assertEqual(adv.electron_flags("linux"),
-                         ["--no-sandbox", "--disable-gpu", "--force-renderer-accessibility"])
+class ElectronLaunchTest(unittest.TestCase):
+    def test_flags_are_no_sandbox_and_no_gpu(self):
+        self.assertEqual(adv.electron_flags(), ["--no-sandbox", "--disable-gpu"])
 
-    def test_windows_keeps_the_flags_it_passed_with(self):
-        self.assertEqual(adv.electron_flags("win32"), ["--no-sandbox", "--disable-gpu"])
+    def test_linux_turns_on_accessibility_through_the_environment(self):
+        self.assertEqual(adv.electron_env("linux"), {"ACCESSIBILITY_ENABLED": "1"})
+
+    def test_windows_needs_no_extra_environment(self):
+        self.assertEqual(adv.electron_env("win32"), {})
 
 
 class FakeNotepad:
