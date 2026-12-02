@@ -78,9 +78,11 @@
       "1.2.0"
     ],
     "validated_platforms": [
-      "darwin-arm64"
+      "darwin-arm64",
+      "linux-x64",
+      "win32-x64"
     ],
-    "record": "docs/validation/2026-11-09-agent-desktop-1.2.0.md"
+    "record": "docs/validation/2026-12-02-agent-desktop-automated.md"
   },
   "upstream": {
     "latest": "1.1.0"
