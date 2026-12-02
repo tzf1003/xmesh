@@ -16,6 +16,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/filelock"
 	"github.com/tzf1003/xmesh/internal/privdir"
@@ -33,7 +34,7 @@ func hasPrefix(path string, prefixes ...string) bool {
 
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request, _ *call) {
 	path := s.o.Store.Path()
-	raw, err := os.ReadFile(path)
+	raw, err := atomicfile.ReadFile(path)
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return
@@ -70,7 +71,7 @@ func ifMatch(w http.ResponseWriter, r *http.Request) (string, bool) {
 // readMatchedLocked returns the configuration file bytes when they still carry the ETag match. The
 // caller holds configMu. A failure is reported to w and returns false.
 func (s *Server) readMatchedLocked(w http.ResponseWriter, match string) ([]byte, bool) {
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return nil, false
@@ -264,7 +265,7 @@ func (s *Server) storeConfigLocked(old, next []byte, diff []v2.ConfigChange) (et
 		return "", false, err
 	}
 	defer lock.Close()
-	current, err := os.ReadFile(s.o.Store.Path())
+	current, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		return "", false, err
 	}
@@ -436,7 +437,8 @@ func oneLine(text string) string {
 }
 
 // writeAtomic replaces path with data via a temporary file in the same directory,
-// keeping the file's mode (0600 for a new one).
+// keeping the file's mode (0600 for a new one). Readers may hold path open; atomicfile
+// keeps the replacement from failing on Windows.
 func writeAtomic(path string, data []byte) error {
 	mode := os.FileMode(0600)
 	if st, err := os.Stat(path); err == nil {
@@ -458,7 +460,7 @@ func writeAtomic(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(name, path)
+		err = atomicfile.Replace(name, path)
 	}
 	if err != nil {
 		_ = os.Remove(name)

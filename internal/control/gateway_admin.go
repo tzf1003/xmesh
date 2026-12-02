@@ -3,9 +3,9 @@ package control
 import (
 	"context"
 	"net/http"
-	"os"
 
 	v2 "github.com/tzf1003/xmesh/api/control/v2"
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 )
 
 // --- gateway reach (CTR-CTL-13) ---
@@ -31,7 +31,7 @@ func (s *Server) updateGateway(w http.ResponseWriter, r *http.Request, _ *call) 
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	old, err := os.ReadFile(s.o.Store.Path())
+	old, err := atomicfile.ReadFile(s.o.Store.Path())
 	if err != nil {
 		failWith(w, newError(v2.ErrInternal, "无法读取配置文件"))
 		return

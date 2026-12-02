@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/cwd"
 	"github.com/tzf1003/xmesh/internal/toolerr"
 )
@@ -273,7 +274,7 @@ func Test_UploadAtomicReaders(t *testing.T) {
 	s, root := fixture(t)
 	a, b := bytes.Repeat([]byte("a"), 64<<10), bytes.Repeat([]byte("b"), 64<<10)
 	call(t, s, "fs.upload", uploadArgs("target", a, false))
-	reader, err := openRead(filepath.Join(root, "target"))
+	reader, err := atomicfile.Open(filepath.Join(root, "target"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +289,7 @@ func Test_UploadAtomicReaders(t *testing.T) {
 				return
 			default:
 			}
-			f, err := openRead(filepath.Join(root, "target"))
+			f, err := atomicfile.Open(filepath.Join(root, "target"))
 			if err != nil {
 				errCh <- err
 				return

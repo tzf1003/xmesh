@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/cwd"
 	"github.com/tzf1003/xmesh/internal/toolerr"
@@ -368,7 +369,7 @@ func kind(st fs.FileInfo) string {
 	}
 }
 func readBounded(path string, limit int64) ([]byte, error) {
-	f, e := openRead(path)
+	f, e := atomicfile.Open(path)
 	if e != nil {
 		if os.IsNotExist(e) {
 			return nil, toolerr.Path(path, "not_found")
@@ -443,7 +444,7 @@ func atomicWrite(path string, b []byte, expected string) error {
 			return conflict(path, current)
 		}
 	}
-	if e = atomicReplace(tmp, path); e != nil {
+	if e = atomicfile.Replace(tmp, path); e != nil {
 		return toolerr.Internal("fs.rename", e)
 	}
 	return nil
