@@ -12,6 +12,14 @@
 - 钉住版本：1.3.1 → 1.4.0
 - 校验范围：tarball 的 sha512；六个平台的二进制与 helper 逐一比对 `.sha256` 侧车。没有运行任何上游二进制，也没有运行 postinstall。
 
+## 已验收版本
+
+`validation.validated_versions` 在本次变更前为 `1.0.2`、`1.2.0`、`1.3.1`，各版本的依据如下：
+
+- `1.0.2`：linux-x64 与 win32-x64 的 CI 自动验收，见 `docs/validation/2026-12-02-agent-desktop-automated.md`。
+- `1.2.0`：darwin-arm64 上的验收，见 `docs/validation/2026-11-09-agent-desktop-1.2.0.md`。
+- `1.3.1`：linux-x64 与 win32-x64 的 CI 自动验收，见 `docs/validation/agent-desktop-1.3.1.md`。
+
 ## 六个平台的 SHA-256
 
 | 平台 | 二进制 | sha256 | helper | helper sha256 |
