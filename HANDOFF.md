@@ -11,6 +11,7 @@
 | #219 加入 AGENTS.md 与 HANDOFF.md | claude | `claude/project-thread-tse5ie` | 进行中，PR 待评审 | 等另一个会话交叉评审和 CI 全绿后合并；看板需用户先建，见下 |
 | #215 委托：活会话回复回收 | antigravity | `antigravity/delegate-session-reply` | 待评审，已开草稿 PR | 等 CI 全绿与另一个会话交叉评审 |
 | PR #241 agent-desktop 钉住 1.3.1（无关联 issue，机器人分支） | claude | `automation/agent-desktop-1.3.1` | 草稿，CI 自动验收通过，全量 CI 结果见 PR 描述 | 等另一个会话交叉评审（AGENTS §4）并给出结论；不合并 |
+| #259 登录页显示回调域名（PR #260） | claude | `claude/oauth-show-callback-origin` | 草稿 PR 已开，等全量 CI | 全量 CI 绿后等另一个会话交叉评审（AGENTS §4）；不合并 |
 
 ## 需要用户做的事
 
