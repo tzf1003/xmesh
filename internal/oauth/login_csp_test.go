@@ -1,6 +1,8 @@
 package oauth
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -23,7 +25,7 @@ func Test_CTROAUTH01_LoginCSPAllowsOnlyLoopbackCallback(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			want := "default-src 'none'; form-action " + c.source + "; frame-ancestors 'none'"
+			want := "default-src 'none'; style-src " + loginStyleSource + "; form-action " + c.source + "; frame-ancestors 'none'"
 			if got := loginCSP(c.redirect); got != want {
 				t.Fatalf("loginCSP(%q) = %q, want %q", c.redirect, got, want)
 			}
@@ -44,8 +46,29 @@ func Test_CTROAUTH01_LoginRedirectAllowedByCSP(t *testing.T) {
 	if status != 200 {
 		t.Fatal(status, body)
 	}
-	want := "default-src 'none'; form-action 'self' http://127.0.0.1:1234; frame-ancestors 'none'"
+	want := "default-src 'none'; style-src " + loginStyleSource + "; form-action 'self' http://127.0.0.1:1234; frame-ancestors 'none'"
 	if got := headers.Get("Content-Security-Policy"); got != want {
 		t.Fatalf("login CSP = %q, want %q", got, want)
+	}
+}
+
+// Test_CTROAUTH01_LoginStyleAllowedByCSP checks that the page's inline stylesheet is the one the
+// policy admits. The hash is computed here, not read from loginStyleSource.
+// conformance: CTR-OAUTH-01
+func Test_CTROAUTH01_LoginStyleAllowedByCSP(t *testing.T) {
+	_, h := oauthFixture(t)
+	id := registerClient(t, h)
+	_, path := authCode(t, h, id, strings.Repeat("v", 43))
+	status, headers, body := request(t, h, "GET", path, "", "")
+	if status != 200 {
+		t.Fatal(status, body)
+	}
+	if !strings.Contains(body, "<style>"+loginStyle+"</style>") {
+		t.Fatalf("login page does not carry its stylesheet:\n%s", body)
+	}
+	sum := sha256.Sum256([]byte(loginStyle))
+	source := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	if got := headers.Get("Content-Security-Policy"); !strings.Contains(got, "style-src "+source+";") {
+		t.Fatalf("login CSP = %q, want style-src %s", got, source)
 	}
 }

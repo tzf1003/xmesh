@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -92,28 +93,41 @@ func Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin(t *testing.T) {
 	t.Cleanup(callbackSrv.Close)
 	callback := callbackSrv.URL + "/callback"
 
-	reg, _ := json.Marshal(map[string]any{"client_name": "xmesh-browser-e2e", "redirect_uris": []string{callback}, "token_endpoint_auth_method": "none"})
-	status, body := postIssuer(t, issuerClient, issuer+"/oauth/register", "application/json", reg)
-	var registered struct {
-		ClientID string `json:"client_id"`
+	// register creates a public client with one redirect URI and returns its client_id.
+	register := func(redirect string) string {
+		t.Helper()
+		reg, _ := json.Marshal(map[string]any{"client_name": "xmesh-browser-e2e", "redirect_uris": []string{redirect}, "token_endpoint_auth_method": "none"})
+		status, body := postIssuer(t, issuerClient, issuer+"/oauth/register", "application/json", reg)
+		var registered struct {
+			ClientID string `json:"client_id"`
+		}
+		if status != 201 || json.Unmarshal(body, &registered) != nil || registered.ClientID == "" {
+			t.Fatalf("register %s: status %d body %s", redirect, status, body)
+		}
+		return registered.ClientID
 	}
-	if status != 201 || json.Unmarshal(body, &registered) != nil || registered.ClientID == "" {
-		t.Fatalf("register: status %d body %s", status, body)
-	}
+	loopbackClient := register(callback)
 
 	const state = "browser-state"
 	verifier := strings.Repeat("v", 43)
 	resource := issuer + "/mcp"
-	authorize := issuer + "/oauth/authorize?" + url.Values{
-		"response_type":         {"code"},
-		"client_id":             {registered.ClientID},
-		"redirect_uri":          {callback},
-		"state":                 {state},
-		"scope":                 {"devices:read"},
-		"resource":              {resource},
-		"code_challenge_method": {"S256"},
-		"code_challenge":        {digest(verifier)},
-	}.Encode()
+	authorizeURL := func(clientID, redirect string) string {
+		return issuer + "/oauth/authorize?" + url.Values{
+			"response_type":         {"code"},
+			"client_id":             {clientID},
+			"redirect_uri":          {redirect},
+			"state":                 {state},
+			"scope":                 {"devices:read"},
+			"resource":              {resource},
+			"code_challenge_method": {"S256"},
+			"code_challenge":        {digest(verifier)},
+		}.Encode()
+	}
+	// An external https callback is registered too. Its login page names the origin and stays on
+	// the issuer: nothing is submitted, so the code is not sent to that origin.
+	externalOrigin := "https://" + strings.Repeat("abcdefghij", 6) + ".example.test:8443"
+	externalCallback := externalOrigin + "/callback"
+	externalClient := register(externalCallback)
 
 	spkiPin := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
 	c := startChrome(t, chrome, base64.StdEncoding.EncodeToString(spkiPin[:]))
@@ -140,18 +154,68 @@ func Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := c.callInto(ctx, session, "Page.navigate", map[string]any{"url": authorize}, nil); err != nil {
+	// A 360px-wide viewport, the narrowest a phone shows, so overflow from a long origin shows up.
+	if err := c.callInto(ctx, session, "Emulation.setDeviceMetricsOverride", map[string]any{"width": 360, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 		t.Fatal(err)
 	}
-	formCtx, cancelForm := context.WithTimeout(ctx, 60*time.Second)
-	defer cancelForm()
-	if err := pollUntil(formCtx, "the login form", func() (bool, error) {
-		v, err := c.eval(formCtx, session, "document.querySelector('input[name=password]') !== null")
-		ok, _ := v.(bool)
-		return ok, err
-	}); err != nil {
-		t.Fatalf("%v\n%s", err, diagnose())
+	// shot saves the viewport as a PNG when XMESH_E2E_SHOT_DIR names a directory, for review.
+	shot := func(name string) {
+		t.Helper()
+		dir := os.Getenv("XMESH_E2E_SHOT_DIR")
+		if dir == "" {
+			return
+		}
+		var out struct {
+			Data string `json:"data"`
+		}
+		if err := c.callInto(ctx, session, "Page.captureScreenshot", map[string]any{"format": "png"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		img, err := base64.StdEncoding.DecodeString(out.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, img, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("screenshot: %s", path)
 	}
+	// openLogin loads an authorize URL and waits for the login page that names want as its callback
+	// origin. The page must still be on the issuer and must fit the viewport without sideways scroll.
+	openLogin := func(authorize, want, shotName string) {
+		t.Helper()
+		if err := c.callInto(ctx, session, "Page.navigate", map[string]any{"url": authorize}, nil); err != nil {
+			t.Fatal(err)
+		}
+		pageCtx, cancelPage := context.WithTimeout(ctx, 60*time.Second)
+		defer cancelPage()
+		wantJS, _ := json.Marshal(want)
+		if err := pollUntil(pageCtx, "the login page for "+want, func() (bool, error) {
+			v, err := c.eval(pageCtx, session, fmt.Sprintf(`(() => {
+				const origin = document.querySelector('#callback');
+				return origin !== null && origin.textContent === %s && document.querySelector('input[name=password]') !== null;
+			})()`, wantJS))
+			ok, _ := v.(bool)
+			return ok, err
+		}); err != nil {
+			t.Fatalf("%v\n%s", err, diagnose())
+		}
+		where, err := c.eval(ctx, session, "location.origin")
+		if s, _ := where.(string); err != nil || s != issuer {
+			t.Fatalf("the login page left the issuer: location.origin=%v err=%v\n%s", where, err, diagnose())
+		}
+		fits, err := c.eval(ctx, session, "document.documentElement.scrollWidth <= window.innerWidth")
+		if ok, _ := fits.(bool); err != nil || !ok {
+			t.Fatalf("the login page is wider than the 360px viewport: fits=%v err=%v\n%s", fits, err, diagnose())
+		}
+		shot(shotName)
+	}
+	openLogin(authorizeURL(externalClient, externalCallback), externalOrigin, "login-external-https.png")
+	openLogin(authorizeURL(loopbackClient, callback), callbackSrv.URL, "login-loopback.png")
 
 	pw, _ := json.Marshal(password)
 	submitted, err := c.eval(ctx, session, fmt.Sprintf(`(() => {
@@ -182,8 +246,8 @@ func Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin(t *testing.T) {
 	}
 
 	// The CLI side: exchanging the code with the PKCE verifier yields an access token.
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {hit.code}, "client_id": {registered.ClientID}, "redirect_uri": {callback}, "code_verifier": {verifier}, "resource": {resource}}
-	status, body = postIssuer(t, issuerClient, issuer+"/oauth/token", "application/x-www-form-urlencoded", []byte(form.Encode()))
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {hit.code}, "client_id": {loopbackClient}, "redirect_uri": {callback}, "code_verifier": {verifier}, "resource": {resource}}
+	status, body := postIssuer(t, issuerClient, issuer+"/oauth/token", "application/x-www-form-urlencoded", []byte(form.Encode()))
 	var token struct {
 		AccessToken string `json:"access_token"`
 	}

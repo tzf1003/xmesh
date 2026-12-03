@@ -618,3 +618,10 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **测试**：`Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin`（`internal/oauth/browser_login_test.go`）用真实 Chromium 走完登录页、口令提交、302 到本机回调、token 交换；未设置 `XMESH_TEST_BROWSER` 时跳过。`Test_CTROAUTH01_LoginCSPAllowsOnlyLoopbackCallback` 与 `Test_CTROAUTH01_LoginRedirectAllowedByCSP` 在任何平台运行。去掉修复后，E2E 失败于同一条 `form-action` 违规。
 - **CI**：`.github/workflows/go.yml` 的 `test` 作业在 Linux 上以 `XMESH_TEST_BROWSER=google-chrome` 运行 E2E；其他平台跳过。
 - **未验证**：E2E 把 issuer 映射到回环地址。issuer 为公网或局域网地址时，Chrome 的 Private Network Access / Local Network Access 是否额外拦截回环跳转，未在真实部署环境验证。
+
+## 2026-12-03 登录页显示回调域名（#259）
+
+- **问题**：登录页没有说明授权码将发往哪里，外部 `https` 回调（如 claude.ai）的 `form-action` 不放行，用户无从判断回调去向。自动跳转留待回调域名可见后再决定。
+- **修复**：`internal/oauth/server.go` 的 `callbackOrigin` 取 `redirect_uri` 的 scheme、host、port，渲染到 `<code id="callback">`。登录页加 `<style>`（`code{overflow-wrap:anywhere}`），CSP 增加 `style-src` 的该段 sha256 hash。`loginCSP` 的 `form-action` 放行范围不变，`https` 回调不追加。
+- **测试**：`Test_CTROAUTH01_LoginPageShowsCallbackOrigin`（`internal/oauth/login_page_test.go`）覆盖回环、`https`、端口缺省、IPv6 字面量、长 host 与 HTML 转义，任何平台运行；`Test_CTROAUTH01_CallbackOriginNeedsSchemeAndHost` 直接校验缺 scheme 或 host 时返回空串。`Test_CTROAUTH01_LoginStyleAllowedByCSP` 校验 `<style>` 与 CSP hash 一致。`Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin` 在真实 Chromium 中对外部 `https` 与回环两个登录页各检查一次：`#callback` 文本正确，360px 视口下 `scrollWidth` 不超过 `innerWidth`；设 `XMESH_E2E_SHOT_DIR` 时输出截图。本地验证：清空 `loginStyle` 后 E2E 失败于宽度检查。
+- **未验证**：Windows、macOS 上的真实浏览器未运行（本机只有 Linux 的 Chrome）。punycode 域名（`xn--`）按原样显示，未转换为 Unicode。

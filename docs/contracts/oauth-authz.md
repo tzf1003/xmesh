@@ -72,6 +72,8 @@ issuer 的来源必须与客户端实际访问的 HTTPS 源一致。禁止返回
 
 登录页返回的 `Content-Security-Policy` 中 `form-action` 为 `'self'`。`redirect_uri` 为 `http://127.0.0.1`（任意端口）时，该回调的 origin 追加在 `'self'` 之后：浏览器对提交表单后的 302 同样按 `form-action` 检查，缺了这一项，登录成功后页面停在登录页，不跳回本机回调（#251）。`https` 回调不追加：动态注册的 `https` 回调可以任意填写，追加后输入口令时 `code` 会发往该 origin。
 
+登录页在「授权码将发往」一行显示回调的 origin（scheme、host、port，不含路径与查询），回环与 `https` 回调都显示（#259）。origin 经 HTML 转义输出；host 按原样显示，不转为 punycode。为让长 host 换行，登录页带一段内联 `<style>`，CSP 以它的 sha256 hash 放行（`style-src`，hash 由 `loginStyle` 计算）。`form-action` 的放行范围不变，`https` 回调仍不追加，也不自动跳转。
+
 `POST /oauth/token` 用 `grant_type=authorization_code` 交换时校验 `code_verifier`。成功返回 `access_token`、`token_type: Bearer`、`expires_in`、`refresh_token`、`scope`。
 
 access token 有效期固定 1 小时。refresh token 旋转：每次使用后旧 refresh token 失效，新的重新计时；有效期默认 30 天，用 `ingress.oauth.refresh_token_ttl` 在 1 小时到 365 天之间调整。
