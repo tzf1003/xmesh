@@ -96,8 +96,11 @@ type adError struct {
 
 func (e *adError) Error() string { return e.Code }
 
-// notDelivered reports whether agent-desktop proved nothing reached the application.
-func (e *adError) notDelivered() bool { return e.Disposition.Delivery == "not_delivered" }
+// notDelivered reports whether agent-desktop proved nothing reached the application. POLICY_DENIED is a headless
+// refusal made before anything is sent, so it counts even when the envelope has no disposition.
+func (e *adError) notDelivered() bool {
+	return e.Code == "POLICY_DENIED" || e.Disposition.Delivery == "not_delivered"
+}
 
 // AgentDesktop is a Provider backed by the agent-desktop CLI.
 //

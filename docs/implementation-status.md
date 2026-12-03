@@ -625,3 +625,10 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **修复**：`internal/oauth/server.go` 的 `callbackOrigin` 取 `redirect_uri` 的 scheme、host、port，渲染到 `<code id="callback">`。登录页加 `<style>`（`code{overflow-wrap:anywhere}`），CSP 增加 `style-src` 的该段 sha256 hash。`loginCSP` 的 `form-action` 放行范围不变，`https` 回调不追加。
 - **测试**：`Test_CTROAUTH01_LoginPageShowsCallbackOrigin`（`internal/oauth/login_page_test.go`）覆盖回环、`https`、端口缺省、IPv6 字面量、长 host 与 HTML 转义，任何平台运行；`Test_CTROAUTH01_CallbackOriginNeedsSchemeAndHost` 直接校验缺 scheme 或 host 时返回空串。`Test_CTROAUTH01_LoginStyleAllowedByCSP` 校验 `<style>` 与 CSP hash 一致。`Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin` 在真实 Chromium 中对外部 `https` 与回环两个登录页各检查一次：`#callback` 文本正确，360px 视口下 `scrollWidth` 不超过 `innerWidth`；设 `XMESH_E2E_SHOT_DIR` 时输出截图。本地验证：清空 `loginStyle` 后 E2E 失败于宽度检查。
 - **未验证**：Windows、macOS 上的真实浏览器未运行（本机只有 Linux 的 Chrome）。punycode 域名（`xn--`）按原样显示，未转换为 Unicode。
+
+## 2026-12-03 ref 动作策略拒绝的原因与替代建议（#261）
+
+- **问题**：agent-desktop 1.4.0 起 Windows 上 ref 的 expand 与 scroll_to 仅限有头模式，xmesh 的 ref_act 不传 `--headed`，于是被拒。此前 `ActionResult` 只返回 `error: "policy_denied"`，丢弃了引擎的报错，也无法与密码框的拒绝区分。
+- **修复**：`ActionResult` 增加 `reason`、`message`、`suggestion`。引擎的 `POLICY_DENIED` 报 `headed_required`，`message` 原样保留，`suggestion` 指向坐标点击、滚动或键盘路径，不转发引擎自带的建议（它可能推荐 `--headed`）。密码类控件的 set_value 与 type 报 `sensitive_field`，建议由用户自行输入。`POLICY_DENIED` 一律报 failed（未投递），不论 disposition 如何，`computer_act` 的同类拒绝也一样。`--headed` 的使用范围与密码框的拒绝范围均未改动。
+- **测试**：`internal/computer/refact_test.go`：两类拒绝的原因、建议与原文；`--headed` 不出现在派发参数中；敏感字段在派发前拒绝，同一元素的点击仍执行；其他失败的分类不变；`POLICY_DENIED` 无 disposition 时仍为 failed；`ActionResult` 字段的线上省略规则；经 Manager 透传到 `action_status`。
+- **未验证**：Windows 真机上 1.4.0 对 expand 与 scroll_to 的实际报错与 disposition 未运行。上游文档未给出这两个动作的 disposition，测试分别覆盖无 disposition、`not_delivered` 与 `delivered_unverified` 三种情况。
