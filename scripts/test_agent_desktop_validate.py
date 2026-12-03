@@ -132,20 +132,20 @@ class TypeRouteTest(unittest.TestCase):
         envelope, mode, trail, keys = self.run_type({"type": DENIED, "focus": DENIED})
         self.assertTrue(envelope["ok"])
         self.assertEqual(mode, "headed_focus")
-        self.assertEqual(keys, ["type", "focus-window", "focus", "type --headed"])
+        self.assertEqual(keys, ["type", "focus-window --headed", "focus", "type --headed"])
         self.assertIn(("focus", "POLICY_DENIED"), trail)
 
     def test_failed_window_focus_never_sends_physical_input(self):
-        envelope, mode, _, keys = self.run_type({"type": DENIED, "focus-window": FAILED})
+        envelope, mode, _, keys = self.run_type({"type": DENIED, "focus-window --headed": FAILED})
         self.assertEqual(mode, "set_value")
         self.assertTrue(envelope["ok"])
-        self.assertEqual(keys, ["type", "focus-window", "set-value"])
+        self.assertEqual(keys, ["type", "focus-window --headed", "set-value"])
 
     def test_refused_physical_typing_falls_back_to_set_value(self):
         envelope, mode, _, keys = self.run_type({"type": DENIED, "type --headed": FAILED})
         self.assertEqual(mode, "set_value")
         self.assertTrue(envelope["ok"])
-        self.assertEqual(keys, ["type", "focus-window", "focus", "type --headed", "set-value"])
+        self.assertEqual(keys, ["type", "focus-window --headed", "focus", "type --headed", "set-value"])
 
     def test_other_errors_are_not_retried(self):
         envelope, mode, _, keys = self.run_type({"type": STALE})
@@ -171,18 +171,39 @@ class ClickRouteTest(unittest.TestCase):
         envelope, mode, _, keys = self.run_click({"click": DENIED, "focus": DENIED})
         self.assertTrue(envelope["ok"])
         self.assertEqual(mode, "headed_focus")
-        self.assertEqual(keys, ["click", "focus-window", "focus", "click --headed"])
+        self.assertEqual(keys, ["click", "focus-window --headed", "focus", "click --headed"])
 
     def test_refused_physical_click_is_a_failure(self):
         envelope, mode, _, keys = self.run_click({"click": DENIED, "click --headed": FAILED})
         self.assertFalse(envelope["ok"])
         self.assertEqual(mode, "headed_focus")
-        self.assertEqual(keys, ["click", "focus-window", "focus", "click --headed"])
+        self.assertEqual(keys, ["click", "focus-window --headed", "focus", "click --headed"])
 
     def test_failed_window_focus_never_sends_physical_click(self):
-        envelope, mode, _, keys = self.run_click({"click": DENIED, "focus-window": FAILED})
+        envelope, mode, _, keys = self.run_click({"click": DENIED, "focus-window --headed": FAILED})
         self.assertFalse(envelope["ok"])
-        self.assertEqual(keys, ["click", "focus-window"])
+        self.assertEqual(keys, ["click", "focus-window --headed"])
+
+
+class HoverRouteTest(unittest.TestCase):
+    WINDOW = {"id": "w-1"}
+
+    def run_hover(self, answers):
+        engine = Routes(answers)
+        with mock.patch.object(adv.time, "sleep"):
+            result = adv.hover(engine, self.WINDOW, (10, 20))
+        return result, engine.keys
+
+    def test_hover_fronts_the_window_with_explicit_headed_focus(self):
+        # Upstream 1.4.0 refuses headless focus-window (POLICY_DENIED, focus_steal).
+        result, keys = self.run_hover({})
+        self.assertTrue(result["ok"])
+        self.assertEqual(keys, ["focus-window --headed", "mouse-move --headed"])
+
+    def test_refused_window_focus_stops_before_moving_the_pointer(self):
+        result, keys = self.run_hover({"focus-window --headed": DENIED})
+        self.assertEqual(result["error"]["code"], "POLICY_DENIED")
+        self.assertEqual(keys, ["focus-window --headed"])
 
 
 class FindEditableTest(unittest.TestCase):

@@ -142,14 +142,14 @@ func TestExecuteKeysAndText(t *testing.T) {
 	if res.State != "executed" || res.Executed != 2 {
 		t.Fatalf("%+v", res)
 	}
-	for _, w := range [][]string{{"press", "ctrl+shift+z"}, {"press", "shift+h"}, {"press", "i"}} {
+	for _, w := range [][]string{{"--headed", "press", "ctrl+shift+z"}, {"--headed", "press", "shift+h"}, {"--headed", "press", "i"}} {
 		if !hasCall(f.calls, w) {
 			t.Fatalf("missing %v in %v", w, f.calls)
 		}
 	}
 	f.calls = nil
 	res, _ = a.Execute(context.Background(), Execution{Epoch: info.Epoch, Frame: &fr, Actions: []Action{{Type: "wait", DurationMS: 1}, {Type: "text", Text: "中文"}}})
-	if res.State != "failed" || res.Executed != 1 || res.Error != "conflict" || hasCall(f.calls, []string{"press", "shift+h"}) {
+	if res.State != "failed" || res.Executed != 1 || res.Error != "conflict" || hasCall(f.calls, []string{"--headed", "press", "shift+h"}) {
 		t.Fatalf("non-ASCII must fail before dispatch: %+v calls=%v", res, f.calls)
 	}
 }

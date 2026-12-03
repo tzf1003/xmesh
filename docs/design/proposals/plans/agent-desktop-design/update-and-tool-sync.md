@@ -41,7 +41,7 @@
 |---|---|---|
 | Info | `permissions`、`list-displays` | `agentdesktop.go:219-279` |
 | Capture | `screenshot --screen N <png>`，裁剪和缩放在 Go 中完成 | `agentdesktop.go:304-391` |
-| Execute（前台） | `--headed mouse-move / mouse-click / mouse-wheel / drag`；按键和 ASCII 文本用 `press` 逐字发送 | `agentdesktop.go:540-600` |
+| Execute（前台） | `--headed mouse-move / mouse-click / mouse-wheel / drag`；按键和 ASCII 文本用 `--headed press` 逐字发送 | `agentdesktop.go:540-600` |
 | Snapshot | `snapshot -i --compact [--app] [--window-id] [--skeleton] [--root]` | `agentdesktop_refs.go:43-125` |
 | RefAct | `click / right-click / … / scroll-to <@sid:eN> …`，不带 `--headed` | `agentdesktop_refs.go:128-175` |
 

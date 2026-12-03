@@ -637,14 +637,14 @@ func foregroundCommand(a Action, f *Frame, ds []adDisplay) ([][]string, error) {
 				parts[i] = strings.TrimPrefix(parts[i], "shift+")
 			}
 		}
-		return [][]string{{"press", strings.Join(parts, "+")}}, nil
+		return [][]string{{"--headed", "press", strings.Join(parts, "+")}}, nil
 	case "text":
 		var steps [][]string
 		for _, c := range a.Text {
 			if c > 0x7f || !strings.ContainsRune(typeable, c) {
 				return nil, toolerr.New("conflict", "此引擎的坐标文本输入仅支持基础 ASCII；请使用 ref 输入", "reason", "text_requires_ref")
 			}
-			steps = append(steps, []string{"press", normalizeKey(string(c))})
+			steps = append(steps, []string{"--headed", "press", normalizeKey(string(c))})
 		}
 		return steps, nil
 	}
