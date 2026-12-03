@@ -295,17 +295,29 @@ func redirectValid(raw string) bool {
 	return e == nil && u.IsAbs() && u.Host != "" && u.User == nil && u.Fragment == "" && (u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "127.0.0.1"))
 }
 
+// loginStyle is the login page's only stylesheet. It lets a long callback origin
+// wrap instead of pushing the page wider than the screen.
+const loginStyle = "code{overflow-wrap:anywhere}"
+
+// loginStyleSource is the CSP source for loginStyle. An inline <style> is allowed
+// only by its hash, so the policy admits this one stylesheet and no other style.
+var loginStyleSource = func() string {
+	sum := sha256.Sum256([]byte(loginStyle))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}()
+
 // loginCSP is the login page's policy. Submitting the form answers with a 302
 // to redirect_uri, and browsers apply form-action to that redirect as well, so
 // 'self' alone keeps Chrome on the login page. Only a loopback callback origin
 // is added: the CLI listens there, while any other origin would receive the
-// code as soon as the password is typed.
+// code as soon as the password is typed. style-src admits loginStyle and nothing
+// else; it does not widen form-action.
 func loginCSP(redirect string) string {
 	source := "'self'"
 	if origin := loopbackOrigin(redirect); origin != "" {
 		source += " " + origin
 	}
-	return "default-src 'none'; form-action " + source + "; frame-ancestors 'none'"
+	return "default-src 'none'; style-src " + loginStyleSource + "; form-action " + source + "; frame-ancestors 'none'"
 }
 
 // loopbackOrigin returns the origin of an http://127.0.0.1 redirect, or "" for
@@ -325,6 +337,17 @@ func loopbackOrigin(redirect string) string {
 		return ""
 	}
 	return "http://127.0.0.1:" + strconv.FormatUint(n, 10)
+}
+
+// callbackOrigin is the scheme, host and port of a validated redirect. The login
+// page shows it so the user can see where the code will go; the path and query
+// are left out. The host is shown as written, not converted to punycode.
+func callbackOrigin(redirect string) string {
+	u, e := url.Parse(redirect)
+	if e != nil {
+		return ""
+	}
+	return u.Scheme + "://" + strings.TrimSuffix(u.Host, ":")
 }
 
 func (s *Server) saveClients() error {
@@ -527,7 +550,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 
 var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var verifierPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
-var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>XmeSh 授权</title><body><main><h1>允许连接 XmeSh</h1><p>客户端：{{.Name}}</p><p>权限：{{.Scopes}}</p><form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>登录口令 <input type="password" name="password" autocomplete="current-password" required></label><button type="submit">登录并授权</button></form></main></body></html>`))
+var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>XmeSh 授权</title><style>` + loginStyle + `</style><body><main><h1>允许连接 XmeSh</h1><p>客户端：{{.Name}}</p><p>权限：{{.Scopes}}</p><p>授权码将发往：<code id="callback">{{.Callback}}</code></p><form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>登录口令 <input type="password" name="password" autocomplete="current-password" required></label><button type="submit">登录并授权</button></form></main></body></html>`))
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" && r.Method != "POST" {
@@ -583,7 +606,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", loginCSP(redirect))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = loginPage.Execute(w, map[string]string{"Name": c.Name, "Scopes": strings.Join(scopes, " "), "Action": "/oauth/authorize?" + r.URL.RawQuery, "CSRF": csrf})
+		_ = loginPage.Execute(w, map[string]string{"Name": c.Name, "Scopes": strings.Join(scopes, " "), "Action": "/oauth/authorize?" + r.URL.RawQuery, "CSRF": csrf, "Callback": callbackOrigin(redirect)})
 		return
 	}
 	limit := s.login[host]

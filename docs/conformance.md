@@ -93,7 +93,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-SEC-02 CON-SEC-09 CON-SEC-11 | 入口不能关认证；PKCE 与动态注册可用；注册和登录口令超限返回 429 |
 | INV-03 INV-08 | Gateway 无设备状态；云端工具名没有 `local__`（也不含 `local/`） |
 | CTR-GW-01 CTR-GW-02 CTR-GW-03 | 前缀、搜索、会话默认值只活在当前连接 |
-| CTR-OAUTH-01 CTR-OAUTH-02 | 发现文档、授权码（含登录页放行本机回调后的浏览器跳转）、scope 展开与 `tools/list` 过滤 |
+| CTR-OAUTH-01 CTR-OAUTH-02 | 发现文档、授权码（含登录页显示回调域名、放行本机回调后的浏览器跳转）、scope 展开与 `tools/list` 过滤 |
 | RUL-02 RUL-09 RUL-13 | 入网后本机环回用本节点 ID；入口会话带 oauth client 头；`fs:*` 展开；orphaned 接管要求同一个 oauth client；active 的 transfer 是 owner 自愿交接 |
 
 claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-dev-01__exec_run`（或 `unified` 模式下的 `exec_run`）并成功调用一次。连接器只显示已连接、对话里没有工具，视为门 4 失败。
