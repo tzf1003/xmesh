@@ -20,6 +20,8 @@ func Test_CTROAUTH01_LoginPageShowsCallbackOrigin(t *testing.T) {
 		{"external https", "https://claude.ai/api/mcp/auth_callback", "https://claude.ai"},
 		{"external https with port and query", "https://callback.example:8443/cb?x=1", "https://callback.example:8443"},
 		{"empty port", "https://callback.example:/cb", "https://callback.example"},
+		{"IPv6 literal with port", "https://[::1]:8443/cb", "https://[::1]:8443"},
+		{"IPv6 literal without port", "https://[2001:db8::1]/cb", "https://[2001:db8::1]"},
 		{"long host", long + "/callback", long},
 		{"markup in host is escaped", `https://a"b<c>&d.example/cb`, "https://a&#34;b&lt;c&gt;&amp;d.example"},
 	}
@@ -46,5 +48,15 @@ func Test_CTROAUTH01_LoginPageShowsCallbackOrigin(t *testing.T) {
 				t.Fatalf("login page does not show %s:\n%s", want, body)
 			}
 		})
+	}
+}
+
+// Test_CTROAUTH01_CallbackOriginNeedsSchemeAndHost checks the empty-result guard in callbackOrigin.
+// The authorize path cannot reach these inputs, because redirectValid rejects them first.
+func Test_CTROAUTH01_CallbackOriginNeedsSchemeAndHost(t *testing.T) {
+	for _, redirect := range []string{"", "/callback", "https:///cb", "urn:example:callback", "://bad"} {
+		if got := callbackOrigin(redirect); got != "" {
+			t.Errorf("callbackOrigin(%q) = %q, want empty", redirect, got)
+		}
 	}
 }

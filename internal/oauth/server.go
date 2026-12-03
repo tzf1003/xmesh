@@ -341,10 +341,11 @@ func loopbackOrigin(redirect string) string {
 
 // callbackOrigin is the scheme, host and port of a validated redirect. The login
 // page shows it so the user can see where the code will go; the path and query
-// are left out. The host is shown as written, not converted to punycode.
+// are left out. The host is shown as written, not converted to punycode. It
+// returns "" when the redirect has no scheme or no host.
 func callbackOrigin(redirect string) string {
 	u, e := url.Parse(redirect)
-	if e != nil {
+	if e != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	return u.Scheme + "://" + strings.TrimSuffix(u.Host, ":")
