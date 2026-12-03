@@ -188,8 +188,13 @@ def snapshot_with_retry(engine, window_id, attempts, saved_to):
 
 
 def focus_window(engine, window):
-    """Bring the fixture window to the front so physical (headed) input reaches it."""
-    return engine.call("focus-window", "--window-id", window["id"])
+    """Bring the fixture window to the front so physical (headed) input reaches it.
+
+    Upstream 1.4.0 refuses a headless focus-window (POLICY_DENIED, details.effect focus_steal). Its skill allows
+    --headed only on an explicit user request. This acceptance run is that request: it sends physical input to a
+    window it launched itself. The product never calls focus-window.
+    """
+    return engine.call("focus-window", "--headed", "--window-id", window["id"])
 
 
 def window_area(engine, window):
