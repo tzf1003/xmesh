@@ -93,6 +93,13 @@ function etagOf(text: string): string {
 /** The PAT that is the gateway's own token: created by the kernel, rotated from the panel. */
 export const GATEWAY_PAT = "default";
 
+/**
+ * Requests that make the kernel talk to GitHub (visibility check, then registration token: up to 20 s each
+ * in the kernel). The control client's default 5 s would give up first, the connection would be cut and the
+ * panel would say the kernel is unreachable although it is fine and merely waiting for GitHub.
+ */
+export const CI_GITHUB_TIMEOUT_MS = 50_000;
+
 function toError(e: unknown): ActionError {
   if (e instanceof ControlRequestError) {
     const out: ActionError = { code: e.code, message: e.message };
@@ -428,7 +435,7 @@ export class PanelService {
       case "account.create": {
         const body: Record<string, unknown> = { token: r.token };
         if (r.host !== undefined) body.host = r.host;
-        return run((c) => c.call("POST", "/v2/ci/accounts", { body }));
+        return run((c) => c.call("POST", "/v2/ci/accounts", { body, timeoutMs: CI_GITHUB_TIMEOUT_MS }));
       }
       case "account.delete":
         return run((c) => c.call("DELETE", `/v2/ci/accounts/${id(r.id)}`));
@@ -437,10 +444,10 @@ export class PanelService {
         if (r.q !== undefined && r.q !== "") params.set("q", r.q);
         if (r.page !== undefined) params.set("page", r.page);
         const qs = params.toString();
-        return run((c) => c.call("GET", `/v2/ci/accounts/${id(r.id)}/repos${qs === "" ? "" : `?${qs}`}`));
+        return run((c) => c.call("GET", `/v2/ci/accounts/${id(r.id)}/repos${qs === "" ? "" : `?${qs}`}`, { timeoutMs: CI_GITHUB_TIMEOUT_MS }));
       }
       case "binding.create":
-        return run((c) => c.call("POST", "/v2/ci/bindings", { body: r.args }));
+        return run((c) => c.call("POST", "/v2/ci/bindings", { body: r.args, timeoutMs: CI_GITHUB_TIMEOUT_MS }));
       case "binding.patch":
         return run((c) => c.call("PATCH", `/v2/ci/bindings/${id(r.id)}`, { body: r.patch }));
       case "binding.delete":
@@ -449,7 +456,7 @@ export class PanelService {
         return run((c) => c.call("POST", `/v2/ci/bindings/${id(r.id)}/restart`));
       case "binding.repair": {
         const body = r.registration_token === undefined ? undefined : { registration_token: r.registration_token };
-        return run((c) => c.call("POST", `/v2/ci/bindings/${id(r.id)}/repair`, body === undefined ? {} : { body }));
+        return run((c) => c.call("POST", `/v2/ci/bindings/${id(r.id)}/repair`, { timeoutMs: CI_GITHUB_TIMEOUT_MS, ...(body !== undefined && { body }) }));
       }
       case "import.inspect":
         return run((c) => c.call("POST", "/v2/ci/import/inspect", { body: { dir: r.dir } }));

@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { ShellController } from "../../src/main/controller";
 import { discoverInstances } from "../../src/main/discovery";
-import { PanelService } from "../../src/main/panel-service";
+import { CI_GITHUB_TIMEOUT_MS, PanelService } from "../../src/main/panel-service";
 import { CI_OPS, ciBusy, ciCounts, ciNextStep, parseCiRequest } from "../../src/shared/ci";
 import type { Capability, CiBinding, CiInstance, CiProblemCode } from "../../src/shared/control";
 import { ciFailure, needsPublicConfirm, needsRegistrationToken, parseLabelInput, parseRepo, registrationTokenValid, githubTokenValid, stepOf } from "../../src/renderer/lib/ci";
@@ -231,6 +231,21 @@ test("each request goes to its own kernel route with the body the contract names
   assert.deepEqual(await service.ci({ op: "account.delete", id: account.data.id }), { ok: true, data: null });
 
   for (const secret of [GOOD, REG]) assert.ok(!JSON.stringify(await service.ci({ op: "get" })).includes(secret));
+});
+
+test("requests that wait on GitHub get a timeout longer than the kernel's own 2 x 20 s GitHub budget, the rest keep the default", async () => {
+  const seen: Record<string, number | undefined> = {};
+  const client = { call: async (method: string, path: string, opts: { timeoutMs?: number } = {}) => { seen[`${method} ${path.split("?")[0]}`] = opts.timeoutMs; return {}; } };
+  const service = new PanelService({ requireCapable: () => client } as never);
+  await service.ci({ op: "account.create", token: GOOD });
+  await service.ci({ op: "repos", id: "gh-a", q: "x" });
+  await service.ci({ op: "binding.create", args: { target: "a/b", registration_token: REG } });
+  await service.ci({ op: "binding.repair", id: "b", registration_token: REG });
+  await service.ci({ op: "get" });
+  await service.ci({ op: "binding.restart", id: "b" });
+  assert.ok(CI_GITHUB_TIMEOUT_MS > 40_000);
+  for (const k of ["POST /v2/ci/accounts", "GET /v2/ci/accounts/gh-a/repos", "POST /v2/ci/bindings", "POST /v2/ci/bindings/b/repair"]) assert.equal(seen[k], CI_GITHUB_TIMEOUT_MS, k);
+  for (const k of ["GET /v2/ci", "POST /v2/ci/bindings/b/restart"]) assert.equal(seen[k], undefined, k);
 });
 
 test("a kernel without the ci route answers with an error the page can show", async () => {
