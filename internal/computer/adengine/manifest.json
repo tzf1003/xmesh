@@ -1,73 +1,73 @@
 {
   "schema_version": 1,
   "package": "agent-desktop",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "license": "Apache-2.0",
   "tarball": {
-    "url": "https://registry.npmjs.org/agent-desktop/-/agent-desktop-1.3.1.tgz",
-    "integrity": "sha512-5pBKkFkdB/VIAWRfqoA8lYp5/fenfxUHI15Pc4k8Nn2LmLxxo1PkAb0WLypknyOCczuIwuzFp/rZHGGawEV+hw==",
-    "published_at": "2026-11-13T21:15:43.979Z"
+    "url": "https://registry.npmjs.org/agent-desktop/-/agent-desktop-1.4.0.tgz",
+    "integrity": "sha512-Etg1Djy8Ii+oSebkFtuGPi4IQpgpuI/KJYffl/un4pMJVo79NqEZ+wIzYudQGHyzUjLfzkSUbl/LSnbQpmYKlg==",
+    "published_at": "2026-12-01T01:33:07.591Z"
   },
   "platforms": {
     "darwin-arm64": {
       "binary": {
         "member": "bin/agent-desktop-darwin-arm64",
-        "sha256": "9a6b0829736a486da532a9d1ceed1e07192fa8967326c7b27125646adab6baf7"
+        "sha256": "66bd2ee63fcf7a8dfe489ee001aeb44e6b1b75831412038daa7dfa0011c8ee0b"
       },
       "helpers": [
         {
           "member": "bin/agent-desktop-macos-helper-darwin-arm64",
-          "sha256": "87348178e546974ee0f96b74dd03410f61f4972cae5eb5fbd36bf04d2cb50a42"
+          "sha256": "e0b0bfdc0d6ed061ffc6566debd5cf8fadb5ab1deed5e6f450fd94698c8eff80"
         }
       ]
     },
     "darwin-x64": {
       "binary": {
         "member": "bin/agent-desktop-darwin-x64",
-        "sha256": "f762f8ed6a14b114f8a50b902205d3ecb6bcf554d8031f67abd7938af88663cb"
+        "sha256": "72778add97bb73854656ff19f8df4640c06d9b60eb998dcb20727c1cd4f76b6a"
       },
       "helpers": [
         {
           "member": "bin/agent-desktop-macos-helper-darwin-x64",
-          "sha256": "95eb80c7a18119319e3345a0ab6587c508e5999985cb7f1bdf1fb887553ea072"
+          "sha256": "cd1693591ab41da08a8b9101fd2490ebe3aa992964956f5652316014edcd8301"
         }
       ]
     },
     "linux-arm64": {
       "binary": {
         "member": "bin/agent-desktop-linux-arm64",
-        "sha256": "60b3898739534bb3106bcd81a2ca0114b76b27b884b30915dbc8755a69802463"
+        "sha256": "6d3a2c5057cdcd16b8e3087f791df7e7d9e58bb0e7f2fcf68d5e0581c9cd9d31"
       },
       "helpers": [
         {
           "member": "bin/agent-desktop-linux-clipboard-owner-linux-arm64",
-          "sha256": "56b132d7e45891fca7f6b67380b47dd01fdd284bf83c26ae3c2a52d5c83ed89a"
+          "sha256": "e6acd6eef44326edf1ff25032ae1d004a9052cb8d3b155c84a24b47147a5dff3"
         }
       ]
     },
     "linux-x64": {
       "binary": {
         "member": "bin/agent-desktop-linux-x64",
-        "sha256": "21cd3a0c28d76a6f5999970b2bd1c11fd843b8b95147832d33e60a1128240452"
+        "sha256": "08faed0c1d4fc770c51bacc99fe4190d9ca842e1a0deeee0acdd662e67c81542"
       },
       "helpers": [
         {
           "member": "bin/agent-desktop-linux-clipboard-owner-linux-x64",
-          "sha256": "e55214da7bc28559fb383331dfa4ad6c7e33178c23aea67597a07d883b45ee60"
+          "sha256": "8d8f63fe7f5eb54c2b91cb2f4e1ab18470dbf705a37672c6c851c8f82e140f9b"
         }
       ]
     },
     "win32-arm64": {
       "binary": {
         "member": "bin/agent-desktop-win32-arm64.exe",
-        "sha256": "d3c93ca08a335b1b3bb1854200e17b639f8c914fabb1f721c8df6814a5cce087"
+        "sha256": "c2e8870c4a29e51ce9b631ef122c7c610b742d826a0ede1a099bd4ea0c8f6ccb"
       },
       "helpers": []
     },
     "win32-x64": {
       "binary": {
         "member": "bin/agent-desktop-win32-x64.exe",
-        "sha256": "a7ef5e539fb97287a35eb9ed49d3803b4d6bd705bc4106eb28617229f9be679e"
+        "sha256": "0a07be6eb122c0a27e3a21e559fe060feedf78178facb98ea8d55db7d2a9f8ff"
       },
       "helpers": []
     }
@@ -83,9 +83,9 @@
       "linux-x64",
       "win32-x64"
     ],
-    "record": "docs/validation/agent-desktop-1.3.1.md"
+    "record": "docs/validation/agent-desktop-1.4.0.md"
   },
   "upstream": {
-    "latest": "1.3.1"
+    "latest": "1.4.0"
   }
 }
