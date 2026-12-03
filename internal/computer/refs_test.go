@@ -12,6 +12,7 @@ type refDesktop struct {
 	snaps []SnapshotQuery
 	acts  []RefExecution
 	reads []RefReadExecution
+	act   *ActionResult // canned RefAct result; nil reports an executed action
 }
 
 func (r *refDesktop) Snapshot(_ context.Context, q SnapshotQuery) (Snapshot, error) {
@@ -24,6 +25,9 @@ func (r *refDesktop) RefRead(_ context.Context, e RefReadExecution) (RefReadResu
 }
 func (r *refDesktop) RefAct(_ context.Context, e RefExecution) (ActionResult, error) {
 	r.acts = append(r.acts, e)
+	if r.act != nil {
+		return *r.act, nil
+	}
 	return ActionResult{State: "executed", Executed: 1}, nil
 }
 

@@ -160,7 +160,12 @@ type ActionResult struct {
 	State    string `json:"state"`
 	Executed int    `json:"executed"`
 	Error    string `json:"error,omitempty"`
-	Frame    *Frame `json:"frame,omitempty"`
+	// Reason, Message and Suggestion explain a policy_denied ref result: the refused class, the engine's own
+	// message, and what the caller can do instead.
+	Reason     string `json:"reason,omitempty"`
+	Message    string `json:"message,omitempty"`
+	Suggestion string `json:"suggestion,omitempty"`
+	Frame      *Frame `json:"frame,omitempty"`
 }
 
 // Execution carries the authority and exact observation that an adapter must validate again.

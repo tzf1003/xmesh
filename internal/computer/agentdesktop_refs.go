@@ -121,6 +121,15 @@ func refErrorCode(code string) string {
 	return strings.ToLower(code)
 }
 
+// Reasons a ref action is refused, and the suggestion each carries. The suggestions are read by the calling agent,
+// so they name only what xmesh offers and never recommend --headed.
+const (
+	reasonHeadedRequired = "headed_required"
+	reasonSensitiveField = "sensitive_field"
+	suggestHeaded        = "该操作在无头模式下不可用，本工具不切换有头模式，也不要对同一 ref 重试。请先用 computer_observe 取得当前画面，再以 computer_act 按图像像素坐标执行点击、滚动或键盘输入，完成同一操作。"
+	suggestSensitive     = "这是密码等敏感输入框，其值不能由 agent 写入，也不能用坐标点击或键盘代为输入。请让用户自行在该字段中输入或确认。"
+)
+
 // RefAct runs one headless element action: it never passes --headed, so
 // agent-desktop fails closed instead of moving the pointer or taking focus.
 func (a *AgentDesktop) RefAct(ctx context.Context, r RefExecution) (ActionResult, error) {
@@ -148,7 +157,7 @@ func (a *AgentDesktop) RefAct(ctx context.Context, r RefExecution) (ActionResult
 		return res, nil
 	}
 	if (r.Op == "set_value" || r.Op == "type") && secretRole.MatchString(role) {
-		res.Error = "policy_denied"
+		res.Error, res.Reason, res.Suggestion = "policy_denied", reasonSensitiveField, suggestSensitive
 		return res, nil
 	}
 	args := []string{cmd, r.Ref}
@@ -168,6 +177,10 @@ func (a *AgentDesktop) RefAct(ctx context.Context, r RefExecution) (ActionResult
 	}
 	if aerr != nil {
 		res.Error = refErrorCode(aerr.Code)
+		if aerr.Code == "POLICY_DENIED" {
+			// The engine's message is kept as written. Its own suggestion is not forwarded: it may recommend --headed.
+			res.Reason, res.Message, res.Suggestion = reasonHeadedRequired, aerr.Message, suggestHeaded
+		}
 		if !aerr.notDelivered() {
 			res.State, res.Error = "unknown", "execution_unknown"
 		}

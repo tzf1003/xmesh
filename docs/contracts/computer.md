@@ -91,7 +91,7 @@ Host 可按设备在两种执行器之间切换，Go 管理层（会话、租约
 
 - 截图：`list-displays` 与 `screenshot --screen`，由适配器按 `region`、`max_width` 裁剪缩放；桌面代次为适配器实例标识，布局版本由显示器几何推导，变化后旧 frame 失效（`stale_frame`）。
 - 前台输入：坐标动作用 `--headed mouse-click / mouse-move / mouse-wheel / drag`，按键用 `--headed press`（agent-desktop 1.4.0 起，无 `--app` / `--window-id` 的裸 `press` 无头被拒为 `POLICY_DENIED`），与原生前台交互一样共用系统指针和焦点。无 ref 的 `text` 只接受基础 ASCII（逐字 `--headed press`），其余在派发前以 `text_requires_ref` 拒绝；中文与 IME 等待 ref 输入工具。
-- 失败归类：agent-desktop 的 `disposition.delivery` 为 `not_delivered` 才报 failed，其余、运行器出错和取消均报 unknown。
+- 失败归类：agent-desktop 的 `disposition.delivery` 为 `not_delivered`，或错误码为 `POLICY_DENIED`（无头策略在派发前拒绝，不论 disposition）才报 failed，其余、运行器出错和取消均报 unknown。
 - **macOS 后台回退**：agent-desktop 没有按进程投递的坐标输入。引擎为 `agent-desktop` 时 Host 仍同时启动原生执行器，后台会话（含 `info.targets`、`default_interaction: background` 与 `background:*` 能力、后台截图与输入）全部由它承担，桌面代次与布局版本也取自它，前台画面与之保持一致。原生执行器已安装却启动失败，或运行中无法报告桌面会话时，agent-desktop 引擎关闭式地报告 `desktop_unavailable`（`reason` 为 `native_unavailable`，不提供任何能力），直到原生执行器恢复判断；引擎自身的授权不替代它。Windows / Linux 没有回退，后台申请报 `background_unsupported`。
 - 切换引擎后 macOS 需要为 agent-desktop 另行授予辅助功能 / 屏幕录制，`xmesh computer host --authorize` 会同时请求两者。
 - 本机输入监测（`pause_on_user_input`）仍由原生执行器提供；单独使用 agent-desktop 时 `user_input_monitor` 为 false，启用该策略的控制申请返回 permission_required。
@@ -110,10 +110,10 @@ op 取值：click、right_click、focus、set_value、type、clear、select、to
 ref_read 的 op 与 property：get 读取 text、title、role、bounds、states；is 读取 visible、enabled、checked、focused、expanded、selected 之一，并返回 applicable（该状态不适用于元素时为 false）与 result。没有 value 属性，任何元素的 value 都不返回。输入框（角色含 textfield、textarea、searchfield、combobox 等）与密码框的 text、title 不返回。ref 必须来自本会话取得的快照；输出上限 64 KiB，超出返回 too_large。
 
 - 权限：snapshot 沿用 observe（`computer:observe:<device>`），ref_read 沿用 observe（`computer:observe:<device>`），另需单独授予 `computer_ref_read` 工具，不需要租约，也不改变桌面；ref_act 沿用 control（含 Agent 的 `computer_act` tag 授权）。同一桌面仍只有一个控制者，ref_act 与 act 共用租约、fencing、动作队列、`action_id` 幂等缓存和 `action_status`。
-- 无头：ref_read 只调用 get 与 is，不产生输入；ref_act 从不传 `--headed`，不移动指针、不抢焦点；agent-desktop 没有语义路径时关闭式失败。
+- 无头：ref_read 只调用 get 与 is，不产生输入；ref_act 从不传 `--headed`，不移动指针、不抢焦点；agent-desktop 没有语义路径时关闭式失败：`state` 为 failed，`error` 为 `policy_denied`，`reason` 为 `headed_required`，`message` 原样保留引擎的报错，`suggestion` 指向 computer_act 的坐标点击、滚动或键盘路径。`suggestion` 不转发引擎自带的建议，也不推荐 `--headed`，更不切换有头模式。
 - ref 只在所属会话和桌面代次内有效，且必须来自本会话取得的快照（每会话保留最近 16 个）；代次变化、窗口 UI 变化或快照过期返回 `stale_ref`，目标不唯一返回 `ambiguous_target`，此时重新 snapshot。
-- 失败归类沿用 act：仅 agent-desktop 证明 `not_delivered` 才报 failed，其余为 unknown，须先重新读取元素再决定是否重试。
-- 密码类控件（角色含 password / secure）的值不进入快照，set_value 与 type 在派发前以 `policy_denied` 拒绝。
+- 失败归类沿用 act：仅 agent-desktop 证明 `not_delivered`，或为 `POLICY_DENIED`（派发前拒绝）才报 failed，其余为 unknown，须先重新读取元素再决定是否重试。
+- 密码类控件（角色含 password / secure）的值不进入快照，set_value 与 type 在派发前以 `policy_denied` 拒绝，`reason` 为 `sensitive_field`。`suggestion` 要求由用户自行输入，不提供坐标点击或键盘代输入的替代，以免绕过该限制。其余动作（如点击）不受此限制。
 - 树中的窗口文字来自其他应用，属于不可信数据；响应带 `notice` 声明。快照上限 512 KiB，超出返回 too_large，请用 skeleton 或 root 缩小范围。
 - 审计只记会话 ID、动作 ID、参数键与字节数，不记快照内容和输入文本。
 - 限制：绑定窗口目标的 macOS 后台会话不支持 ref（`refs_unsupported_for_target`），须使用前台会话（需本机 `allow_foreground`）；native 引擎返回 `refs_unsupported`。Host 本机 IPC 新增 `/v1/snapshot`、`/v1/ref_read`、`/v1/ref_act`（协议版本仍为 1，旧执行器不实现即报 refs_unsupported）。
