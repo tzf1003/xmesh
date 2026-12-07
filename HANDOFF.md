@@ -8,16 +8,16 @@
 
 | issue | 执行方 | 分支 | 状态 | 卡在哪 / 下一步 |
 | --- | --- | --- | --- | --- |
-| #264 每周文档审计 | claude | `claude/weekly-docs-audit-264` | 草稿 PR | 等另一个会话交叉评审并通过全量 CI（AGENTS §4）；不合并 |
-| #207 接通 Windows 生产 L2 启动链 | claude | `antigravity/windows-l2-production-chain`（远端已有） | 等用户 | 等用户在 Windows 真机上验收；分支前缀与执行方标签不一致，待协调者确认 |
-| #205 补完控制通道 pair/PAT/ingress 使用端 | claude | 未确认（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
+| #264 每周文档审计（PR #265） | claude | `claude/weekly-docs-audit-264` | 待评审 | 等协调者对新 head 独立评审（AGENTS §4）；不合并 |
+| #207 接通 Windows 生产 L2 启动链 | claude | `antigravity/windows-l2-production-chain`（远端已有） | 等用户 | 等用户在 Windows 真机上验收；待用户决定：执行方标签 `claude` 与分支前缀 `antigravity/` 不一致（本 PR 未改标签或分支） |
+| #205 补完控制通道 pair/PAT/ingress 使用端 | claude | 未确认（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`）；待用户决定：标签与分支不一致，见下（本 PR 未改标签或分支） |
 | #210 委托 Windows/macOS 实测 | antigravity | issue 未指定 | 等用户 | 等用户真机实测（`发版前冒烟`） |
 
-#205 的分支：issue 评论提到 `antigravity/control-pair-pat-ingress-client`，远端不存在；远端另有 `claude/control-cli-pair-pats-ingress-rsmy4e`、`claude/ui-pair-pat-ingress-pages-hzxswt`，归属未核对。执行方标签为 claude，而评论提示的前缀是 antigravity，待协调者确认。
+#205 的分支：issue 评论提到 `antigravity/control-pair-pat-ingress-client`，远端不存在；远端另有 `claude/control-cli-pair-pats-ingress-rsmy4e`、`claude/ui-pair-pat-ingress-pages-hzxswt`，归属未核对。待用户决定：执行方标签为 claude，而评论提示的前缀是 antigravity（本 PR 未改标签或分支）。
 
 ## 需要用户做的事
 
-- 开启看板的 *Item closed* 与 *Pull request merged* 两个自动化，目标状态都设为「完成」。看板为 https://github.com/users/tzf1003/projects/1，2026-12-07 核对时两者都未开启。步骤见 [AGENTS.md](AGENTS.md) 第 7 节。
+- 待用户决定：开启看板的 *Item closed* 与 *Pull request merged* 两个自动化（本 PR 未改看板设置），目标状态都设为「完成」。看板为 https://github.com/users/tzf1003/projects/1，2026-12-07 核对时两者都未开启。步骤见 [AGENTS.md](AGENTS.md) 第 7 节。
 - #218 等用户：Windows 代码签名与 Apple 证书。
 - `发版前冒烟` 标签的 issue（#200–#205、#210）需要用户的 Windows、Mac 或其他真机；相关结果不得在 PR 中声称已通过。
 
