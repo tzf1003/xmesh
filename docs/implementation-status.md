@@ -440,9 +440,9 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 复核命令（逐条在仓库根目录运行；含 `XMESH_TEST_WINDOWS_SANDBOX=1` 的两条需在 Windows 原生环境执行）：
 
 - `GOOS=windows go vet ./internal/winbox`
-- `go test ./internal/exec ./internal/pty ./internal/policy ./internal/sandbox`
-- `XMESH_TEST_WINDOWS_SANDBOX=1 go test -race ./internal/winbox -run Test_WindowsManagedRunner -v`
-- `XMESH_TEST_WINDOWS_SANDBOX=1 XMESH_TEST_WINDOWS_RACE_STRESS=300 go test -race ./internal/winbox -run 'Test_WindowsAppContainerRace' -v`
+- `go test -count=1 ./internal/exec ./internal/pty ./internal/policy ./internal/sandbox`
+- `XMESH_TEST_WINDOWS_SANDBOX=1 go test -race -count=1 ./internal/winbox -run Test_WindowsManagedRunner -v`
+- `XMESH_TEST_WINDOWS_SANDBOX=1 XMESH_TEST_WINDOWS_RACE_STRESS=300 go test -race -count=1 ./internal/winbox -run 'Test_WindowsAppContainerRace' -v`
 
 ## 跨主机入口 PTY 总预算（权威 Agent 租约）
 
