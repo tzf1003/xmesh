@@ -13,6 +13,7 @@
 | PR #241 agent-desktop 钉住 1.3.1（无关联 issue，机器人分支） | claude | `automation/agent-desktop-1.3.1` | 草稿，CI 自动验收通过，全量 CI 结果见 PR 描述 | 等另一个会话交叉评审（AGENTS §4）并给出结论；不合并 |
 | PR #258 agent-desktop 钉住 1.4.0（无关联 issue，机器人分支） | claude | `automation/agent-desktop-1.4.0` | 草稿，验收 CI 通过，最终 head 全量 CI 结果见 PR 描述 | 等另一个会话交叉评审（AGENTS §4）；产品 ref 动作的策略需用户决定（见 PR 描述）；不合并 |
 | #261 ref 动作被策略拒绝时返回原因与替代建议 | claude | `claude/computer-ref-policy-denied` | 实现与单测完成，PR #263 | 等另一个会话交叉评审并解决评审线程（AGENTS §4）；不合并 |
+| #266 OAuth 授权后 302 到回环回调不跳转 | claude | `claude/oauth-loopback-localhost` | 草稿 PR，待交叉评审 | 放行 localhost 与 127.0.0.1；`[::1]` 不支持（见 PR），待协调方确认是否保留 #266 开放；线上版本待核实；不合并 |
 
 ## 需要用户做的事
 
