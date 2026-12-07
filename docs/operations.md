@@ -660,14 +660,16 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
 
 #### 回滚到上一版本
 
-回滚与升级一样，先执行第 2 步排空并等 `Runner.Worker` 归零。
+回滚与升级一样，先执行第 2 步排空并等 `Runner.Worker` 归零。若内核未运行（`systemctl --user is-active xmesh-<节点名>` 不是 `active`），则跳过排空，按下文「内核已停止」处理。
 
 - 在线：`bash install-linux.sh --update --version v0.1.0-beta.37`（与升级用同一个 `install-linux.sh`）。
 - 离线：在一个目录里放 beta.37 的 `manifest.json` 与两个归档 `xmesh-v0.1.0-beta.37-linux-amd64.tar.gz`、`xmesh-webui-v0.1.0-beta.37-linux.tar.gz`，然后执行 `bash install-linux.sh --offline <目录> --update --version v0.1.0-beta.37`。
 
-安装器没有降级检查，也不保留旧版本（见第 1 步）。回滚后按第 4 步核实：`xmesh version` 应为 `xmesh v0.1.0-beta.37`，两个服务为 `active`，`/.well-known/oauth-authorization-server` 返回 200，不带令牌的 `/mcp` 返回 401。beta.37 的登录页 CSP 只有 `form-action 'self'`，不含回环回调 origin，这是 beta.37 的既有行为，不是回滚失败。beta.38 新增的 JSON 字段（`api/control/v2/delegate.go`、`internal/computer/types.go`、`internal/config/delegate.go`）没有在 beta.37 上验证读写兼容，回滚后若出现功能异常，先看服务日志再决定是否继续。
+安装器没有降级检查，也不保留旧版本（见第 1 步）。回滚后的验收条件是 beta.37 的：`xmesh version` 应为 `xmesh v0.1.0-beta.37`，两个服务为 `active`，`/.well-known/oauth-authorization-server` 返回 200，不带令牌的 `/mcp` 返回 401；第 4 步中的 beta.38 版本号与回环 origin CSP 检查不适用于回滚。beta.37 的登录页 CSP 只有 `form-action 'self'`，不含回环回调 origin，这是 beta.37 的既有行为，不是回滚失败。beta.38 新增的 JSON 字段（`api/control/v2/delegate.go`、`internal/computer/types.go`、`internal/config/delegate.go`）没有在 beta.37 上验证读写兼容，回滚后若出现功能异常，先看服务日志再决定是否继续。
 
-若安装器回滚失败，用第 1 步的备份恢复（未在线上演练）：先执行 `systemctl --user stop xmesh-<节点名> xmesh-webui`；用备份中的 `xmesh` 覆盖 `~/.local/share/xmesh/bin/xmesh`，删除当前的 `~/.local/share/xmesh/webui` 后把备份中的 `webui` 目录复制回原位（先删后复，避免嵌套）；把备份中的服务单元（及 `.service.d` 目录，如备份中有）复制回 `~/.config/systemd/user/`；执行 `systemctl --user daemon-reload`，再启动两个服务并按第 4 步核实。
+「内核已停止」分支：升级后的内核无法启动时，`xmesh control drain` 连不上，无法完成第 2 步的排空。本分支只适用于内核确实未运行的情况（`systemctl --user is-active xmesh-<节点名>` 不是 `active`）；内核仍在运行而 drain 失败时，先查明控制接口不可达的原因，在排空成功之前不要停止或替换二进制。确认未运行后执行 `systemctl --user stop xmesh-<节点名>`（内核单元设有 `Restart=always`，不先停会在 2 分钟后自动拉起），再确认 `pgrep -cx Runner.Worker` 输出 `0`；输出不为 `0` 时不要继续回滚，先找出残留进程。内核停止后排空状态随之消失（它只在内存里）。安装器只重启正在运行的节点，对已停止的节点只打印启动命令而不执行，所以回滚完成后若 `systemctl --user is-active xmesh-<节点名>` 不是 `active`，手动执行 `systemctl --user start xmesh-<节点名>`。
+
+若安装器回滚失败，用第 1 步的备份恢复（未在线上演练）：先执行 `systemctl --user stop xmesh-<节点名> xmesh-webui`；用备份中的 `xmesh` 覆盖 `~/.local/share/xmesh/bin/xmesh`，删除当前的 `~/.local/share/xmesh/webui` 后把备份中的 `webui` 目录复制回原位（先删后复，避免嵌套）；把备份中的服务单元（及 `.service.d` 目录，如备份中有）复制回 `~/.config/systemd/user/`；执行 `systemctl --user daemon-reload`，再启动两个服务，并按上一段「回滚后的验收条件」（beta.37 的条件）核实。
 
 ## tailnet 管理（xmesh mesh）
 
