@@ -249,7 +249,7 @@ K1 里 U2 的写操作拆成独立文件（`config.go`、`pats.go`、`pair.go`�
 
 ## 已写入的约束与裁定
 
-下列条目已写入 [约束库](../constraints/README.md) 与 [契约裁定](../contracts/rulings.md)。
+下列条目已写入 [约束库](../constraints/README.md)、[契约裁定](../contracts/rulings.md) 与 [控制通道契约](../contracts/control.md)。
 
 | 编号 | 内容 |
 | --- | --- |
