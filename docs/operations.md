@@ -640,6 +640,19 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
 
 不想在本机打标签时，用 `.github/workflows/cut-release.yml`：在 Actions 里手动运行「打发布标签」并填入版本号（例如 `v0.2.0-beta.2`），它会校验格式、要求版本号高于现有最新标签，然后在 `master` 最新提交上推送该标签，随后 `release.yml` 照常运行。标签必须用仓库密钥 `RELEASE_PUSH_TOKEN` 推送（只限本仓库、Contents 读写的细粒度令牌）：默认 `GITHUB_TOKEN` 推的标签不会触发 CI，发布闸门会因找不到标签上的 CI 运行而一直等待。
 
+### 发布后升级线上入口
+
+发版后核实 release 页面已有 `install-linux.sh`、`manifest.json`、`SHA256SUMS.txt`、`xmesh-v0.1.0-beta.38-linux-amd64.tar.gz` 和 `xmesh-webui-v0.1.0-beta.38-linux.tar.gz`（以实际版本号替换）。线上入口 `ingress.xs2api.com` 由 `ingress` 角色的节点提供：内核服务 `xmesh-<节点名>`（其下带反向隧道的 cloudflared）与面板服务 `xmesh-webui`。以下步骤都在该节点上以安装用户身份执行，不用 `sudo`。
+
+1. 确认没有运行中的 CI 作业。该节点同时托管 GitHub Actions 自托管 runner，内核重启可能中断正在运行的作业，所以先确认 `pgrep -cx Runner.Worker` 为 `0`，有作业时等它结束。
+2. 升级：`bash install-linux.sh --update --version v0.1.0-beta.38`。`--update` 沿用已安装的设置，不重新询问节点配置。脚本先按 `manifest.json` 校验归档的 SHA-256 与大小，再替换程序、重写两个服务的程序路径并重启，节点配置与面板管理密钥保持不变。面板需要 Node.js 22.18 或更新版本，升级前确认 `node -p process.versions.node` 满足要求。
+3. 核实，每项结果都写进发版记录：
+   - `xmesh version` 输出 `xmesh v0.1.0-beta.38`；`systemctl --user is-active xmesh-<节点名> xmesh-webui` 均为 `active`。
+   - `https://ingress.xs2api.com/.well-known/oauth-authorization-server` 返回 `200`；不带令牌请求 `https://ingress.xs2api.com/mcp` 返回 `401`，并带 `WWW-Authenticate`。
+   - 登录页 CSP：`xmesh control ingress clients` 列出已注册客户端及其回调 URI。对 `http://127.0.0.1:<端口>/callback` 与 `http://localhost:<端口>/callback` 各发一次 `GET /oauth/authorize`（带 `response_type=code`、`client_id`、与注册一致的 `redirect_uri`、`state` 与 S256 的 `code_challenge`），响应头 `Content-Security-Policy` 中的 `form-action` 须包含该回调的 origin。GET 只渲染登录页，不签发授权码。
+
+`localhost` 回调需要注册了它的客户端。动态注册 `POST /oauth/register` 每小时最多 5 次；为核实临时注册的客户端，核实后用 `xmesh control ingress revoke <客户端ID>` 撤销。
+
 ## tailnet 管理（xmesh mesh）
 
 桌面「策略」和「DERP 中继」先读取云端策略，共用一份本地会话草稿。
