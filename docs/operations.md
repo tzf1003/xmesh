@@ -644,14 +644,30 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
 
 发版后核实 release 页面已有 `install-linux.sh`、`manifest.json`、`SHA256SUMS.txt`、`xmesh-v0.1.0-beta.38-linux-amd64.tar.gz` 和 `xmesh-webui-v0.1.0-beta.38-linux.tar.gz`（以实际版本号替换）。线上入口 `ingress.xs2api.com` 由 `ingress` 角色的节点提供：内核服务 `xmesh-<节点名>`（其下带反向隧道的 cloudflared）与面板服务 `xmesh-webui`。以下步骤都在该节点上以安装用户身份执行，不用 `sudo`。
 
-1. 确认没有运行中的 CI 作业。该节点同时托管 GitHub Actions 自托管 runner，内核重启可能中断正在运行的作业，所以先确认 `pgrep -cx Runner.Worker` 为 `0`，有作业时等它结束。
-2. 升级：`bash install-linux.sh --update --version v0.1.0-beta.38`。`--update` 沿用已安装的设置，不重新询问节点配置。脚本先按 `manifest.json` 校验归档的 SHA-256 与大小，再替换程序、重写两个服务的程序路径并重启，节点配置与面板管理密钥保持不变。面板需要 Node.js 22.18 或更新版本，升级前确认 `node -p process.versions.node` 满足要求。
-3. 核实，每项结果都写进发版记录：
+1. 备份当前程序与服务单元。安装器会覆盖 `~/.local/share/xmesh/bin/xmesh`（默认安装位置），并在换入新面板后删除 `webui.old`，旧版本不会保留。先 `mkdir -p` 一个磁盘上的备份目录（如 `~/.cache/xmesh-upgrade-backup/<时间戳>`），再用 `cp -a` 把 `~/.local/share/xmesh/bin/xmesh`、`~/.local/share/xmesh/webui`、`~/.config/systemd/user/xmesh-<节点名>.service`、`~/.config/systemd/user/xmesh-webui.service` 与 `~/.config/systemd/user/xmesh-<节点名>.service.d`（如存在）复制进去。不备份 `~/.config/xmesh`：其中含 CI 令牌，回滚用不到。
+2. 排空本节点，等运行中的 CI 作业结束。`xmesh control drain --mode keep` 让 CI 停止接新作业，空闲的 runner 停止，运行中的作业跑完；本节点同时拒绝新的资源调用与后端调用（`policy_denied`，规则 `mesh.draining`，见 `internal/role/agent/agent.go`），网关也停止向它路由。然后轮询 `pgrep -cx Runner.Worker` 直到输出 `0`。排空开始后超过 `ci.stop_timeout`（默认 30 分钟）仍在运行的作业会被 xmesh 强制结束（`internal/ci/instance.go`），所以超时前要确认可以接受中断。
+3. 升级：`bash install-linux.sh --update --version v0.1.0-beta.38`（离线时改用 `--offline <目录>`，目录内放同一发布的 `manifest.json` 与两个归档）。`--update` 沿用已安装的设置，不重新询问节点配置。脚本先按 `manifest.json` 校验归档的 SHA-256 与大小，再替换程序，服务单元的程序路径变化时才改写，然后重启运行中的节点与面板服务；节点配置与面板管理密钥保持不变。面板需要 Node.js 22.18 或更新版本，升级前确认 `node -p process.versions.node` 满足要求。
+   - 退出码为 0 不足以判定成功。输出中出现 `systemctl --user daemon-reload 失败。` 或 `节点 <节点名> 的服务重启失败` 时，先按第 4 步核对进程，再决定是否手动处理。
+   - 升级中断且节点仍处于排空状态时，执行 `xmesh control resume` 恢复接单。排空状态只在内存里，重启进程会清除它。
+4. 核实，每项结果都写进发版记录：
    - `xmesh version` 输出 `xmesh v0.1.0-beta.38`；`systemctl --user is-active xmesh-<节点名> xmesh-webui` 均为 `active`。
-   - `https://ingress.xs2api.com/.well-known/oauth-authorization-server` 返回 `200`；不带令牌请求 `https://ingress.xs2api.com/mcp` 返回 `401`，并带 `WWW-Authenticate`。
-   - 登录页 CSP：`xmesh control ingress clients` 列出已注册客户端及其回调 URI。对 `http://127.0.0.1:<端口>/callback` 与 `http://localhost:<端口>/callback` 各发一次 `GET /oauth/authorize`（带 `response_type=code`、`client_id`、与注册一致的 `redirect_uri`、`state` 与 S256 的 `code_challenge`），响应头 `Content-Security-Policy` 中的 `form-action` 须包含该回调的 origin。GET 只渲染登录页，不签发授权码。
+   - `readlink /proc/$(systemctl --user show -p MainPID --value xmesh-<节点名>)/exe` 与 `readlink -f "$(command -v xmesh)"` 输出相同（默认安装位置为 `~/.local/share/xmesh/bin/xmesh`），且不含 `(deleted)`。安装器用 `mv` 替换二进制，没有重启的旧进程会显示 `(deleted)`。
+   - 面板 `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7480/` 返回 `200`。
+   - `https://ingress.xs2api.com/.well-known/oauth-authorization-server` 返回 `200`；不带令牌请求 `https://ingress.xs2api.com/mcp` 返回 `401`，并带 `WWW-Authenticate`。线上入口偶发 TLS 握手失败（curl 退出码 35），失败时重试，连续失败才判定为故障。
+   - 登录页 CSP：`xmesh control ingress clients` 列出已注册客户端及其回调 URI。对 `http://127.0.0.1:<端口>/callback` 与 `http://localhost:<端口>/callback` 各发一次 `GET /oauth/authorize`（带 `response_type=code`、`client_id`、与注册一致的 `redirect_uri`、非空的 `state`、`code_challenge_method=S256` 与 43 位的 `code_challenge`，例如 RFC 7636 附录 B 的 `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`），响应头 `Content-Security-Policy` 中的 `form-action` 须包含该回调的 origin。GET 只渲染登录页，不签发授权码。缺少 `code_challenge_method=S256` 时，服务端在渲染登录页之前返回 `400 invalid_request`，响应里看不到 CSP。
 
 `localhost` 回调需要注册了它的客户端。动态注册 `POST /oauth/register` 每小时最多 5 次。核实用的临时客户端在核实后用 `xmesh control ingress revoke <客户端ID>` 撤销，撤销会删除它的注册记录。
+
+#### 回滚到上一版本
+
+回滚与升级一样，先执行第 2 步排空并等 `Runner.Worker` 归零。
+
+- 在线：`bash install-linux.sh --update --version v0.1.0-beta.37`（与升级用同一个 `install-linux.sh`）。
+- 离线：在一个目录里放 beta.37 的 `manifest.json` 与两个归档 `xmesh-v0.1.0-beta.37-linux-amd64.tar.gz`、`xmesh-webui-v0.1.0-beta.37-linux.tar.gz`，然后执行 `bash install-linux.sh --offline <目录> --update --version v0.1.0-beta.37`。
+
+安装器没有降级检查，也不保留旧版本（见第 1 步）。回滚后按第 4 步核实：`xmesh version` 应为 `xmesh v0.1.0-beta.37`，两个服务为 `active`，`/.well-known/oauth-authorization-server` 返回 200，不带令牌的 `/mcp` 返回 401。beta.37 的登录页 CSP 只有 `form-action 'self'`，不含回环回调 origin，这是 beta.37 的既有行为，不是回滚失败。beta.38 新增的 JSON 字段（`api/control/v2/delegate.go`、`internal/computer/types.go`、`internal/config/delegate.go`）没有在 beta.37 上验证读写兼容，回滚后若出现功能异常，先看服务日志再决定是否继续。
+
+若安装器回滚失败，用第 1 步的备份恢复（未在线上演练）：先执行 `systemctl --user stop xmesh-<节点名> xmesh-webui`；用备份中的 `xmesh` 覆盖 `~/.local/share/xmesh/bin/xmesh`，删除当前的 `~/.local/share/xmesh/webui` 后把备份中的 `webui` 目录复制回原位（先删后复，避免嵌套）；把备份中的服务单元（及 `.service.d` 目录，如备份中有）复制回 `~/.config/systemd/user/`；执行 `systemctl --user daemon-reload`，再启动两个服务并按第 4 步核实。
 
 ## tailnet 管理（xmesh mesh）
 
