@@ -114,7 +114,7 @@ flowchart LR
 | U9 写管理 | 改 tag、创建 auth key、接入向导、策略写入（预览、校验、etag、快照、回滚）、`derpMap` 与 `derp.paths` 写入 | U8 |
 | U10 提供商集成 | 目录格式与签名、节点公钥注册、用量展示、降级。只做客户端侧；服务端准入与计量属于提供商业务，另开仓库 | U9 |
 
-文件归属：`meshadmin/**`、`ui/panel` 的 mesh 页面、`cmd/xmesh/mesh.go`。不触碰 `internal/` 内核包。U7 的文档只追加约束库。
+文件归属：`meshadmin/**`、`ui/src/renderer/pages/mesh/`、`cmd/xmesh/mesh.go`。不触碰 `internal/` 内核包。U7 的文档只追加约束库。
 
 ## 验收
 

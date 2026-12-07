@@ -34,7 +34,7 @@
 | P3 | 面板配对页拒绝 `pair --export` 导出的 `tags: null` | 已由 #41 修复 |
 | P4 | 未提权账户打开 `agent.policy.windows_appcontainer` 后，运行器“启动成功”，之后每次 exec 都是 `policy_denied`（`sandbox.runner_failed`）且没有原因，原因只在节点日志里 | 已由 #43 修复：启动前探测，走 `sandbox.unavailable` 并带原因，验收页改为普通账户预期被拒 |
 | P5 | 控制通道 `status.warnings` 没有沙箱不可用告警，托盘与面板仍显示正常 | 已由 #43 修复：新增 `sandbox_unavailable` 告警 |
-| P6 | 按 `ui/README` 本地打包，安装包生成后退出码仍为 1（缺 `repository`） | 已由 #44 修复 |
+| P6 | 按 `ui/README.md` 本地打包，安装包生成后退出码仍为 1（缺 `repository`） | 已由 #44 修复 |
 | S1 | 控制通道改写 JSON 配置后文件变成带未加引号键的 YAML flow | 已由 #44 修复（JSON 保持合法 JSON）；空 `pats: {}` 残留未清理 |
 | S2 | 导入对端证书后 `restart_required` 不进 status，托盘不显示需要重启 | 已由 #41 修复 |
 | S3 | `policy_reload_failed` 告警在配置恢复合法后一直保留到重启 | 已由 #43 修复 |

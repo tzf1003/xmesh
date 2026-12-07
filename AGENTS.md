@@ -90,4 +90,4 @@
 
 ## 看板链接
 
-（待用户创建后填写）
+[xmesh kanban](https://github.com/users/tzf1003/projects/1)
