@@ -199,20 +199,20 @@ Linux 主机上用浏览器打开和桌面端相同的面板，前面多一个�
 
 **一次装好内核和网页界面**：用发布页的 `install-linux.sh`，它把两者各装成一个 systemd 用户服务（`xmesh-<节点名>` 和 `xmesh-webui`），见 [安装说明](../docs/agent/install.md#linux)。
 
-**只装网页界面**：发布页提供 `xmesh-webui-<版本>-linux.tar.gz`，解开后用它自带的 `install` 子命令注册服务：
+**只装网页界面**：发布页提供 `xmesh-webui-<版本>-linux.tar.gz`，解开后进入 `xmesh-webui-<版本>-linux/` 目录，用它自带的 `install` 子命令注册服务：
 
 ```sh
-node xmesh-webui/xmesh-webui.js install             # 写 systemd 用户单元并启动；首次生成并打印管理密钥
-node xmesh-webui/xmesh-webui.js install --key-stdin # 用自己的密钥：从标准输入读第一行（不会回显）
-node xmesh-webui/xmesh-webui.js uninstall           # 停止并移除服务（--purge 同时删除密钥和数据目录）
+node xmesh-webui.js install             # 写 systemd 用户单元并启动；首次生成并打印管理密钥
+node xmesh-webui.js install --key-stdin # 用自己的密钥：从标准输入读第一行（不会回显）
+node xmesh-webui.js uninstall           # 停止并移除服务（--purge 同时删除密钥和数据目录）
 ```
 
 也可以不装服务，前台运行：
 
 ```sh
-node xmesh-webui/xmesh-webui.js                     # 首次启动打印管理密钥，默认监听 http://127.0.0.1:7480/
-node xmesh-webui/xmesh-webui.js --print-key         # 再次查看密钥
-node xmesh-webui/xmesh-webui.js --rotate-key        # 更换密钥（旧会话全部失效）
+node xmesh-webui.js                     # 首次启动打印管理密钥，默认监听 http://127.0.0.1:7480/
+node xmesh-webui.js --print-key         # 再次查看密钥
+node xmesh-webui.js --rotate-key        # 更换密钥（旧会话全部失效）
 ```
 
 从源码运行：`cd ui && npm ci && npm run web`（产物在 `dist/web/`）。

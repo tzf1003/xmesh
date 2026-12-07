@@ -437,12 +437,12 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 
 四个子任务（guard keeper、未知导入归并、内核写入围栏、exec/ConPTY 托管 runner）及 PTY 测试修复全部合入后，`c9957a6` 的 [push 工作流 38874155582](https://github.com/tzf1003/xmesh/actions/runs/38874155582) 与 [PR 工作流 38874161580](https://github.com/tzf1003/xmesh/actions/runs/38874161580) 的 macOS、Ubuntu、Windows 全量 race/vet/build 以及 windows-native 任务（含新并入的 `Test_WindowsManagedRunner` 步骤）全部通过，契约工作流 [38874155547](https://github.com/tzf1003/xmesh/actions/runs/38874155547) 通过；windows-native 用时约 8 至 9 分钟。这里记录的是任务结论，运行环境无法下载原生日志存储主机，逐项 PASS 标识计数仍待补。四条线的组合仍只在各自夹具内验证：生产启动路径未把 keeper、写入围栏、未知导入归并与 runner 接成一条链，`cmd/xmesh` 不安装 runner，Windows 生产 L2 保持 `sandbox.unavailable`。
 
-复核命令（逐条在仓库根目录运行；含 `XMESH_TEST_WINDOWS_SANDBOX=1` 的两条需在 Windows 原生环境执行）：
+复核命令（逐条在仓库根目录运行；最后两条需在 Windows 原生环境用 PowerShell 执行）：
 
 - `GOOS=windows go vet ./internal/winbox`
 - `go test -count=1 ./internal/exec ./internal/pty ./internal/policy ./internal/sandbox`
-- `XMESH_TEST_WINDOWS_SANDBOX=1 go test -race -count=1 ./internal/winbox -run Test_WindowsManagedRunner -v`
-- `XMESH_TEST_WINDOWS_SANDBOX=1 XMESH_TEST_WINDOWS_RACE_STRESS=300 go test -race -count=1 ./internal/winbox -run 'Test_WindowsAppContainerRace' -v`
+- `$env:XMESH_TEST_WINDOWS_SANDBOX = "1"; go test -race -count=1 ./internal/winbox -run Test_WindowsManagedRunner -v`
+- `$env:XMESH_TEST_WINDOWS_SANDBOX = "1"; $env:XMESH_TEST_WINDOWS_RACE_STRESS = "300"; go test -race -count=1 ./internal/winbox -run 'Test_WindowsAppContainerRace' -v`
 
 ## 跨主机入口 PTY 总预算（权威 Agent 租约）
 
