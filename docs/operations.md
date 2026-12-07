@@ -627,7 +627,7 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
 - `pair password set` 设置或修改连接密码，口令只从标准输入或 `--password-file` 读取，与 `ingress password` 相同；`pair password show` 只报告是否设置、最近修改时间与失败计数，不回显口令；`pair password clear` 清除。`pair discover` 列出 LAN 和 Tailnet 中尚未配对的设备。`pair connect` 用对端的连接密码配对，`--address` 与 `--fingerprint` 至少给一个：只给指纹时地址取自发现列表，同时给出时核对对端公钥。`--path` 指定配对路径，缺省为 LAN；配对后的信任可用于两种路径。
 - `pair export` 打印本机公开配对文档（`{"pair": {...}}`）；加 `--out 文件` 则把文档写成 `0600` 的文件，stdout 只给出节点名与指纹，该文件可直接交给对端的 `xmesh pair --import` 或 `xmesh control pair import`。`pair import --file 文件 --fingerprint 指纹` 导入对端文件，`--fingerprint` 必须是从对端另行拿到的值（冒号与大小写不限），不能从配对文件里抄；`--tags` 缺省为 `tag:peer,tag:device`。导入立即生效，与网络模式无关；也接受 `pair export` 的完整输出作文件。`pair revoke` 按设备 ID 撤销 xmesh 信任，终止该设备全部会话。
 - `pats create` 的 `--scope` 可重复或用逗号分隔（语法见 [CTR-OAUTH-02](contracts/oauth-authz.md#ctr-oauth-02)，如 `devices:read`、`exec:<设备>`、`fs:read:<设备>`）；`pats rotate`、`pats delete` 的名字写在子命令后面或用 `--name`。令牌正文只在 `create` 和 `rotate` 的输出里出现一次，`list` 不含令牌，请在拿到时保存。删除成功输出 `{"deleted": true, "name": …}`。
-- `ingress clients` 列出 issuer 和已注册的 OAuth 客户端，`ingress revoke 客户端ID` 撤销并使其令牌失效，输出 `{"revoked": true, "client_id": …}`。`ingress password` 从 `--password-file` 或标准输入读新登录口令（交互终端下不回显），口令不接受命令行参数，以免进入 shell 历史和进程列表；长度 12 到 256 个字符，首尾空白会被去掉。口令不是来自文件时节点返回 `conflict`（`password_source_not_file`）。`uninstall`、`start`、`stop`、`restart` 操作 `install` 注册的服务（`xmesh-<节点名>`；Windows 默认是当前用户的登录任务，`--system` 为 SCM 服务）。所有子命令加 `--json` 时，stdout 只输出一个对象 `{"ok":…, "action":…, "messages":[…]}`，失败时 `ok` 为 false、带 `error`，退出码仍非零。服务或登录任务没安装时，`start`、`stop`、`restart`、`uninstall` 返回 `error: "not_found"`、`reason: "not_installed"` 和 `name`，不转述 `schtasks` 等系统工具的原文（它们按系统语言输出）。
+- `ingress clients` 列出 issuer 和已注册的 OAuth 客户端，`ingress revoke 客户端ID` 删除该客户端的注册记录，并使它已签发的授权码与令牌全部失效，输出 `{"revoked": true, "client_id": …}`。`ingress password` 从 `--password-file` 或标准输入读新登录口令（交互终端下不回显），口令不接受命令行参数，以免进入 shell 历史和进程列表；长度 12 到 256 个字符，首尾空白会被去掉。口令不是来自文件时节点返回 `conflict`（`password_source_not_file`）。`uninstall`、`start`、`stop`、`restart` 操作 `install` 注册的服务（`xmesh-<节点名>`；Windows 默认是当前用户的登录任务，`--system` 为 SCM 服务）。所有子命令加 `--json` 时，stdout 只输出一个对象 `{"ok":…, "action":…, "messages":[…]}`，失败时 `ok` 为 false、带 `error`，退出码仍非零。服务或登录任务没安装时，`start`、`stop`、`restart`、`uninstall` 返回 `error: "not_found"`、`reason: "not_installed"` 和 `name`，不转述 `schtasks` 等系统工具的原文（它们按系统语言输出）。
 
 ### 尚未提供
 
@@ -651,7 +651,7 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
    - `https://ingress.xs2api.com/.well-known/oauth-authorization-server` 返回 `200`；不带令牌请求 `https://ingress.xs2api.com/mcp` 返回 `401`，并带 `WWW-Authenticate`。
    - 登录页 CSP：`xmesh control ingress clients` 列出已注册客户端及其回调 URI。对 `http://127.0.0.1:<端口>/callback` 与 `http://localhost:<端口>/callback` 各发一次 `GET /oauth/authorize`（带 `response_type=code`、`client_id`、与注册一致的 `redirect_uri`、`state` 与 S256 的 `code_challenge`），响应头 `Content-Security-Policy` 中的 `form-action` 须包含该回调的 origin。GET 只渲染登录页，不签发授权码。
 
-`localhost` 回调需要注册了它的客户端。动态注册 `POST /oauth/register` 每小时最多 5 次；为核实临时注册的客户端，核实后用 `xmesh control ingress revoke <客户端ID>` 撤销。
+`localhost` 回调需要注册了它的客户端。动态注册 `POST /oauth/register` 每小时最多 5 次。核实用的临时客户端在核实后用 `xmesh control ingress revoke <客户端ID>` 撤销，撤销会删除它的注册记录。
 
 ## tailnet 管理（xmesh mesh）
 
