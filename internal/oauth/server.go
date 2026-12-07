@@ -290,9 +290,16 @@ func (s *Server) Handler(mcp http.Handler) http.Handler {
 		}
 	})
 }
+
+// redirectValid accepts an https redirect, or an http redirect that loginCSP can
+// allow: a loopback callback on 127.0.0.1 or localhost, with a valid port if one
+// is given. [::1] is refused; see loopbackOrigin.
 func redirectValid(raw string) bool {
 	u, e := url.Parse(raw)
-	return e == nil && u.IsAbs() && u.Host != "" && u.User == nil && u.Fragment == "" && (u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "127.0.0.1"))
+	if e != nil || !u.IsAbs() || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	return u.Scheme == "https" || loopbackOrigin(raw) != ""
 }
 
 // loginStyle is the login page's only stylesheet. It lets a long callback origin
@@ -309,9 +316,9 @@ var loginStyleSource = func() string {
 // loginCSP is the login page's policy. Submitting the form answers with a 302
 // to redirect_uri, and browsers apply form-action to that redirect as well, so
 // 'self' alone keeps Chrome on the login page. Only a loopback callback origin
-// is added: the CLI listens there, while any other origin would receive the
-// code as soon as the password is typed. style-src admits loginStyle and nothing
-// else; it does not widen form-action.
+// (127.0.0.1 or localhost) is added: the CLI listens there, while any other
+// origin would receive the code as soon as the password is typed. style-src
+// admits loginStyle and nothing else; it does not widen form-action.
 func loginCSP(redirect string) string {
 	source := "'self'"
 	if origin := loopbackOrigin(redirect); origin != "" {
@@ -320,23 +327,29 @@ func loginCSP(redirect string) string {
 	return "default-src 'none'; style-src " + loginStyleSource + "; form-action " + source + "; frame-ancestors 'none'"
 }
 
-// loopbackOrigin returns the origin of an http://127.0.0.1 redirect, or "" for
-// anything else. The port is re-encoded from a bounded number, so a malformed
-// redirect cannot add directives to the policy.
+// loopbackOrigin returns the origin of an http redirect to 127.0.0.1 or localhost,
+// or "" for anything else. The port is re-encoded from a bounded number, so a
+// malformed redirect cannot add directives to the policy. [::1] is not accepted:
+// Chromium ignores IPv6 host-sources in form-action, so a 302 to it would be
+// blocked and the login page would stay where it is.
 func loopbackOrigin(redirect string) string {
 	u, e := url.Parse(redirect)
-	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
+	if e != nil || u.Scheme != "http" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" {
 		return ""
 	}
 	port := u.Port()
 	if port == "" {
-		return "http://127.0.0.1"
+		return "http://" + host
 	}
 	n, e := strconv.ParseUint(port, 10, 16)
 	if e != nil || n == 0 {
 		return ""
 	}
-	return "http://127.0.0.1:" + strconv.FormatUint(n, 10)
+	return "http://" + host + ":" + strconv.FormatUint(n, 10)
 }
 
 // callbackOrigin is the scheme, host and port of a validated redirect. The login

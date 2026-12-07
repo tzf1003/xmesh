@@ -34,8 +34,9 @@ const browserIssuerHost = "issuer.test"
 
 // conformance: CTR-OAUTH-01
 // Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin runs the whole login in a real Chromium: the
-// login page, the password POST, the 302 to the CLI's loopback callback, and the code exchange.
-// It needs XMESH_TEST_BROWSER set to a Chromium binary and is skipped otherwise.
+// login page, the password POST, the 302 to the CLI's loopback callback (both 127.0.0.1 and
+// localhost), and the code exchange. It needs XMESH_TEST_BROWSER set to a Chromium binary and is
+// skipped otherwise.
 func Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin(t *testing.T) {
 	browser := os.Getenv("XMESH_TEST_BROWSER")
 	if browser == "" {
@@ -107,6 +108,12 @@ func Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin(t *testing.T) {
 		return registered.ClientID
 	}
 	loopbackClient := register(callback)
+	// RFC 8252 also names localhost. The same listener serves it: the listener is on 127.0.0.1,
+	// which Chromium reaches when it cannot connect to ::1.
+	callbackPort := callbackSrv.Listener.Addr().(*net.TCPAddr).Port
+	localhostOrigin := fmt.Sprintf("http://localhost:%d", callbackPort)
+	localhostCallback := localhostOrigin + "/callback"
+	localhostClient := register(localhostCallback)
 
 	const state = "browser-state"
 	verifier := strings.Repeat("v", 43)
@@ -214,46 +221,54 @@ func Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin(t *testing.T) {
 		}
 		shot(shotName)
 	}
+	// finish submits the password on the login page the browser shows, waits for the CLI's callback
+	// to receive the code, and exchanges the code for a token with the PKCE verifier.
+	finish := func(clientID, redirect string) {
+		t.Helper()
+		pw, _ := json.Marshal(password)
+		submitted, err := c.eval(ctx, session, fmt.Sprintf(`(() => {
+			const pw = document.querySelector('input[name=password]');
+			const submit = document.querySelector('button[type=submit]');
+			if (!pw || !submit) return 'no login form';
+			pw.value = %s;
+			submit.click();
+			return 'submitted';
+		})()`, pw))
+		if err != nil || submitted != "submitted" {
+			t.Fatalf("submit the login form: %v %v\n%s", submitted, err, diagnose())
+		}
+
+		var hit callbackHit
+		select {
+		case hit = <-hits:
+		case <-time.After(60 * time.Second):
+			t.Fatalf("login succeeded but the browser never reached %s\n%s", redirect, diagnose())
+		case <-ctx.Done():
+			t.Fatalf("login: %v\n%s", ctx.Err(), diagnose())
+		}
+		if hit.mode != "navigate" || hit.dest != "document" {
+			t.Errorf("callback was not a page navigation: Sec-Fetch-Mode=%q Sec-Fetch-Dest=%q", hit.mode, hit.dest)
+		}
+		if hit.state != state || hit.code == "" {
+			t.Fatalf("callback query: state=%q code=%q", hit.state, hit.code)
+		}
+
+		// The CLI side: exchanging the code with the PKCE verifier yields an access token.
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {hit.code}, "client_id": {clientID}, "redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {resource}}
+		status, body := postIssuer(t, issuerClient, issuer+"/oauth/token", "application/x-www-form-urlencoded", []byte(form.Encode()))
+		var token struct {
+			AccessToken string `json:"access_token"`
+		}
+		if status != 200 || json.Unmarshal(body, &token) != nil || token.AccessToken == "" {
+			t.Fatalf("token exchange: status %d body %s", status, body)
+		}
+	}
+
 	openLogin(authorizeURL(externalClient, externalCallback), externalOrigin, "login-external-https.png")
 	openLogin(authorizeURL(loopbackClient, callback), callbackSrv.URL, "login-loopback.png")
-
-	pw, _ := json.Marshal(password)
-	submitted, err := c.eval(ctx, session, fmt.Sprintf(`(() => {
-		const pw = document.querySelector('input[name=password]');
-		const submit = document.querySelector('button[type=submit]');
-		if (!pw || !submit) return 'no login form';
-		pw.value = %s;
-		submit.click();
-		return 'submitted';
-	})()`, pw))
-	if err != nil || submitted != "submitted" {
-		t.Fatalf("submit the login form: %v %v\n%s", submitted, err, diagnose())
-	}
-
-	var hit callbackHit
-	select {
-	case hit = <-hits:
-	case <-time.After(60 * time.Second):
-		t.Fatalf("login succeeded but the browser never reached %s\n%s", callback, diagnose())
-	case <-ctx.Done():
-		t.Fatalf("login: %v\n%s", ctx.Err(), diagnose())
-	}
-	if hit.mode != "navigate" || hit.dest != "document" {
-		t.Errorf("callback was not a page navigation: Sec-Fetch-Mode=%q Sec-Fetch-Dest=%q", hit.mode, hit.dest)
-	}
-	if hit.state != state || hit.code == "" {
-		t.Fatalf("callback query: state=%q code=%q", hit.state, hit.code)
-	}
-
-	// The CLI side: exchanging the code with the PKCE verifier yields an access token.
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {hit.code}, "client_id": {loopbackClient}, "redirect_uri": {callback}, "code_verifier": {verifier}, "resource": {resource}}
-	status, body := postIssuer(t, issuerClient, issuer+"/oauth/token", "application/x-www-form-urlencoded", []byte(form.Encode()))
-	var token struct {
-		AccessToken string `json:"access_token"`
-	}
-	if status != 200 || json.Unmarshal(body, &token) != nil || token.AccessToken == "" {
-		t.Fatalf("token exchange: status %d body %s", status, body)
-	}
+	finish(loopbackClient, callback)
+	openLogin(authorizeURL(localhostClient, localhostCallback), localhostOrigin, "login-localhost.png")
+	finish(localhostClient, localhostCallback)
 }
 
 // postIssuer posts to the TLS issuer and returns the status and body.
