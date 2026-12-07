@@ -49,7 +49,7 @@
 配置文件的生效方式有两条路，结果相同：
 
 - 文件监视：内核约每秒重读一次文件，有效的新内容立即成为生效的配置，并通过控制通道发 `config` 事件。
-- 显式重读：`POST /v2/config/reload`（见 [CTR-CTL-07](control.md#post-v1configreload)）立即重读，返回本次是否生效、变更路径、需重启的段与没能热应用的部分。
+- 显式重读：`POST /v2/config/reload`（见 [CTR-CTL-07](control.md#post-v2configreload)）立即重读，返回本次是否生效、变更路径、需重启的段与没能热应用的部分。
 
 内容无法通过校验时，继续使用上一份有效配置，`policy_reload_failed` 计数加一，`load_error` 给出第一条错误。
 

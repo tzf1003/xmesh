@@ -240,24 +240,24 @@ Linux 托盘不在本期范围。控制通道和 CLI 对 Linux 同样可用，�
 | C0 契约 | U0 | `docs/contracts/control.md`、`docs/contracts/schemas/control-*`、`api/control/v2/` | `docs/conformance.md`、`docs/constraints/*` 只追加 |
 | K1 内核通道 | U1，之后 U2 | `internal/control/**`、`cmd/xmesh/control.go`、`cmd/xmesh/service_cmd.go` | `internal/app/runtime.go`（只追加装配）、`cmd/xmesh/main.go`（只加子命令分支） |
 | S1 Electron 壳 | U3 | `ui/package.json`、`ui/src/main/**`、`ui/src/preload/**`、`ui/src/shared/**`、`ui/testserver/**`、`.github/workflows/ui.yml` | 无，UI 作业放在独立工作流，不改 `go.yml` |
-| S2 Windows | U5 的 Windows 部分 | `ui/platform/windows/**`（管道、自启、安装包配置） | 无 |
-| S3 macOS | U5 的 macOS 部分 | `ui/platform/darwin/**`（登录项、签名与公证配置） | 无 |
+| S2 Windows | U5 的 Windows 部分 | `ui/src/main/system/**`（自启）、`ui/electron-builder.config.mjs`（安装包配置） | 无 |
+| S3 macOS | U5 的 macOS 部分 | `ui/src/main/system/**`（登录项）、`ui/electron-builder.config.mjs`（签名与公证配置） | 无 |
 | W1 面板 | U4 | `ui/src/renderer/**` | 无 |
-| R1 发布 | U5 的分发 | `.github/workflows/release.yml`（独占）、`scripts/package-*` | 无 |
+| R1 发布 | U5 的分发 | `.github/workflows/release.yml`（独占）、`scripts/package_computer.py`、`ui/scripts/package-macos-local.mjs` | 无 |
 
 K1 里 U2 的写操作拆成独立文件（`config.go`、`pats.go`、`pair.go`），不与 U1 文件冲突。Windows 安全闭环相关线程仍在改 `internal/winbox`、`internal/app` 的 L2 接线，K1 对 `runtime.go` 只追加监听器装配，冲突交集成方处理。
 
-## 待写入的约束与裁定
+## 已写入的约束与裁定
 
-下列条目随 U0 写入对应文件，本篇不直接修改约束库，以免与进行中的线程冲突。
+下列条目已写入 [约束库](../constraints/README.md) 与 [契约裁定](../contracts/rulings.md)。
 
-| 编号（暂定） | 内容 |
+| 编号 | 内容 |
 | --- | --- |
-| CON-ARCH-09 | 内核可以提供仅限本机用户的控制通道（UDS 或命名管道）。它禁止监听 TCP，禁止挂在 Gateway、Ingress、tailnet 监听器上，禁止作为 MCP 工具暴露。与 CON-ARCH-01 的关系：云端客户端只见 MCP；本通道不面向云端客户端，也不是 `api/xmesh/v1` 那类节点间控制 |
+| CON-ARCH-09 | 内核可以提供仅限本机用户的控制通道（UDS 或命名管道）。它禁止监听 TCP，禁止挂在 Gateway、Ingress、tailnet 监听器上，禁止作为 MCP 工具暴露。与 CON-ARCH-01 的关系：云端客户端只见 MCP；本通道不面向云端客户端，也不是节点间控制（`api/xmesh/v1` 从未落地） |
 | CON-ARCH-10 | 内核不依赖 UI 存在：无 UI 时全部角色、drain、配置热加载与 CLI 状态读取照常工作。UI 退出、崩溃、升级不得改变 PTY owner、租约 token、进行中的 exec |
 | CON-SEC-12 | 控制通道只接受内核运行用户（Windows 另含 DACL 授权者）。L2 沙箱内的进程必须不能连接它。经控制通道的变更写审计 `actor=control`（审计模式需追加 `actor` 字段），只含元数据 |
-| RUL-（暂定） | 发布物：`xmesh`（内核，纯 Go）与 `xmesh-ui`（可选，Electron 托盘加面板）。CON-ARCH-02 的「单一二进制」指内核；UI 是可选的第二发布物，不属于必须同时部署的服务 |
-| CTR-CTL-01 至 | 状态、事件、会话、drain、配置、配对、PAT、入口、审计的请求与响应、错误码、`ETag` 语义 |
+| RUL-14 | 发布物：`xmesh`（内核，纯 Go）与 `xmesh-ui`（可选，Electron 托盘加面板）。CON-ARCH-02 的「单一二进制」指内核；UI 是可选的第二发布物，不属于必须同时部署的服务 |
+| CTR-CTL-01 至 CTR-CTL-15 | 状态、事件、会话、drain、配置、配对、PAT、入口、审计的请求与响应、错误码、`ETag` 语义 |
 
 ## 验收
 

@@ -6,6 +6,8 @@
 
 ## 仓库骨架
 
+骨架只列早期规划的主要包，实际包以 `internal/` 目录为准。
+
 ```text
 xmesh/
 ├── cmd/xmesh/            # 单二进制：serve / install / status / pair 子命令
@@ -25,11 +27,11 @@ xmesh/
 │   ├── app/              # 按 roles 装配 agent / gateway / ingress：监听、网络、优雅关闭（runtime.go）
 │   ├── policy/           # 命令策略、自动拦截规则、热加载
 │   └── audit/
-├── api/xmesh/v1/         # 内部 RPC。仅当 MCP 不够表达控制通道时使用
+├── api/control/v2/       # 本机控制通道的 API 类型（契约见 docs/contracts/control.md）
 └── xmesh.yaml
 ```
 
-`api/xmesh/v1` 不是云端协议。云端只看见 MCP。控制面下线一类节点间控制若不适配 MCP 工具，才放进这个包，并且只在 tailnet 内暴露。
+云端只看见 MCP。`api/` 下的类型只服务本机控制通道：该通道按 [CON-ARCH-09](../constraints/architecture.md#con-arch-09) 走 UDS 或命名管道，不监听 TCP，也不作为 MCP 工具暴露。原规划的 `api/xmesh/v1`（节点间 RPC）从未落地。
 
 ## 关键依赖
 
