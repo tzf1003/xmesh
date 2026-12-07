@@ -427,7 +427,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 
 ## exec/ConPTY 托管 runner 接入与 helper 退出码 66 结论
 
-新增平台无关接口 `internal/sandbox.Runner{Start, StartTerminal}`：托管型 runner 自行创建并清理进程，不改写 argv。`internal/policy` 增加 `UseSandboxRunner` / `SandboxRunner()`（仅 `Isolation == "L2"` 且已安装 runner 时非空），`internal/exec` 与 `internal/pty` 在存在 runner 时走托管路径（`managed.go`），否则保持原启动器路径（`launched.go`）；超时、取消和清理失败（`exec.sandbox_cleanup`）有明确语义，清理使用与调用上下文脱钩、带 90 秒上限的上下文。`internal/winbox/runner_windows.go` 与 `runner_terminal_windows.go` 的 `Runner` 每次调用建立一个完整 `workspaceExecution` 并按既有 `closeContext` 顺序回收；清理失败的执行保留并在下次准入前重试（失败即关闭），ConPTY 终端在整个执行被终止并回收后才关闭伪控制台。`WorkspaceCoordinator` 是调用方必须提供的受信 writer 边界，仓库内没有生产实现；`cmd/xmesh` 不安装 runner，Windows L2 仍返回 `sandbox.unavailable`。完整说明见[交接文档](handoff/exec-conpty-runner.md)。
+新增平台无关接口 `internal/sandbox.Runner{Start, StartTerminal}`：托管型 runner 自行创建并清理进程，不改写 argv。`internal/policy` 增加 `UseSandboxRunner` / `SandboxRunner()`（仅 `Isolation == "L2"` 且已安装 runner 时非空），`internal/exec` 与 `internal/pty` 在存在 runner 时走托管路径（`managed.go`），否则保持原启动器路径（`launched.go`）；超时、取消和清理失败（`exec.sandbox_cleanup`）有明确语义，清理使用与调用上下文脱钩、带 90 秒上限的上下文。`internal/winbox/runner_windows.go` 与 `runner_terminal_windows.go` 的 `Runner` 每次调用建立一个完整 `workspaceExecution` 并按既有 `closeContext` 顺序回收；清理失败的执行保留并在下次准入前重试（失败即关闭），ConPTY 终端在整个执行被终止并回收后才关闭伪控制台。`WorkspaceCoordinator` 是调用方必须提供的受信 writer 边界，仓库内没有生产实现；`cmd/xmesh` 不安装 runner，Windows L2 仍返回 `sandbox.unavailable`。
 
 `2632168` 的 [Go 实现 38871936002](https://github.com/tzf1003/xmesh/actions/runs/38871936002) 通过三平台检查，[压测工作流 38871936071](https://github.com/tzf1003/xmesh/actions/runs/38871936071) 的 `runner` 作业通过 7 项 `Test_WindowsManagedRunner*` 原生用例：真实 AppContainer token、工作区内可写与工作区外读取被拒、stdin/stdout/stderr/退出码/环境、进程树在超时与正常退出后消失、并发执行、失败路径、ConPTY（`mode con` 调整到 137 列）及终端 KILL 后后代消失，每项之后核对 journal/ACL/profile 准确回收。这些用例原只由压测工作流运行；合入后主 `go.yml` 增加独立步骤运行 `Test_WindowsManagedRunner`，并把既有 `WindowsAppContainer` 步骤的超时由 180 秒调为 300 秒。runner 分支基于 `199f7a3`，其“未完成”清单中的 guard 存续、未知导入和写入围栏已由其他分支合入，三者与 runner 的组合须由合并后的原生 CI 重新验证。
 
@@ -436,6 +436,13 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 退出码 66 调查（`e747cb8` 的 helper 失败）：66 是 Go race 检测器的默认退出码，数据竞争报告与运行时自身中止都返回 66。在 windows-latest 真实 AppContainer 中，含真实数据竞争的子进程容器外退出 66 并写出 `DATA RACE` 报告，容器内 3 次均退出 66 但只留下 `ThreadSanitizer: failed to restore address` 的内部中止；不含竞争的 race 构建子进程容器内 600 次中 1 次 66（`failed to allocate … error code: 487`，发生在测试代码运行之前），容器外 300 次均为 0；40 万次加锁与 256 MiB 分配各 10/10 通过；`Test_WindowsAppContainerWorkspaceDeletionRecovery` 在 race 构建下重复 25 次、两轮均通过。结论：存在两种与 `e747cb8` 一致的“66 且无可读原因”机制（race 运行时启动期固定地址映射失败，以及容器内真实竞争的报告路径被运行时中止吞掉），因 `e747cb8` 的失败日志未保留 TSan 输出，无法确定属于哪一种，也没有证据指向产品逻辑；产品二进制不使用 `-race`，只影响测试 helper。建议 helper 将 `GORACE=log_path=<相对名>` 写入已授权工作目录并在失败时输出，对“启动期映射失败”签名至多重试一次，其余 66 仍判失败（带盘符的绝对路径是非法 TSan 选项，会直接退出 66）。
 
 四个子任务（guard keeper、未知导入归并、内核写入围栏、exec/ConPTY 托管 runner）及 PTY 测试修复全部合入后，`c9957a6` 的 [push 工作流 38874155582](https://github.com/tzf1003/xmesh/actions/runs/38874155582) 与 [PR 工作流 38874161580](https://github.com/tzf1003/xmesh/actions/runs/38874161580) 的 macOS、Ubuntu、Windows 全量 race/vet/build 以及 windows-native 任务（含新并入的 `Test_WindowsManagedRunner` 步骤）全部通过，契约工作流 [38874155547](https://github.com/tzf1003/xmesh/actions/runs/38874155547) 通过；windows-native 用时约 8 至 9 分钟。这里记录的是任务结论，运行环境无法下载原生日志存储主机，逐项 PASS 标识计数仍待补。四条线的组合仍只在各自夹具内验证：生产启动路径未把 keeper、写入围栏、未知导入归并与 runner 接成一条链，`cmd/xmesh` 不安装 runner，Windows 生产 L2 保持 `sandbox.unavailable`。
+
+复核命令（逐条在仓库根目录运行；最后两条需在 Windows 原生环境用 PowerShell 执行）：
+
+- `GOOS=windows go vet ./internal/winbox`
+- `go test -count=1 ./internal/exec ./internal/pty ./internal/policy ./internal/sandbox`
+- `$env:XMESH_TEST_WINDOWS_SANDBOX = "1"; go test -race -count=1 ./internal/winbox -run Test_WindowsManagedRunner -v`
+- `$env:XMESH_TEST_WINDOWS_SANDBOX = "1"; $env:XMESH_TEST_WINDOWS_RACE_STRESS = "300"; go test -race -count=1 ./internal/winbox -run 'Test_WindowsAppContainerRace' -v`
 
 ## 跨主机入口 PTY 总预算（权威 Agent 租约）
 

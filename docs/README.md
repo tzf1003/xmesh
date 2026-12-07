@@ -2,7 +2,7 @@
 
 本文档库是 XmeSh 的方案说明，以及实现与测试必须遵守的约束和契约。方案正文按主题拆开；约束回答「什么必须始终成立」；契约回答「跨边界的请求、响应、错误和副作用长什么样」。
 
-日期：2026-10-15。原文里用嵌入图表达的三张图，在本库中改写成图示：架构见 [整体架构](design/02-architecture.md)，PTY 状态机见 [并发](design/06-concurrency.md)，路线图见 [落地路线](design/10-roadmap.md)。这些图是 Mermaid 源码，GitHub 会渲染；其他 Markdown 阅读器可能只显示代码块。
+日期：2026-12-07。原文里用嵌入图表达的三张图，在本库中改写成图示：架构见 [整体架构](design/02-architecture.md)，PTY 状态机见 [并发](design/06-concurrency.md)，路线图见 [落地路线](design/10-roadmap.md)。这些图是 Mermaid 源码，GitHub 会渲染；其他 Markdown 阅读器可能只显示代码块。
 
 ## 规范用语
 
@@ -51,11 +51,15 @@
 | [13 tailnet 管理与 DERP 提供商路径](design/13-mesh-admin-and-derp.md) | UI 端管理 tag、权限、第三方 DERP；国内 DERP 提供商的研究与风险 |
 | [14 设备连接密码与发现](design/14-password-pairing.md) | LAN / Tailnet 统一 SPAKE2 配对、设备公钥信任与发现 |
 | [15 GitHub Actions 运行器托管](design/15-github-runner.md) | 内核监督官方运行器：面板绑定仓库、多项目、保活、导入已有运行器；CTR-CTL-15 |
+| [16 拓扑面板](design/16-topology-panel.md) | 桌面面板的设备连接、最近调用与运行配置视图 |
 | [17 快速安装与首次配置](design/17-quick-setup.md) | 统一安装入口、agent 协议、首次向导、恢复与连接验收 |
+| [17 工具调试台](design/17-tool-playground.md) | 面板内选择本机、远端设备或 Gateway，浏览并调试工具 |
+| [18 远程终端与文件传输](design/18-terminal-and-transfers.md) | 面板内的远程终端与文件传输，复用调试台的会话、权限与审计 |
 | [19 Computer 三端远程桌面](design/19-computer.md) | Agent 桌面观察与输入、租约、三端执行器和验收进度（实现中） |
+| [19 设备身份与 LAN / Tailnet 共存](design/19-device-connectivity.md) | 设备身份，以及 LAN 与 Tailnet 并存时的连接行为约定 |
 | [20 自定义紧凑托盘面板](design/20-tray-popover.md) | 400 × 580 DIP 浮层、实时状态、受限操作与主窗口导航 |
 | [21 服务端/客户端拆分、配置链接绑定与 SaaS 演进 RFC](design/21-split-bootstrap-saas-rfc.md) | 架构拆分路线、`xmesh://bind` 引导协议、原生出站中继与 SaaS 预留（已拍板定稿） |
-| [设计提案与验证笔记](design/proposals/README.md) | 方案草稿、鉴权链路梳理、P0 实测笔记（过程记录，非规范） |
+| [设计提案与笔记](design/proposals/README.md) | 方案草稿与鉴权链路梳理（过程记录，非规范） |
 | [术语表](glossary.md) | 角色、身份、资源名词 |
 
 ### 约束
@@ -91,6 +95,16 @@
 | [审计](contracts/audit.md) | 日志记录的字段与禁止项 |
 | [配置](contracts/config.md) | `xmesh.yaml` 数据模型 |
 | [模式](contracts/schemas/) | JSON Schema，供校验与测试夹具使用 |
+
+### 运行与过程记录
+
+| 文档 | 内容 |
+| --- | --- |
+| [运行手册](operations.md) | 设备网络、Cloudflare Tunnel、L2 沙箱、本机控制通道、tailnet 管理等运维步骤 |
+| [安装指引（agent）](agent/README.md) | 面向 agent 的安装、配置、恢复与排错指引 |
+| [验收与实测记录](validation/) | 各阶段的验收记录与真机运行清单（按日期命名的为过程记录） |
+| [维护与发布](maintainers/macos-release.md) | macOS 本地打包与发布步骤 |
+| [设计原型](design/prototypes/) | 设计评审用的静态原型（非规范） |
 
 ### 符合性
 
