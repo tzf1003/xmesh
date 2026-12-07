@@ -2,13 +2,13 @@
 
 规则见 [AGENTS.md](AGENTS.md)。本文件只记录**正在进行**的工作，结束后删掉对应行。与 issue 冲突时以 issue 为准。
 
-快照时间：2026-12-07，基线 `master` 在 `adc4c30`（#263）。
+快照时间：2026-12-07，基线 `master` 在 `24b3033`（#265）。
 
 ## 在飞
 
 | issue | 执行方 | 分支 | 状态 | 卡在哪 / 下一步 |
 | --- | --- | --- | --- | --- |
-| #264 每周文档审计（PR #265） | claude | `claude/weekly-docs-audit-264` | 已合并 | 已合并 |
+| #266 OAuth 授权提交后回调不跳转（PR #267） | claude | `claude/oauth-loopback-localhost` | 待评审 | PR #267 等另一会话交叉评审（AGENTS §4）；2026-12-07 核对时 GitHub 报 mergeStateStatus 为 DIRTY（无法与 master 干净合并）。 |
 | #207 接通 Windows 生产 L2 启动链 | claude | `antigravity/windows-l2-production-chain`（远端已有） | 等用户 | 等用户在 Windows 真机上验收；已决定：执行方标签为 `执行/claude`（标签一致），分支 `antigravity/windows-l2-production-chain` 对应已合并的 PR #237，无需改名（本 PR 未改标签或分支） |
 | #205 补完控制通道 pair/PAT/ingress 使用端 | claude | 不记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`）；已决定：执行方标签为 `执行/claude`（标签一致），分支不记录（本 PR 未改标签或分支） |
 | #210 委托 Windows/macOS 实测 | antigravity | issue 未指定 | 等用户 | 等用户真机实测（`发版前冒烟`） |
@@ -27,7 +27,7 @@
 
 ## 需要确认的遗留分支
 
-`origin` 上共有 102 个 `claude/*` 分支。梳理时没有删除或改动任何分支。下面三个分支在 2026-12-07 仍有独有提交，是否已被 `master` 吸收未逐一核对（计数为 `git rev-list --left-right --count origin/master...origin/<分支>`，左侧为 master 独有，右侧为分支独有）：
+`origin` 上有多个 `claude/*` 分支。梳理时没有删除或改动任何分支。下面三个分支在 2026-12-07 仍有独有提交，是否已被 `master` 吸收未逐一核对（计数为 `git rev-list --left-right --count origin/master...origin/<分支>`，左侧为 master 独有，右侧为分支独有）：
 
 - `claude/project-thread-xh88rj`（分支独有 1，master 独有 31）
 - `claude/project-thread-6ksusx`（分支独有 9，master 独有 32）
