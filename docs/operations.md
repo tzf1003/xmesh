@@ -627,7 +627,7 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
 - `pair password set` 设置或修改连接密码，口令只从标准输入或 `--password-file` 读取，与 `ingress password` 相同；`pair password show` 只报告是否设置、最近修改时间与失败计数，不回显口令；`pair password clear` 清除。`pair discover` 列出 LAN 和 Tailnet 中尚未配对的设备。`pair connect` 用对端的连接密码配对，`--address` 与 `--fingerprint` 至少给一个：只给指纹时地址取自发现列表，同时给出时核对对端公钥。`--path` 指定配对路径，缺省为 LAN；配对后的信任可用于两种路径。
 - `pair export` 打印本机公开配对文档（`{"pair": {...}}`）；加 `--out 文件` 则把文档写成 `0600` 的文件，stdout 只给出节点名与指纹，该文件可直接交给对端的 `xmesh pair --import` 或 `xmesh control pair import`。`pair import --file 文件 --fingerprint 指纹` 导入对端文件，`--fingerprint` 必须是从对端另行拿到的值（冒号与大小写不限），不能从配对文件里抄；`--tags` 缺省为 `tag:peer,tag:device`。导入立即生效，与网络模式无关；也接受 `pair export` 的完整输出作文件。`pair revoke` 按设备 ID 撤销 xmesh 信任，终止该设备全部会话。
 - `pats create` 的 `--scope` 可重复或用逗号分隔（语法见 [CTR-OAUTH-02](contracts/oauth-authz.md#ctr-oauth-02)，如 `devices:read`、`exec:<设备>`、`fs:read:<设备>`）；`pats rotate`、`pats delete` 的名字写在子命令后面或用 `--name`。令牌正文只在 `create` 和 `rotate` 的输出里出现一次，`list` 不含令牌，请在拿到时保存。删除成功输出 `{"deleted": true, "name": …}`。
-- `ingress clients` 列出 issuer 和已注册的 OAuth 客户端，`ingress revoke 客户端ID` 撤销并使其令牌失效，输出 `{"revoked": true, "client_id": …}`。`ingress password` 从 `--password-file` 或标准输入读新登录口令（交互终端下不回显），口令不接受命令行参数，以免进入 shell 历史和进程列表；长度 12 到 256 个字符，首尾空白会被去掉。口令不是来自文件时节点返回 `conflict`（`password_source_not_file`）。`uninstall`、`start`、`stop`、`restart` 操作 `install` 注册的服务（`xmesh-<节点名>`；Windows 默认是当前用户的登录任务，`--system` 为 SCM 服务）。所有子命令加 `--json` 时，stdout 只输出一个对象 `{"ok":…, "action":…, "messages":[…]}`，失败时 `ok` 为 false、带 `error`，退出码仍非零。服务或登录任务没安装时，`start`、`stop`、`restart`、`uninstall` 返回 `error: "not_found"`、`reason: "not_installed"` 和 `name`，不转述 `schtasks` 等系统工具的原文（它们按系统语言输出）。
+- `ingress clients` 列出 issuer 和已注册的 OAuth 客户端，`ingress revoke 客户端ID` 删除该客户端的注册记录，并使它已签发的授权码与令牌全部失效，输出 `{"revoked": true, "client_id": …}`。`ingress password` 从 `--password-file` 或标准输入读新登录口令（交互终端下不回显），口令不接受命令行参数，以免进入 shell 历史和进程列表；长度 12 到 256 个字符，首尾空白会被去掉。口令不是来自文件时节点返回 `conflict`（`password_source_not_file`）。`uninstall`、`start`、`stop`、`restart` 操作 `install` 注册的服务（`xmesh-<节点名>`；Windows 默认是当前用户的登录任务，`--system` 为 SCM 服务）。所有子命令加 `--json` 时，stdout 只输出一个对象 `{"ok":…, "action":…, "messages":[…]}`，失败时 `ok` 为 false、带 `error`，退出码仍非零。服务或登录任务没安装时，`start`、`stop`、`restart`、`uninstall` 返回 `error: "not_found"`、`reason: "not_installed"` 和 `name`，不转述 `schtasks` 等系统工具的原文（它们按系统语言输出）。
 
 ### 尚未提供
 
@@ -639,6 +639,38 @@ xmesh install|pair|uninstall|start|stop|restart ... --json
 向仓库推送形如 `v0.2.0-beta.1`（或 `-rc`）的标签，`.github/workflows/release.yml` 会为 linux/amd64、linux/arm64、darwin/amd64、darwin/arm64、windows/amd64 和 windows/arm64 六个目标构建二进制（Windows 为 `.zip`，其余为 `.tar.gz`），生成 `SHA256SUMS.txt`，并创建 GitHub 预发布版。`xmesh version` 输出标签名。二进制未签名；该工作流只在标签推送时运行，不属于常规 CI。例如：`git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1`。
 
 不想在本机打标签时，用 `.github/workflows/cut-release.yml`：在 Actions 里手动运行「打发布标签」并填入版本号（例如 `v0.2.0-beta.2`），它会校验格式、要求版本号高于现有最新标签，然后在 `master` 最新提交上推送该标签，随后 `release.yml` 照常运行。标签必须用仓库密钥 `RELEASE_PUSH_TOKEN` 推送（只限本仓库、Contents 读写的细粒度令牌）：默认 `GITHUB_TOKEN` 推的标签不会触发 CI，发布闸门会因找不到标签上的 CI 运行而一直等待。
+
+### 发布后升级线上入口
+
+发版后核实 release 页面已有 `install-linux.sh`、`manifest.json`、`SHA256SUMS.txt`、`xmesh-v0.1.0-beta.38-linux-amd64.tar.gz` 和 `xmesh-webui-v0.1.0-beta.38-linux.tar.gz`（以实际版本号替换）。线上入口 `ingress.xs2api.com` 由 `ingress` 角色的节点提供：内核服务 `xmesh-<节点名>`（其下带反向隧道的 cloudflared）与面板服务 `xmesh-webui`。以下步骤都在该节点上以安装用户身份执行，不用 `sudo`。
+
+1. 备份当前程序与服务单元。安装器会覆盖 `~/.local/share/xmesh/bin/xmesh`（默认安装位置），并在换入新面板后删除 `webui.old`，旧版本不会保留。先 `mkdir -p` 一个磁盘上的备份目录（如 `~/.cache/xmesh-upgrade-backup/<时间戳>`），再用 `cp -a` 把 `~/.local/share/xmesh/bin/xmesh`、`~/.local/share/xmesh/webui`、`~/.config/systemd/user/xmesh-<节点名>.service`、`~/.config/systemd/user/xmesh-webui.service` 与 `~/.config/systemd/user/xmesh-<节点名>.service.d`（如存在）复制进去。不备份 `~/.config/xmesh`：其中含 CI 令牌，回滚用不到。
+2. 排空本节点，等运行中的 CI 作业结束。`xmesh control drain --mode keep` 让 CI 停止接新作业，空闲的 runner 停止，运行中的作业跑完；本节点同时拒绝新的资源调用与后端调用（`policy_denied`，规则 `mesh.draining`，见 `internal/role/agent/agent.go`），网关也停止向它路由。然后轮询 `pgrep -cx Runner.Worker` 直到输出 `0`。排空开始后超过 `ci.stop_timeout`（默认 30 分钟）仍在运行的作业会被 xmesh 强制结束（`internal/ci/instance.go`），所以超时前要确认可以接受中断。
+3. 升级：`bash install-linux.sh --update --version v0.1.0-beta.38`（离线时改用 `--offline <目录>`，目录内放同一发布的 `manifest.json` 与两个归档）。`--update` 沿用已安装的设置，不重新询问节点配置。脚本先按 `manifest.json` 校验归档的 SHA-256 与大小，再替换程序，服务单元的程序路径变化时才改写，然后重启运行中的节点与面板服务；节点配置与面板管理密钥保持不变。面板需要 Node.js 22.18 或更新版本，升级前确认 `node -p process.versions.node` 满足要求。
+   - 退出码为 0 不足以判定成功。输出中出现 `systemctl --user daemon-reload 失败。`（节点或面板单元都可能报告）或 `节点 <节点名> 的服务重启失败` 时，升级视为未完成：先处理该警告，再按第 4 步重新核实节点与面板两个单元，两项都通过才算成功。处理方式：`daemon-reload` 失败时执行 `systemctl --user daemon-reload`，成功后 `systemctl --user restart xmesh-<节点名> xmesh-webui`；节点重启失败时先用 `systemctl --user status xmesh-<节点名>` 查明原因，修复后 `systemctl --user restart xmesh-<节点名>`。
+   - 升级中断且节点仍处于排空状态时，执行 `xmesh control resume` 恢复接单。排空状态只在内存里，重启进程会清除它。
+4. 核实，每项结果都写进发版记录：
+   - `xmesh version` 输出 `xmesh v0.1.0-beta.38`；`systemctl --user is-active xmesh-<节点名> xmesh-webui` 均为 `active`。
+   - `readlink /proc/$(systemctl --user show -p MainPID --value xmesh-<节点名>)/exe` 与 `readlink -f "$(command -v xmesh)"` 输出相同（默认安装位置为 `~/.local/share/xmesh/bin/xmesh`），且不含 `(deleted)`。安装器用 `mv` 替换二进制，没有重启的旧进程会显示 `(deleted)`。
+   - 节点与面板单元已重新加载：`systemctl --user show -p ExecStart --value xmesh-<节点名>` 中 `path=` 之后的路径，与 `systemctl --user show -p Environment --value xmesh-webui` 中 `XMESH_BIN=` 之后的路径，都应等于 `readlink -f "$(command -v xmesh)"` 的输出。路径变了而 `daemon-reload` 未成功时，单元仍显示旧路径，须回到第 3 步处理。
+   - 面板 `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7480/` 返回 `200`。
+   - `https://ingress.xs2api.com/.well-known/oauth-authorization-server` 返回 `200`；不带令牌请求 `https://ingress.xs2api.com/mcp` 返回 `401`，并带 `WWW-Authenticate`。线上入口偶发 TLS 握手失败（curl 退出码 35），失败时重试，连续失败才判定为故障。
+   - 登录页 CSP：`xmesh control ingress clients` 列出已注册客户端及其回调 URI。对 `http://127.0.0.1:<端口>/callback` 与 `http://localhost:<端口>/callback` 各发一次 `GET /oauth/authorize`（带 `response_type=code`、`client_id`、与注册一致的 `redirect_uri`、非空的 `state`、`code_challenge_method=S256` 与 43 位的 `code_challenge`，例如 RFC 7636 附录 B 的 `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`），响应头 `Content-Security-Policy` 中的 `form-action` 须包含该回调的 origin。GET 只渲染登录页，不签发授权码。缺少 `code_challenge_method=S256` 时，服务端在渲染登录页之前返回 `400 invalid_request`，响应里看不到 CSP。
+
+`localhost` 回调需要注册了它的客户端。动态注册 `POST /oauth/register` 每小时最多 5 次。核实用的临时客户端在核实后用 `xmesh control ingress revoke <客户端ID>` 撤销，撤销会删除它的注册记录。
+
+#### 回滚到上一版本
+
+回滚与升级一样，先执行第 2 步排空并等 `Runner.Worker` 归零。若内核未运行（`systemctl --user is-active xmesh-<节点名>` 不是 `active`），则跳过排空，按下文「内核已停止」处理。
+
+- 在线：`bash install-linux.sh --update --version v0.1.0-beta.37`（与升级用同一个 `install-linux.sh`）。
+- 离线：在一个目录里放 beta.37 的 `manifest.json` 与两个归档 `xmesh-v0.1.0-beta.37-linux-amd64.tar.gz`、`xmesh-webui-v0.1.0-beta.37-linux.tar.gz`，然后执行 `bash install-linux.sh --offline <目录> --update --version v0.1.0-beta.37`。
+
+安装器没有降级检查，也不保留旧版本（见第 1 步）。回滚后的验收条件是 beta.37 的：`xmesh version` 应为 `xmesh v0.1.0-beta.37`，两个服务为 `active`，`/.well-known/oauth-authorization-server` 返回 200，不带令牌的 `/mcp` 返回 401；第 4 步中的 beta.38 版本号与回环 origin CSP 检查不适用于回滚；第 3 步的警告处理规则与第 4 步的单元路径核对同样适用于回滚。beta.37 的登录页 CSP 只有 `form-action 'self'`，不含回环回调 origin，这是 beta.37 的既有行为，不是回滚失败。beta.38 新增的 JSON 字段（`api/control/v2/delegate.go`、`internal/computer/types.go`、`internal/config/delegate.go`）没有在 beta.37 上验证读写兼容，回滚后若出现功能异常，先看服务日志再决定是否继续。
+
+「内核已停止」分支：升级后的内核无法启动时，`xmesh control drain` 连不上，无法完成第 2 步的排空。本分支只适用于内核确实未运行的情况（`systemctl --user is-active xmesh-<节点名>` 不是 `active`）；内核仍在运行而 drain 失败时，先查明控制接口不可达的原因，在排空成功之前不要停止或替换二进制。确认未运行后执行 `systemctl --user stop xmesh-<节点名>`（内核单元设有 `Restart=always`，不先停会在 2 分钟后自动拉起），再确认 `pgrep -cx Runner.Worker` 输出 `0`；输出不为 `0` 时不要继续回滚，先找出残留进程。内核停止后排空状态随之消失（它只在内存里）。安装器只重启正在运行的节点，对已停止的节点只打印启动命令而不执行，所以回滚完成后若 `systemctl --user is-active xmesh-<节点名>` 不是 `active`，手动执行 `systemctl --user start xmesh-<节点名>`。
+
+若安装器回滚失败，用第 1 步的备份恢复（未在线上演练）：先执行 `systemctl --user stop xmesh-<节点名> xmesh-webui`；用备份中的 `xmesh` 覆盖 `~/.local/share/xmesh/bin/xmesh`，删除当前的 `~/.local/share/xmesh/webui` 后把备份中的 `webui` 目录复制回原位（先删后复，避免嵌套）；把备份中的服务单元（及 `.service.d` 目录，如备份中有）复制回 `~/.config/systemd/user/`；执行 `systemctl --user daemon-reload`，再启动两个服务，并按上一段「回滚后的验收条件」（beta.37 的条件）核实。
 
 ## tailnet 管理（xmesh mesh）
 

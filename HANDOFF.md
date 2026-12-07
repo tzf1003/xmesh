@@ -11,6 +11,7 @@
 | #207 接通 Windows 生产 L2 启动链 | claude | `antigravity/windows-l2-production-chain`（远端已有） | 等用户 | 等用户在 Windows 真机上验收；已决定：执行方标签为 `执行/claude`（标签一致），分支 `antigravity/windows-l2-production-chain` 对应已合并的 PR #237，无需改名（本 PR 未改标签或分支） |
 | #205 补完控制通道 pair/PAT/ingress 使用端 | claude | 不记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`）；已决定：执行方标签为 `执行/claude`（标签一致），分支不记录（本 PR 未改标签或分支） |
 | #210 委托 Windows/macOS 实测 | antigravity | issue 未指定 | 等用户 | 等用户真机实测（`发版前冒烟`） |
+| #271 发版 v0.1.0-beta.38 并升级线上 ingress（PR #272） | claude | `claude/beta38-release-docs` | 待评审 | 发版与线上升级已完成并核实（结果见 PR #272 正文）；PR #272 等另一会话交叉评审（AGENTS §4），不合并。 |
 
 #205 的分支不记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；远端另有 `claude/control-cli-pair-pats-ingress-rsmy4e`、`claude/ui-pair-pat-ingress-pages-hzxswt`，两者与 #205 不对应，保持不记录。执行方标签已决定为 `执行/claude`，标签一致（本 PR 未改标签或分支）。
 
