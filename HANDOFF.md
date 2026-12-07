@@ -13,6 +13,7 @@
 | #205 补完控制通道 pair/PAT/ingress 使用端 | claude | 不记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`）；已决定：执行方标签为 `执行/claude`（标签一致），分支不记录（本 PR 未改标签或分支） |
 | #210 委托 Windows/macOS 实测 | antigravity | issue 未指定 | 等用户 | 等用户真机实测（`发版前冒烟`） |
 | #266 OAuth 授权后 302 到回环回调不跳转（PR #267） | claude | `claude/oauth-loopback-localhost` | 待交叉评审 | 放行 localhost 与 127.0.0.1；`[::1]` 不支持（见 PR），待协调方确认是否保留 #266 开放；线上版本待核实；不合并 |
+| #271 发版 v0.1.0-beta.38 并升级线上 ingress（PR #272） | claude | `claude/beta38-release-docs` | 进行中 | release 已发布（release.yml 47758872070 全绿；资产 25 个与 beta.37 同名；install-linux.sh 与 97021d1 字节一致，checksum 已核对）；线上 ingress 升级等本机 CI Runner.Worker 归零（内核重启会中断 xsec-labs 任务）；升级后核实版本、CSP、/mcp；PR #272 等交叉评审，不合并。 |
 
 #205 的分支不记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；远端另有 `claude/control-cli-pair-pats-ingress-rsmy4e`、`claude/ui-pair-pat-ingress-pages-hzxswt`，两者与 #205 不对应，保持不记录。执行方标签已决定为 `执行/claude`，标签一致（本 PR 未改标签或分支）。
 
