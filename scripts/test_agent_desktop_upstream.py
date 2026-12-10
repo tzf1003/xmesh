@@ -226,6 +226,21 @@ class ProposalTest(unittest.TestCase):
         self.assertIn("| win32-x64 |", record)
         self.assertIn("没有运行任何上游二进制", record)
 
+    def test_pending_record_names_every_accepted_version(self):
+        # The Go gate test requires the record to name each validated version, so a new proposal must carry them over.
+        accepted = dict(PINNED_MANIFEST, validation={
+            "validated_versions": ["1.0.0", "1.0.2"],
+            "validated_platforms": ["darwin-arm64"],
+            "record": None,
+        })
+        self.manifest.write_text(json.dumps(accepted, indent=2) + "\n", encoding="utf-8")
+        tarball, packument = self.publish("1.1.0")
+        self.run_tool(tarball, packument)
+        record = (self.root / "docs/validation/agent-desktop-1.1.0.md").read_text(encoding="utf-8")
+        section = record.split("## 已验收版本", 1)[1].split("## 六个平台", 1)[0]
+        for version in ("1.0.0", "1.0.2"):
+            self.assertIn(f"- `{version}`", section)
+
     def test_existing_record_is_never_overwritten(self):
         record = self.root / "docs/validation/agent-desktop-1.1.0.md"
         record.write_text("human notes", encoding="utf-8")
