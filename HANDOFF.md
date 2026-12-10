@@ -12,7 +12,7 @@
 | #205 补完控制通道 pair/PAT/ingress 使用端 | claude | 不记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`）；已决定：执行方标签为 `执行/claude`（标签一致），分支不记录（本 PR 未改标签或分支） |
 | #210 委托 Windows/macOS 实测 | antigravity | issue 未指定 | 等用户 | 等用户真机实测（`发版前冒烟`） |
 | #271 发版 v0.1.0-beta.38 并升级线上 ingress（PR #272） | claude | `claude/beta38-release-docs` | 待评审 | 发版与线上升级已完成并核实（结果见 PR #272 正文）；PR #272 等另一会话交叉评审（AGENTS §4），不合并。 |
-| #278 修复 1.4.1 提议 PR 的 adengine 门控（关联 #277） | claude | `claude/agent-desktop-proposal-record` | 进行中 | 生成器补「已验收版本」；记录已补写，`1.4.1` 已加入 validated_versions。下一步：推送、开草稿 PR、全量 CI（`gh workflow run go.yml --ref <分支>`）、Codex 门禁、交叉评审人待 coordinator 指定；不合并，#277 待用户决定是否关闭。 |
+| #278 修复 1.4.1 提议 PR 的 adengine 门控（关联 #277） | claude | `claude/agent-desktop-proposal-record` | 待评审 | 草稿 PR #279 已开，记录补全，`1.4.1` 已加入 validated_versions。待办：当前 head 的全量 CI 与 Codex 门禁通过后转 Ready；交叉评审人待 coordinator 或用户指定（AGENTS §4）。不合并；#277 是否关闭待用户决定。 |
 
 #205 的分支不记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；远端另有 `claude/control-cli-pair-pats-ingress-rsmy4e`、`claude/ui-pair-pat-ingress-pages-hzxswt`，两者与 #205 不对应，保持不记录。执行方标签已决定为 `执行/claude`，标签一致（本 PR 未改标签或分支）。
 
