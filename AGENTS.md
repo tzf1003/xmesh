@@ -52,7 +52,7 @@
 - **合并条件**：评审无阻塞，所有评审线程（含 Codex 的 P1/P2）都已解决，合并前跑过一次全量 CI（见第 8 节），并且 CI 的 `CI result` 全绿。缺一不可。不为了变绿而跳过、停用或隔离测试。
 - **Codex 门禁**：合并前，除上一条外还须满足：等 Codex（`chatgpt-codex-connector[bot]`）对**当前 head SHA** 的审查结论。判定看它在 PR 上发的 Codex Review Summary 评论：隐藏标记 `codex-review-state` 中 `code_review.commit_sha` 等于当前 head SHA，且 `status` 为 `completed`。它留在 PR 上的、标 `P1`/`P2` 徽标的行内线程必须全部已解决（以 GitHub 上的 resolved 状态为准，不论留在哪个 SHA 上）。推送新提交后，旧 SHA 的结论作废。Codex 只在 PR 打开、转 Ready 或有人评论 `@codex review` 时触发，推送新提交不会自动重审，所以推送新 head 后，先评论 `@codex review` 触发对新 head 的评审，再开始计时。
   - **最多等 15 分钟**，从开始等待起算（推送新 head 后，即从评论 `@codex review` 起算）。超时仍无该 SHA 的完成结论，就按交叉评审的结论合并，并在 PR 上写明「Codex 超时未出结论」及 head SHA。超时只豁免「等结论」：合并前才出结论的，其未解决的 P1/P2 照常阻止合并。
-  - Codex 回复无法运行（如缺运行环境、额度用尽）的，视同 Codex 门禁通过，不必等满 15 分钟，并在 PR 上写明「Codex 无法运行」及 head SHA。与超时一样，这只豁免「等结论」，已留在 PR 上的未解决 P1/P2 线程仍须全部解决。
+  - Codex 回复无法运行（如缺运行环境、额度用尽）的，视同 Codex 门禁通过，不必等满 15 分钟，并在 PR 上写明「Codex 无法运行」及 head SHA。这条豁免只适用于针对当前 head SHA、且由本次 `@codex review` 触发后作出的无法运行回复；旧提交上的回复、草稿阶段的提示都不得放行，PR 上写明 head SHA 本身不构成对应。与超时一样，这只豁免「等结论」，已留在 PR 上的未解决 P1/P2 线程仍须全部解决。
   - Codex 结论在合并后才出来的，逐条核对：有效的按第 2 节另开 issue 修复，不在已合并的 PR 上追加提交。
 - 合并后把 issue 换成 `状态/完成`（`Closes #编号` 会自动关闭 issue，标签仍要手动换）。
 - 机器人 PR（Dependabot、上游版本探测等）不走上述认领流程，按其自身的说明处理。
