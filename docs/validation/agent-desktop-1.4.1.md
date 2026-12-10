@@ -12,6 +12,15 @@
 - 钉住版本：1.4.0 → 1.4.1
 - 校验范围：tarball 的 sha512；六个平台的二进制与 helper 逐一比对 `.sha256` 侧车。没有运行任何上游二进制，也没有运行 postinstall。
 
+## 已验收版本
+
+沿用清单中的 `validation.validated_versions`，本提议不增删。
+
+- `1.0.2`
+- `1.2.0`
+- `1.3.1`
+- `1.4.0`
+
 ## 六个平台的 SHA-256
 
 | 平台 | 二进制 | sha256 | helper | helper sha256 |

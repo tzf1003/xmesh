@@ -314,7 +314,7 @@ def code_span(text):
     return json.dumps(text, ensure_ascii=False)[1:-1].replace("`", "\\u0060")
 
 
-def render_record(target, pinned, platforms, unmapped):
+def render_record(target, pinned, platforms, unmapped, validated):
     lines = [
         f"# agent-desktop {target.version} 验收记录",
         "",
@@ -332,6 +332,12 @@ def render_record(target, pinned, platforms, unmapped):
         f"- 钉住版本：{pinned} → {target.version}",
         "- 校验范围：tarball 的 sha512；六个平台的二进制与 helper 逐一比对 `.sha256` 侧车。"
         "没有运行任何上游二进制，也没有运行 postinstall。",
+        "",
+        "## 已验收版本",
+        "",
+        "沿用清单中的 `validation.validated_versions`，本提议不增删。",
+        "",
+        *([f"- `{version}`" for version in validated] or ["- 无"]),
         "",
         "## 六个平台的 SHA-256",
         "",
@@ -422,7 +428,9 @@ def run(args):
             platforms = collect_platforms(archive, files)
             unmapped = unmapped_members(files)
 
-    document = render_record(target, pinned, platforms, unmapped)
+    # The gate test requires the pending record to name every validated version. updated_manifest keeps that list as is.
+    validated = (manifest.get("validation") or {}).get("validated_versions") or []
+    document = render_record(target, pinned, platforms, unmapped, validated)
     size = len(document.encode("utf-8"))
     if size > MAX_RECORD_BYTES:
         # Checked before anything is written, so an oversized record never reaches the manifest, the record or the PR body.

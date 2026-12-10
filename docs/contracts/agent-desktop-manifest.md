@@ -18,7 +18,7 @@
 | `platforms.<键>.helpers` | `[{member, sha256}]` | 上游 CI | 辅助程序，与主程序放在同一目录。Windows 没有辅助程序。 |
 | `validation.validated_versions` | `[X.Y.Z]` | **验收通过后加入** | 已验收的版本。加入前须有 `computer / agent-desktop` 自动验收通过的记录（见下方验收记录）。上游 CI 从不添加或删除。 |
 | `validation.validated_platforms` | `[键]` | 人工 | 可选。列出已验收的平台；缺省表示所有有产物的平台。 |
-| `validation.record` | 路径 | 上游 CI 设为新版本的记录 | 验收记录所在的仓库路径。 |
+| `validation.record` | 路径 | 上游 CI 设为新版本的记录 | 验收记录所在的仓库路径。该记录须点名 `validated_versions` 中的每个版本（上游 CI 生成的待验收记录会沿用这些版本），否则 Go 侧的 `TestEmbeddedManifestMatchesValidationRecord` 失败。 |
 | `upstream.latest` | `X.Y.Z` | 上游 CI | 可选。仅在首次发现上游新版本时写入，不做每日改动。 |
 
 ## 约定
