@@ -39,7 +39,7 @@ type EngineResolution struct {
 // An executable that fails verification, or a release the manifest does not
 // accept on this platform, falls back to native; the reason is in Status.
 func (o EngineOptions) Resolve() (EngineResolution, error) {
-	conf := EngineNative
+	conf := defaultEngine(runtime.GOOS)
 	if o.Engine != "" {
 		parsed, err := ParseEngine(string(o.Engine))
 		if err != nil {
