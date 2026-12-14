@@ -71,19 +71,19 @@
 
 ## 7. 看板
 
-看板按「状态」字段分列，对应上面的六个状态。本仓库的 issue 和 PR 都应进入看板，合并或关闭后自动进入 Done。
+看板按「状态」字段分列，对应上面的六个状态。本仓库的 issue 和 PR 都应进入看板，合并或关闭后自动进入「完成」。
 
-看板属于用户账号，创建和自动收录需要用户操作。设置步骤：
+看板属于用户账号，创建、自动化和收录需要用户操作。设置步骤与 2026-12-14 的核对结果如下（经 GraphQL 核对；`gh project` 无法读取该用户看板）：
 
-1. 在账号的 Projects 里新建看板，模板选 Board，确认有「Status」单选字段。把选项改成：待办、进行中、待评审、等用户、阻塞、完成。
-2. 看板的 Settings → Workflows：开启 *Auto-add to project*，筛选条件填 `repo:tzf1003/xmesh is:issue,pr`；开启 *Item closed* 和 *Pull request merged*，目标状态都设为「完成」。
-3. 在看板的 *Add item* 里用同一条筛选条件把已有的 issue 一次性加进来。
-4. 把看板链接补到本文件末尾。
+1. 已完成：看板已创建，「Status」单选字段的选项为待办、进行中、待评审、等用户、阻塞、完成。
+2. 部分完成：*Auto-add to project* 已开启，但其筛选条件未能核对（应为 `repo:tzf1003/xmesh is:issue,pr`）。*Item closed* 与 *Pull request merged* 仍未开启，需用户在看板的 Settings → Workflows 中开启，目标状态都设为「完成」。
+3. 部分完成：仓库内的 issue 已全部在看板中（核对时 44 个）。看板中目前没有 PR，PR 需用户补入（第一段要求 PR 也进入看板）。
+4. 已完成：看板链接已补到本文件末尾。
 
 ## 8. 编码与验证的约定
 
 - 先读 `README.md`、`docs/README.md` 和相关契约再改代码；契约（`docs/contracts/`）、`docs/implementation-status.md`、`docs/conformance.md` 随行为变化一起更新。
-- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的 CI 由 `scripts/ci_changes.py` 按改动路径选择，草稿 PR 也只跑与改动相关的部分，范围见 [docs/ci.md](docs/ci.md)。合并前再跑一次全量：本仓库没有 `ci:full` 之类的标签，全量用 `gh workflow run CI --ref <分支>` 手动触发 `go.yml`（`workflow_dispatch` 即全量），通过后才转 Ready 并合并。
+- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。转 Ready 不触发新的运行（默认触发类型不含 `ready_for_review`）。合并前再跑一次全量：本仓库没有 `ci:full` 之类的标签，全量用 `gh workflow run CI --ref <分支>` 手动触发 `go.yml`（`workflow_dispatch` 即全量），通过后才转 Ready 并合并。
 - **不写死会随改动变化的计数**：注册表条目总数、工具数量这类数字，由代码实时计算或用生成的快照，不在测试、文档里手写。几个 PR 并行时，手写计数一定互相冲突。
 - **删除要彻底**：删功能或接口时，同步删调用方、测试、测试数据、文档（含契约、`docs/implementation-status.md`、`docs/conformance.md`）和 CI 路径选择（`scripts/ci_changes.py`、`.github/workflows/`）里的对应条目。
 - **文档不堆积**：不新增与现有文档重复的文档。计划文档完成后要么更新成现状，要么删掉。

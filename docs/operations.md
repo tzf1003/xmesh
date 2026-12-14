@@ -316,8 +316,9 @@ python3 scripts/smoke_local.py --binary bin/xmesh --pat
 配对文档（`xmesh pair --export` / `--import`，面板里的「高级」）保留作为后备：无法使用连接密码时，双方交换公开导出文件，并通过独立可信渠道核对指纹：
 
 ```bash
-bin/xmesh pair --config xmesh.yaml --state-dir /secure/state --export /tmp/node-public.json
-bin/xmesh pair --config xmesh.yaml --state-dir /secure/state --import /tmp/peer-public.json --fingerprint VERIFIED_SHA256 --tags tag:peer,tag:device
+mkdir -p "$HOME/.cache/xmesh-pair"
+bin/xmesh pair --config xmesh.yaml --state-dir /secure/state --export "$HOME/.cache/xmesh-pair/node-public.json"
+bin/xmesh pair --config xmesh.yaml --state-dir /secure/state --import "$HOME/.cache/xmesh-pair/peer-public.json" --fingerprint VERIFIED_SHA256 --tags tag:peer,tag:device
 ```
 
 两种配对方式都立即生效。设备目录按已配对公钥合并路径，调用权限由接收方的 xmesh 信任标签及 `authz` 决定。局域网的设备监听使用所选网卡的 TCP 7433；同一地址只能运行一个 LAN 监听器。Funnel 需要启用 Tailnet。
@@ -685,16 +686,17 @@ DERP 页显示云端已有地域；新增、编辑、删除及官方中继开关
 
 ```bash
 go test ./meshadmin -run '^TestPolicyDocument' -count=1
-go build -o /tmp/xmesh-policy-check ./cmd/xmesh
+mkdir -p "$HOME/.cache/xmesh-policy"
+go build -o "$HOME/.cache/xmesh-policy/xmesh-policy-check" ./cmd/xmesh
 # 使用已校验的 Headscale v0.29.5 二进制；测试只写入临时 SQLite 控制面。
-XMESH_TEST_HEADSCALE_BIN=/path/to/headscale XMESH_TEST_XMESH_BIN=/tmp/xmesh-policy-check \
+XMESH_TEST_HEADSCALE_BIN=/path/to/headscale XMESH_TEST_XMESH_BIN="$HOME/.cache/xmesh-policy/xmesh-policy-check" \
   go test -tags policy_live ./meshadmin -run '^TestPolicyDocumentLivePublish$' -count=1
 # UI 构建后，用具有两个已有地域的 Tailscale 凭据执行真实只读验收。
 # 脚本将凭据复制为只读的临时凭据，结果写入 XMESH_ACCEPT_OUT，结束后移除临时凭据。
 cd ui
 npm run build
-XMESH_ACCEPT_BIN=/tmp/xmesh-policy-check XMESH_ACCEPT_CREDENTIAL_FILE=/path/to/mesh-credential.json \
-  XMESH_ACCEPT_OUT=/tmp/xmesh-policy-evidence node scripts/accept-policy-draft.mjs
+XMESH_ACCEPT_BIN="$HOME/.cache/xmesh-policy/xmesh-policy-check" XMESH_ACCEPT_CREDENTIAL_FILE=/path/to/mesh-credential.json \
+  XMESH_ACCEPT_OUT="$HOME/.cache/xmesh-policy/xmesh-policy-evidence" node scripts/accept-policy-draft.mjs
 ```
 
 上述真实验收独立于旧版假内核/控制面 E2E 夹具；Windows/Linux 的实际桌面运行仍需各平台验证。

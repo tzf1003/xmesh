@@ -19,6 +19,7 @@
 27 个 Agent 内置工具已接入；Gateway 另提供设备列表、搜索和会话默认值。操作方法见[运行手册](operations.md)。
 
 ## 已执行验证
+证据：[validation「工作树新对象的继承授权」](validation/2026-10-15-windows.md#工作树新对象的继承授权)（提交、CI run 与原生结果）。
 
 - macOS：`XMESH_TEST_L2=1 go test -race ./... -timeout=60s` 全量通过；`go vet ./...` 通过。HTTP 集成覆盖文件、exec、PTY、后端及 OAuth→Gateway→Agent 所有权隔离。
 - Windows amd64 与 Linux amd64：`go build ./...` 交叉编译通过。
@@ -61,36 +62,14 @@ Headscale v0.29.5 的 macOS 与 Ubuntu 节点双向工具调用通过，独立�
 工作树授权新增内部 `grantWorkspace`：既有目录的准确 profile ACE 可向后续子目录与文件继承；回收先撤下显式授权源，再从仍固定的根重扫，按已选对象清理当前 profile 的已知继承 ACE。回收完成前独立持有 profile 引用和根 guard，失败可重试。调用方须独占 profile、协调外部命名空间及 ACL 写入，并在回收前结束全部沙箱进程。新增真实 AppContainer 用例覆盖多层新对象创建读写、回收后拒绝、其他 profile ACE 与标签保持，以及扫描超限后的 profile/guard 保留与重试。本地全量 race/vet、Windows 双架构 vet 和 amd64 交叉编译通过，原生结果待 CI。运行期目录改名、跨进程协调、持久恢复和启动接入仍待完成。
 
 
-`914d912` 的 push 与 PR 三平台 race、vet、构建和契约均通过；两个 Windows 原生任务在新工作树用例失败。PR job `116608439513` 的清理报告未知继承 ACE，扫描超限用例随后发现空根目录可改名。根与祖先现在请求 `FILE_LIST_DIRECTORY` 参与共享访问检查，配合省略 delete sharing 固定空目录绑定；新增独立空工作树用例。继承 ACE 错误增加 flags/mask 诊断，格式归属仍严格检查，本地 Windows 双架构 vet 与 amd64 编译通过，原生复验待执行。
-
 凭证目录准入使用进程 token 的 profile 与 RoamingAppData，覆盖 `.ssh`、`.config/gcloud`、`.azure`、`.aws` 和 Windows RoamingAppData 下的 `gcloud`。逐组件打开并按卷号和 128 位 ID 比较根、祖先与工作树对象；检查大小写、短路径和重定向目录的实际身份，已存在前缀的目录句柄保留至回收结束。缺失目录的祖先仍参与检查；非目录、无法检查和取消均停止准入。调用方继续协调外部命名空间写入，包括 reparse 数据修改和缺失组件创建。新增原生用例验证重叠拒绝、独立兄弟目录允许、别名身份、句柄释放及 token 目录选择；原生结果待 CI。
 
 
-`a36fcfe` 的 push 工作流 `38789841811` 与 PR 工作流 `38789849845` 均通过三平台 race、vet 和构建，契约通过。两个原生任务的凭证目录重叠/别名/token 选择、空根与祖先 guard、清理扫描超限重试均通过；完整工作树回收仍失败。PR job `116611269756` 的新目录 ACE 为 `flags=0x3, mask=0x1201ff`：权限位与授予值一致，NTFS 复制继承 ACE 时没有设置 `INHERITED`。
-
-回收现在按初始快照中的卷号和对象 ID 区分既有与新对象。仅新对象可回收权限位完全一致、传播位与文件/目录类型完全一致的复制 ACE；既有对象仍要求继承位，异常 mask、inherit-only 或传播位继续拒绝。新增十种 ACE 格式测试验证准确归属、其他 profile 与不透明 ACE 的字节顺序、重复回收，并补充缺失凭证目录祖先及大小写身份拒绝断言。Windows 双架构 vet、amd64 测试编译及契约检查通过，原生复验待 CI。生产 L2、目录改名寿命、跨进程协调与持久恢复保持待完成。
-
-
-`d528fed` 的三平台全量 race、vet、构建与契约检查通过；原生十种 ACE 格式、凭证边界、空目录 guard 和清理超限重试通过，完整工作树用例在回收后的既有子目录 ACL/标签恢复断言失败。新增诊断记录测试夹具的恢复前后 ACL 字节和完整性标签，以定位恢复差异；完整恢复仍为准入要求。
-
-新增内部按卷句柄与 128 位对象 ID 重开原语，打开后核对卷、ID、类型及链接属性，不依赖已记录路径。原生用例释放后代句柄、改名非空目录并替换原路径，再对原身份授权和准确回收，验证替代对象 ACL 保持、错误卷/ID/类型拒绝以及根绑定保持。该原语尚未用于执行期句柄释放或持久恢复；现有工作树授权继续持有子句柄，生产 Windows L2 保持关闭。Windows 双架构 vet、amd64 测试编译通过，原生结果待 CI。
-
-
-`5c89e7b` 的原生身份重开用例通过，验证非空目录改名及路径替换后的卷/ID 准确授权回收。`0eb826a` 的 PR 原生 job `116618046774` 三阶段追踪显示：根控制位保持 `0x8004`，子目录与文件从 `0x8004` 变为 `0x9004`，其既有 ACE 的 `INHERITED` 位在授权时已清除，标签保持。授权/回收的描述符读取改为直接 `NtQuerySecurityObject`，与直接内核写入配套；使用有界、八字节对齐缓冲区，并对描述符增长重试和错误停止处理。原生追踪同时记录 Win32 与内核控制位，既有准确恢复断言保持。Windows 双架构 vet、amd64 测试编译通过，原生复验待 CI；生产 L2 及执行寿命、跨进程协调、持久恢复保持待完成。
-
-
 ## 工作树与凭证准入验收通过
-
-`36fe04e` 的 [push 工作流 38793149462](https://github.com/tzf1003/xmesh/actions/runs/38793149462) 与 [PR 工作流 38793159291](https://github.com/tzf1003/xmesh/actions/runs/38793159291) 均通过三平台全量 race、vet、构建、完整 Windows 原生回归及契约检查。原生 job 为 `116622602815` 与 `116622638732`。
-
-两个原生日志均确认工作树多层新对象读写、目录外拒绝、完整回收后的再次访问拒绝、已有对象 ACL 与 Medium 标签恢复、新对象标签和另一 profile ACE 保持通过；扫描超限时 profile/根 guard 保留及重试、空目录与祖先绑定、凭证缺失祖先/大小写/短路径/别名/token 目录选择、按卷/ID 重开改名后的原对象均通过。delete-pending 文件和目录、null DACL 拒绝及既有隔离回归也通过。
-
-三阶段证据显示既有文件的 Win32 查询在授权期间可返回 `0x9004`，直接内核查询仍为 `0x8004`；回收后两种查询均为 `0x8004`，ACL 字节恢复。授权和回收使用直接内核读取，避免将 Win32 继承规范化视图写回对象。null 相对描述符的分配至少覆盖 Go 结构体视图，race/checkptr 回归通过。新增断言直接比较授权前后内核 DACL 字节和全部控制位，本地 Windows 双架构 vet 与 amd64 编译通过，该增强断言的原生复验待 CI。
+证据：[validation「工作树与凭证准入验收通过」](validation/2026-10-15-windows.md#工作树与凭证准入验收通过)（提交、CI run 与原生结果）。
 
 生产 Windows L2 继续等待完整执行期状态追踪、命名空间协调、持久 journal 与异常退出恢复、exec/ConPTY 接入。工作树准入已接入事务式后代文件 ID 句柄切换，`564e8b0` 的两个工作流及 Windows 原生组合验收通过；调用方仍须独占 profile、协调外部 ACL/命名空间/reparse 和缺失凭证组件写入，并在回收前结束全部沙箱进程。
 
-
-`c827749` 的 [push 工作流 38793872886](https://github.com/tzf1003/xmesh/actions/runs/38793872886) 与 [PR 工作流 38793883865](https://github.com/tzf1003/xmesh/actions/runs/38793883865) 全部通过三平台 race、vet、构建、契约和完整 Windows 原生回归，原生 job 为 `116625088924` 与 `116625127249`。增强断言通过：根、既有子目录及文件的直接内核 DACL 字节与全部控制位在回收后逐项等于授权前；Win32 视图、完整性标签、其他 profile、新对象回收和再次访问拒绝同时通过。上述直接内核恢复增强验收在此关闭。
 
 ## 目录改名与跨进程 ACL 验收通过
 
@@ -123,14 +102,10 @@ Headscale v0.29.5 的 macOS 与 Ubuntu 节点双向工具调用通过，独立�
 新增 Windows 原生回归覆盖主进程结束后存活的后代、挂起成员、等待超时、取消终止、查询权限失败、准确退出码、重复确认与独立进程保持；AppContainer 工作区 helper 在返回前也终止并确认整个专属 Job 清空，使恢复夹具的进程退出前提覆盖全部 Job 成员。本地全量 race/vet、Windows 双架构 vet 和 amd64 编译通过，`2260382` 的两组工作流均通过三平台常规检查和契约，原生 Job 用例发现活动计数归零早于进程句柄退出信号；后续修订保持即时退出断言并加入完整生命周期句柄等待，原生复验待 CI。实际生产执行协调器和 exec/ConPTY 接入继续推进，生产 Windows L2 门禁保持。
 
 ## Job 成员身份追踪
-
-`3403647` 的 push `38812219316` / PR `38812226365` 原生诊断确认额外成员为 Windows 自动创建的 `conhost.exe`；运行及挂起后恢复的单 helper 从一个成员增加为 helper 与 console host 两个成员，根加后代场景为三个成员。完整清单检查继续保留这些成员。
-
-新增 `winjob.NewProcessCensus` 在空私有 Job 首次准入前绑定 completion port，持有独立的非继承 Job 句柄及每个已核实成员的同步/查询句柄；`IsProcessInJob` 验证通知 PID 归属，保留句柄防止身份复用。最多 10000 个身份，捕获失败、越界、通知丢失或累计计数不一致均保留错误；通知不保证送达，完整性以累计计数核对。PID 通过整数 syscall 槽读取，避免将其作为 Go 指针交给 GC。确认串行化句柄寿命，检查完整清单后等待活动归零及全部退出信号；Close 只释放观察资源，失败时持久恢复义务由调用方保留。
-
-AppContainer helper 和存活后代用例已接入该追踪器，系统 console host 与应用进程共同参与退出确认。新增真实内核用例移除通知关联后启动挂起成员，须同时返回期限与清单不完整错误并保持进程存活；另覆盖迟建观察器拒绝、取消、空 Job、重复关闭与关闭后拒绝。本地全量 race/vet、Windows 双架构 vet 和 amd64 编译通过，本阶段原生复验待 CI。生产执行协调器仍须跨宿主异常退出识别全部 Job、控制准入，并完成完整对象持久追踪与 exec/ConPTY 接入，生产 L2 继续 `sandbox.unavailable`。
+证据：[validation「Job 成员身份追踪」](validation/2026-10-15-windows.md#job-成员身份追踪)（提交、CI run 与原生结果）。
 
 ## 待实现与待验收
+证据：[validation「退出信号边界修订」](validation/2026-10-15-windows.md#退出信号边界修订)（提交、CI run 与原生结果）。
 
 | 项目 | 当前边界 |
 | --- | --- |
@@ -148,33 +123,21 @@ AppContainer helper 和存活后代用例已接入该追踪器，系统 console 
 2026-10-16 的逐项实现与真实验收清单见[验收清单](validation/2026-10-16-acceptance-checklist.md)，按代码实现、模拟/CI 验证与真实环境验收三层记录；真实环境的逐项操作步骤见[真实环境验收步骤](validation/real-environment-runbook.md)。
 
 
-`d15b8e6` 的 push `38811272065` 与 PR `38811278114` 通过三平台常规与契约，但原生 job `116684808965` / `116684831396` 的完整清单检查发现额外累计成员：根与后代为 `assigned=3 retained=2`，单 AppContainer helper 为 `assigned=2 retained=1`。挂起成员的退出信号、取消和查询拒绝用例已通过。新增原生诊断在启动前绑定 Job completion port，记录成员创建/退出事件与可查询的映像文件名，并对运行及挂起后恢复的单进程读取 Job 清单和计数；用于核实额外成员来源，当前完整进程清单与生产协调器仍继续实现，L2 门禁保持。
-
 ## Job 成员追踪原生验收通过
-
-`c39e012` 的 [push 工作流 38813706311](https://github.com/tzf1003/xmesh/actions/runs/38813706311) 与 [PR 工作流 38813712623](https://github.com/tzf1003/xmesh/actions/runs/38813712623) 均通过三平台全量 race、vet、构建和完整 Windows 原生回归；契约工作流 `38813706361` / `38813712792` 通过。原生 job `116692997828` / `116693021271` 的完整日志各确认 107 个独立 Job/AppContainer PASS 标记。Job 退出确认三子例、成员观察 guard 三子例、运行及挂起后恢复的成员诊断均通过；漏通知用例同时保留期限与清单不完整错误，挂起成员保持存活。AppContainer 真实隔离、工作树新对象、目录改名、准确 DACL/控制位/标签恢复、其他 profile 保持及三种工作区强退恢复均通过。
+证据：[validation「Job 成员追踪原生验收通过」](validation/2026-10-15-windows.md#job-成员追踪原生验收通过)（提交、CI run 与原生结果）。
 
 本阶段完成单 Job 成员身份追踪与退出确认原语的原生验收。生产执行协调器仍须跨宿主异常退出确认全部 profile Job、持续控制准入，并保持完整新对象持久追踪及外部 ACL/namespace/reparse 写入协调；exec/ConPTY L2 接入继续实现，生产 Windows L2 保持 `sandbox.unavailable`。
 
 ## 活动 profile 的统一进程寿命
-
-新增内部 `executionProcesses` 活动 profile 进程所有者：单 profile 同时仅允许一个受管所有者，最多保留 256 个启动 Job；独立属性入口使用过的 profile 不能再采用受管模式，活动所有者期间也拒绝独立属性入口。每次启动在独占准入门内创建专属 kill-on-close Job 与成员观察器，创建期绑定 AppContainer/Job，根进程先挂起，由 `RetainProcess` 核实归属并复制非继承同步/查询句柄后恢复。参数、环境与取消检查先于实际创建，调用方持有返回的根进程/线程句柄。
-
-回收先关闭所有启动准入，对全部 Job 发出终止请求，再逐项核对完整成员清单、活动归零及退出信号；等待含准入门竞争均支持取消和 30 秒总上限。取消前不改变准入或终止进程；部分终止或确认失败保留全部 Job/census 及 profile 引用供重试，profile 删除和所有者释放均拒绝。确认成功后所有者句柄释放与 profile 删除分别执行，ACL/journal/外部 writer guards 的寿命由调用方继续保持。该所有者属于当前宿主的进程寿命管理；跨宿主异常退出恢复仍待实现。
-
-AppContainer 工作区 helper 已通过该入口创建和回收。新增原生组合用例覆盖已退出根的存活后代、第二个启动 Job、限额、准入等待取消、终止前取消、一个真实无效 Job 句柄导致的部分失败与独立 Job 继续清理、保留 profile 后重试、准确退出码、独立存活对照、封闭后拒绝和重复释放；根身份用例覆盖外部成员拒绝、取消、重复通知/固定及来源句柄关闭后的独立身份寿命。本地全量 race/vet、Windows amd64/arm64 vet 和 amd64 测试编译通过，Windows 原生验收待 CI。生产执行协调器仍须实现异常宿主恢复、完整新对象持久追踪、外部 ACL/命名空间/reparse 写入协调和 exec/ConPTY 接入；生产 Windows L2 保持 `sandbox.unavailable`。
-
-`69718ff` 的 push `38816238636` 与 PR `38816245901` 均通过三平台常规 race/vet/build 和契约；两个 Windows 原生任务 `116701500718` / `116701526180` 的既有 AppContainer 工作区 helper 与恢复回归通过，新增所有者组合用例在根未发布后代身份的 15 秒期限失败。根身份固定的 Job guard 回归通过。新增结构化阶段/错误/PID 证明以及根进程即时退出检测，用于定位 AppContainer 内创建后代的实际失败边界；后代存活、部分失败保留与准确退出码断言继续作为验收条件。完整生产协调器、异常宿主恢复、对象持久追踪、外部 ACL/namespace/reparse writer 协调及 exec/ConPTY L2 接入仍待完成。
-
-`e25ab92` 的 push `38816982550` / PR `38816986177` 均通过三平台常规与契约；原生 job `116704020181` / `116704032544` 的结构化证明一致报告 `child-start open NUL: Access is denied.`。根进程已运行并写入证明，失败发生在 Go `exec.Cmd` 为缺省标准流打开 `NUL` 时。后代夹具现显式创建 profile 目录内的普通标准流文件，向子进程传递该文件句柄，继续要求继承的 AppContainer/Job 后代存活、两个 Job 的部分失败与准确回收。该修订的原生结果待 CI；生产 L2 仍等待异常宿主恢复、完整对象追踪、外部 ACL/namespace/reparse writer 协调与 exec/ConPTY 标准句柄集成。
+证据：[validation「活动 profile 的统一进程寿命」](validation/2026-10-15-windows.md#活动-profile-的统一进程寿命)（提交、CI run 与原生结果）。
 
 ## 活动进程所有者原生验收通过
-
-`f4ece7d` 的 [push 工作流 38817610430](https://github.com/tzf1003/xmesh/actions/runs/38817610430) 与 [PR 工作流 38817613274](https://github.com/tzf1003/xmesh/actions/runs/38817613274) 均通过三平台全量 race、vet、构建和完整 Windows 原生回归；契约工作流 `38817610428` / `38817613349` 通过。原生 job `116706103394` / `116706110551` 的完整日志各确认 109 个独立 Job/AppContainer PASS 标记。活动 profile 所有者组合用例通过真实 AppContainer 内的后代创建、根退出后后代存活、第二个专属 Job、限额、取消等待/回收、一个 Job 句柄失败时其他 Job 继续终止、保留 profile/句柄后重试、准确退出码和独立存活对照；根身份固定、工作区 helper、准确 DACL/控制位/标签/其他 profile 保持及三种工作区强退恢复也均通过。
+证据：[validation「活动进程所有者原生验收通过」](validation/2026-10-15-windows.md#活动进程所有者原生验收通过)（提交、CI run 与原生结果）。
 
 本阶段完成当前宿主内有界进程所有者的原生验收。异常宿主退出后的全部 Job 识别与退出确认、完整新对象持久追踪、外部 ACL/命名空间/reparse writer 协调及 exec/ConPTY 集成仍须由生产执行协调器完成，Windows L2 保持 `sandbox.unavailable`。
 
 ## 持久执行意图与退出回执
+证据：[validation「持久执行意图与退出回执」](validation/2026-10-15-windows.md#持久执行意图与退出回执)（提交、CI run 与原生结果）。
 
 journal-backed profile 的受管所有者在任何进程准入前刷盘唯一 `execution` 意图；同一 journal 同时只保留一个未确认执行，历史有 256 个所有者上限。全部专属 Job 的生命周期清单、活动归零和退出信号确认后，才刷盘引用意图序号的 `execution-reaped` 回执。取消、部分终止失败和日志不可写保留进程义务；重复确认保持单个回执。带 journal 的独立启动属性入口要求受管所有者。
 
@@ -182,218 +145,86 @@ journal-backed profile 的受管所有者在任何进程准入前刷盘唯一 `e
 
 该阶段建立持久回收门。异常宿主退出后，未确认意图继续等待独立存活监督组件提供完整进程身份退出证据；当前恢复 sweep 保留此类记录。完整新对象持久追踪、外部写入协调和 exec/ConPTY 集成继续推进，生产 Windows L2 保持 `sandbox.unavailable`。
 
-`add5663` 的 push `38820343213` 与 PR `38820348917` 均通过三平台 race/vet/build，契约 `38820342624` / `38820348874` 通过。两个原生 job `116715121985` / `116715139372` 的意图后强退拒绝、日志可用性及三种既有工作区强退恢复均通过；新增存活进程用例的失败断言只接受等待超时，实际返回无效 Job 句柄及 `assigned=2 retained=1` 清单不完整。console host 可在两次计数核对之间加入；该错误同样要求保留完整义务。断言现接受这两种明确的清单失败，继续要求无效句柄错误、进程保持存活、意图/记录保持、退出未确认及后续准确回收；生产确认条件保持。Windows 双架构 vet 与 amd64 测试编译通过，原生复验待 CI。
-
 ## 执行回执门原生验收通过
-
-`804b005` 的 [push 工作流 38820877346](https://github.com/tzf1003/xmesh/actions/runs/38820877346) 与 [PR 工作流 38820884356](https://github.com/tzf1003/xmesh/actions/runs/38820884356) 均通过三平台全量 race、vet、构建和完整 Windows 原生回归；契约工作流 `38820877319` / `38820884300` 通过。原生 job `116716882755` / `116716904331` 的完整日志各确认 116 个独立 Job/AppContainer PASS 标记，包含上一阶段全部 109 项与新增 7 项。
-
-新增显式对象和工作树两组真实进程用例确认：存活时 ACL 回收拒绝，描述符、标签和 journal 记录保持；取消与无效 Job 终止保留执行意图及进程存活，成功重试后只有一份准确退出回执，回收恢复原始内核 DACL/控制位/标签，重开仍保留回执和 complete。意图后、首次准入前强退的两个夹具均确认恢复结果为 retained、协调回调未执行且 journal/安全描述符保持；日志不可写与重复确认保护通过。既有活动进程所有者、根身份固定、准确安全恢复和三种工作区强退恢复全部通过。
+证据：[validation「执行回执门原生验收通过」](validation/2026-10-15-windows.md#执行回执门原生验收通过)（提交、CI run 与原生结果）。
 
 本阶段完成持久执行回收门的原生验收。运行中宿主强退后的独立进程监督与全部身份退出确认、完整新对象持久追踪、外部 ACL/命名空间/reparse writer 协调及 exec/ConPTY 集成继续推进，生产 Windows L2 保持 `sandbox.unavailable`。
 
 ## 单次执行的独立进程监督
-
-新增内部执行监督路径：同一 xmesh 二进制的临时辅助入口在首次准入前创建专属 Job 和完整成员观察器，将 Job 句柄直接复制到已固定的宿主进程。根进程挂起创建，经管道请求在监督进程内固定身份并核对 Job 归属后恢复。监督进程继承独占 journal file object、私有状态目录及祖先句柄，持续保持日志独占与命名空间身份；正常关闭要求全部 Job 退出确认。辅助入口使用显式继承句柄和有界、顺序化的严格 JSON 管道协议。
-
-宿主退出时，监督进程先封闭准入并终止全部 Job，再确认完整累计清单和每个成员退出信号；仅在固定的宿主进程已发出退出信号后重放独占日志，核对执行 ID/意图序号并刷盘唯一退出回执。取消后的已发请求继续按序收齐回复并保留借入句柄；关闭确认可在取消后继续等待辅助进程退出。辅助进程失败或缺少完整清单时，持久执行意图继续约束后续回收。
-
-本地全量 race/vet、Windows amd64/arm64 vet、amd64 测试编译和契约检查通过。新增协议边界测试，以及正常/取消/限额/外部成员拒绝、真实 CLI 调度、两个 Job、已退出根的存活后代、宿主强退、独立存活对照、唯一回执与准确安全恢复的原生夹具；Windows 原生结果待 CI。完整新对象持久追踪、外部 ACL/命名空间/reparse writer 协调及 exec/ConPTY 集成继续推进，生产 Windows L2 保持 `sandbox.unavailable`。
+证据：[validation「单次执行的独立进程监督」](validation/2026-10-15-windows.md#单次执行的独立进程监督)（提交、CI run 与原生结果）。
 
 监督恢复新增真实内核竞态回归：固定已退出宿主的进程身份，先确认空 Job，再通过原借出句柄准入挂起成员；断开处理必须重新终止并确认该成员退出后才写回执。此用例区分管道断开时的确认和宿主退出后的最终确认，原生结果待 CI。
 
 ## 独立监督首轮原生结果
-
-`fec3ec2` 的 [push 工作流 38824002316](https://github.com/tzf1003/xmesh/actions/runs/38824002316) 与 [PR 工作流 38824008605](https://github.com/tzf1003/xmesh/actions/runs/38824008605) 均通过三平台全量 race、vet、构建和完整 Windows 原生回归；契约 `38824002376` / `38824008415` 通过。原生 job `116727049875` / `116727068706` 的完整日志各确认 123 个独立 Job/AppContainer PASS，保留全部既有 116 项。
-
-新增七项覆盖测试入口/真实 CLI 的监督生命周期、取消后的顺序和关闭重试、限额、外部成员拒绝、启动失败 EOF 与空所有者回滚，以及显式对象/工作树两组真实宿主强退：两个 Job、已退出根的存活后代、独立存活对照、独占日志保持、监督进程正常退出、唯一执行回执、准确描述符/控制位/标签恢复和持久 complete 均通过。
-
-继续新增正常存活 AppContainer 的受监督回收用例，要求取消时根和执行意图保持、成功回收的准确退出码、重复确认只有单回执、辅助进程正常释放及准确安全恢复/重放；该用例的 Windows 双架构 vet 和 amd64 编译通过，原生结果待 CI。借出句柄的宿主退出后重新确认用例已在 `e8f3295` 提交，原生复验仍在运行。生产 Windows L2 继续等待完整新对象持久追踪、外部 writer 协调和 exec/ConPTY 集成。
+证据：[validation「独立监督首轮原生结果」](validation/2026-10-15-windows.md#独立监督首轮原生结果)（提交、CI run 与原生结果）。
 
 ## 独立执行监督原生验收通过
-
-`8dfe57b` 的 [push 工作流 38824952226](https://github.com/tzf1003/xmesh/actions/runs/38824952226) 与 [PR 工作流 38824957115](https://github.com/tzf1003/xmesh/actions/runs/38824957115) 均通过三平台全量 race、vet、构建和完整 Windows 原生回归；契约 `38824952217` / `38824957053` 通过。原生 job `116730124523` / `116730144565` 的完整日志各确认 125 个独立 Job/AppContainer PASS，保留上一执行回执阶段的全部 116 项。三轮两边日志分别为 123、124、125 项；`e8f3295` 的 push `38824367845` / PR `38824372934` 及契约 `38824367750` / `38824372936` 也全部通过。
-
-九个新增标记覆盖真实 CLI 和测试入口监督生命周期、取消后回复顺序/关闭重试、限额与外部成员拒绝、提前退出的管道 EOF 和空执行回滚、显式对象/工作树的两 Job 宿主强退恢复、宿主退出后对晚准入挂起成员重新确认，以及存活 AppContainer 的正常回收。宿主强退用例验证已退出根的后代与第二 Job 全部退出，独立对照保持存活，监督进程写入唯一准确回执，恢复 sweep 还原原始内核 DACL/控制位/标签并持久完成。正常回收验证取消时根和意图保持、准确退出码 85、重复确认只有单回执及完整释放/重放。
+证据：[validation「独立执行监督原生验收通过」](validation/2026-10-15-windows.md#独立执行监督原生验收通过)（提交、CI run 与原生结果）。
 
 本阶段完成单次执行独立存活监督与持久退出回执原语的原生验收。完整新对象持久追踪、外部 ACL/命名空间/reparse writer 协调、生产执行协调器及 exec/ConPTY 集成继续推进；生产 Windows L2 保持 `sandbox.unavailable`。
 
 ## 工作区已观察新增身份持久化
-
-工作树日志新增 `workspace-created` 批次，累计保存已核实的新增卷/128 位文件 ID/目录类型；初始快照与新增身份合计上限 10000。整批校验排除初始身份、历史重复、类型冲突、跨卷对象和混合载荷，成功同步写入后才推进内存所有权。恢复协调器收到独立复制的新增身份清单。
-
-实时清理与恢复共同预检初始身份、全部历史新增身份和当前根目录树，保留根与祖先绑定句柄，并在第一次 ACL 修改前刷盘本次新发现身份。新增对象随后移出根目录或原路径被替换，重试仍按原 ID 重开。无法打开的身份、合并清单超限、描述符归属不明和日志写入失败会保留回收义务。内部 checkpoint 可在执行意图待确认期间只读检查并累计观察身份；ACL 清理仍要求进程退出回执。
-
-本地全量 race/vet、Windows amd64/arm64 vet、amd64 测试编译及契约检查通过。原生夹具新增 checkpoint 后非空新目录移出根、部分新对象 ACL 清理后宿主强退、原路径替换、协调器清单复制，以及合并限额、不可用历史新增 ID、写盘失败和待确认执行的预检拒绝；Windows 原生结果待 CI。已有日志仍可读取；含新记录的日志要求本版本或更新版本恢复，旧版本会保留错误并停止恢复，应保留相应恢复二进制。该清单记录已观察对象；完整执行期事件追踪、漏事件检测、删除证明、外部 writer 协调、生产协调器及 exec/ConPTY 接入继续推进，生产 Windows L2 保持 `sandbox.unavailable`。
+证据：[validation「工作区已观察新增身份持久化」](validation/2026-10-15-windows.md#工作区已观察新增身份持久化)（提交、CI run 与原生结果）。
 
 ## 已记录新增对象的原生预检复验
-
-`e66fdba` 的 push `38827358423` / PR `38827364012` 通过三平台 race/vet/build，契约 `38827358384` / `38827363981` 通过。原生 job `116737823187` / `116737841112` 均通过新增非空目录 checkpoint 后移出根、部分新对象清理后宿主强退、准确描述符/标签恢复、路径替换和协调器清单复制；合并限额、追加失败及待确认执行拒绝也通过。
-
-原生拒绝夹具以仅元数据访问的排他句柄模拟不可重开对象，但 NTFS 允许当前所需的按 ID 元数据重开，因此该夹具预期失败。现改用已持久记录、移到根外的对象增加硬链接，验证身份预检在 ACL 修改前拒绝；清除额外链接后按原 ID 重试完成。Windows 双架构 vet 和 amd64 编译通过，修订后的原生结果待 CI。
+证据：[validation「已记录新增对象的原生预检复验」](validation/2026-10-15-windows.md#已记录新增对象的原生预检复验)（提交、CI run 与原生结果）。
 
 ## 已观察新增对象持久清单原生验收通过
-
-`a425465` 的 [push 工作流 38827918905](https://github.com/tzf1003/xmesh/actions/runs/38827918905) 与 [PR 工作流 38827924004](https://github.com/tzf1003/xmesh/actions/runs/38827924004) 均通过三平台全量 race、vet、构建及完整 Windows 原生回归；契约 `38827918671` / `38827924041` 通过。原生 job `116739626943` / `116739640979` 完整日志各确认 132 个独立 Job/AppContainer PASS，包含全部既有 125 项及七个新增标记。
-
-新增用例验证真实 AppContainer 创建非空目录后 checkpoint，移出根并替换原路径，宿主强退后按持久身份回收；部分新增对象已清理后再强退也可恢复。原始对象和新增目录树准确保留其他 profile、内核 DACL/控制位及完整性标签，恢复协调器清单独立复制，完成状态可重放。合并清单超限、树外历史对象增加硬链接、追加失败和待确认执行均在 ACL 修改前拒绝并保留日志义务；解除测试故障后重试完成。
+证据：[validation「已观察新增对象持久清单原生验收通过」](validation/2026-10-15-windows.md#已观察新增对象持久清单原生验收通过)（提交、CI run 与原生结果）。
 
 本阶段完成已观察新增身份的持久累计、清理前刷盘和恢复合并验收。完整执行期事件追踪、漏事件检测、删除证明、外部 ACL/命名空间/reparse writer 协调、生产执行协调器及 exec/ConPTY 接入仍须完成；生产 Windows L2 保持 `sandbox.unavailable`。
 
 ## NTFS 变更日志补读与持久游标
-
-内部 `beginWorkspaceChangeTracking` 在初始授权完整、尚无执行或新增对象、外部 writer 自快照起已协调的条件下，重新核对工作树并刷盘现有 NTFS USN 日志 ID/起始游标。读取源使用保留卷根的 GUID，重开 GUID 根核对完整身份；仅打开可读取的既有日志。该路径不创建或调整系统 USN 日志，不启用 token 特权。
-
-`checkpointWorkspaceChanges` 有界补读全部 reason，支持 V2 的 NTFS 文件引用和 V3 的完整 ID，验证记录长度、版本、字段边界、严格 USN 顺序和返回游标。读取前后核对日志 ID、FirstUsn、LowestValidUsn 和 NextUsn；重建、截断、回退、未知格式或无进度均保留错误。已知目录移出根后仍作为继承源，后续创建身份继续累计；每批新增 ID 核实并刷盘后才写游标。两帧之间强退会重读旧游标并按已记录 ID 去重。每次最多 65536 条事件、累计最多 10000 个身份，恢复协调器收到独立复制的游标。
-
-已启用追踪的实时清理和恢复在 ACL 修改前先补读到调用时水位，再合并全部持久身份与当前树；若扫描仍发现未被流覆盖的对象，保留历史不完整错误。目录扫描 checkpoint 同样先消费流。进程退出回执与外部 writer 协调要求持续有效。删除、硬链接/reparse 变更和未知对象导入需要后续完整证明，当前保留义务；删除回执、导入子树证明、后台周期 checkpoint、生产协调器和 exec/ConPTY 接入继续实现，生产 Windows L2 保持 `sandbox.unavailable`。普通账号及卷不提供完整可读 USN 流时，该内部准入返回错误。
-
-本地全量 race/vet、Windows amd64/arm64 vet、amd64 编译和契约检查通过。便携测试覆盖二进制 V2/V3 解析、畸形边界、流连续性、移出目录的子对象、整批拒绝、游标重放/拒绝/写入失败；原生夹具新增真实 AppContainer 在任何新对象 checkpoint 前移出非空目录后的强退补读，以及已消费游标的强退重放。原生 guard 验证日志身份/未来游标、事件/身份限额、取消、追加失败和卷绑定。含 `workspace-tracking` / `workspace-tracked` 新记录的日志须由本版本或更新恢复二进制处理。
-
-`2acf1a0` 的 push `38830534408` 与 PR `38830540080` 均通过三平台 race/vet/build 及完整 Windows 原生任务，契约 `38830534314` / `38830540079` 通过。原生 job `116748040696` / `116748057987` 各有 142 个独立 Job/AppContainer PASS 标记，完整保留上一阶段 132 项并新增 10 项。真实 AppContainer 在首次新增对象 checkpoint 前将非空目录移出根、创建原路径替代目录后宿主强退，恢复通过 USN 补读准确回收树外原 ID 与根内替代对象；已持久消费游标的强退路径同样完成。取消、流身份/未来游标、事件/身份限额、追加失败与卷绑定故障均保留游标、身份清单及描述符；解除故障后重试清理成功。
+证据：[validation「NTFS 变更日志补读与持久游标」](validation/2026-10-15-windows.md#ntfs-变更日志补读与持久游标)（提交、CI run 与原生结果）。
 
 ## NTFS 最终删除回执
-
-内部追踪现对整个有界 checkpoint 水位先完成补读和计划，再刷盘身份与游标。删除必须同时有完整流中的 `FILE_DELETE | CLOSE` 记录、准确卷/128 位 ID/类型及当前 NTFS 占用记录查询证明原槽位未占用或序列号已更替；查询权限、几何/记录格式异常、仍占用的原身份和类型冲突保留恢复义务。新增对象在首次 checkpoint 前已创建并最终删除时，仍先记入累计身份，再写 `workspace-deleted` 回执，最后推进 `workspace-tracked` 游标。累计身份限额继续包含已删除对象。
-
-删除回执保存原身份和最终 close USN；目录生命周期结束后的新子对象、同身份后续变更、冲突删除回执及工作区根删除均拒绝。创建帧、删除帧和游标帧之间的完整持久前缀可独立重放，已记录身份及删除回执去重。回收在首次 ACL 修改前重新确认全部已删除 ID 不存在，跳过其描述符并在其余对象清理成功后确认对应初始 grant；待确认进程仍阻止清理。恢复协调器收到独立复制的删除回执。
-
-本地全量 race 共 300 项、vet、Windows amd64/arm64 vet、amd64 测试编译及契约检查通过。新增便携回归覆盖完整创建/删除计划、回执前缀重放、非法生命周期及日志迁移/拒绝/写入失败。Windows 原生夹具使用真实 AppContainer 创建并删除目录和文件，覆盖首次观察前删除、已 checkpoint、删除回执后游标前宿主强退、初始文件删除后宿主强退、仍有数据句柄时保留错误及追加失败重试；六个原生子场景均通过。
+证据：[validation「NTFS 最终删除回执」](validation/2026-10-15-windows.md#ntfs-最终删除回执)（提交、CI run 与原生结果）。
 
 初始对象的存活身份句柄可延迟最终 close；当前在该条件下保留错误，宿主强退并关闭其句柄后由恢复路径重新核实。生产协调器仍须处理这些句柄的清理与关闭、外部 writer 协调、导入子树证明和周期 checkpoint，并接入 exec/ConPTY；Windows L2 生产门禁保持 `sandbox.unavailable`。含 `workspace-deleted` 的日志须由本版本或更新恢复二进制处理。
 
-`7a1ef30` 的 [push 工作流 38834238017](https://github.com/tzf1003/xmesh/actions/runs/38834238017) 与 [PR 工作流 38834241340](https://github.com/tzf1003/xmesh/actions/runs/38834241340) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38834237927` / `38834241346` 通过。原生 job `116759632979` / `116759645800` 的完整日志各确认 149 个独立 Job/AppContainer PASS 标记，保留全部既有 142 项。六个删除子场景均通过：首次观察前删除、已 checkpoint、删除回执后的持久前缀、初始文件删除、classic delete-pending 句柄及追加失败重试。最终状态验证准确根 DACL/控制位、树内 profile ACE 清理、协调器清单复制、重复恢复和持久 complete 重放。classic disposition 用例先读回内核 `DeletePending`，验证句柄存活时保持游标与日志、关闭后重试完成。
-
 ## 存活宿主的最终关闭协调
-
-已追踪工作区的 `workspaceGrant.Close` 在确认进程退出、核对持久身份所有权后，先释放本所有者持有的后代身份/安全句柄，再补读 USN 并回收。句柄移交后持续封闭新的进程和授权准入，包含清理失败后的重试期间。根、祖先和凭证绑定及所有 profile 引用保持到完整回收成功；最终删除由 close USN 和当前 NTFS 记录共同确认。外部句柄仍使删除不完整、身份无法重开或日志追加失败时，持久义务与根绑定保留，关闭外部句柄或重开日志后可按原 ID 重试。完成后统一释放各 grant 引用，重复关闭保持零引用与日志不变。
-
-Windows amd64/arm64 vet 与 amd64 测试编译通过。新增真实 AppContainer 原生用例验证 classic disposition 删除初始文件、未确认退出时句柄保持、正常关闭、外部数据句柄保留错误与重试、追加失败后重开日志重试、根绑定保持、准确 DACL/控制位/标签恢复和持久完成重放；三个原生子场景均通过。独立 checkpoint 在执行期间继续持有初始句柄时可保留最终 close 错误。生产执行协调器须接入该关闭协议，并继续完成导入子树证明、周期 checkpoint、外部 ACL/命名空间/reparse writer 协调及 exec/ConPTY 集成；Windows L2 保持 `sandbox.unavailable`。
-
-`644d177` 的 [push 工作流 38835272980](https://github.com/tzf1003/xmesh/actions/runs/38835272980) 与 [PR 工作流 38835280980](https://github.com/tzf1003/xmesh/actions/runs/38835280980) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38835272987` / `38835281068` 通过。原生 job `116762888408` / `116762912424` 的完整日志各确认 153 个独立 Job/AppContainer PASS 标记，保留全部既有 149 项。三个新增子场景验证存活宿主的正常关闭、外部句柄阻塞后的重试，以及日志追加失败后重开恢复。真实 AppContainer 设置 classic disposition 后，未确认退出时保留初始句柄，确认后关闭本所有者的后代句柄；失败期间根绑定、profile 引用和准入封闭保持，成功后准确恢复存活对象 DACL/控制位/标签、清空 grant 引用，并持久重放完成状态。
+证据：[validation「存活宿主的最终关闭协调」](validation/2026-10-15-windows.md#存活宿主的最终关闭协调)（提交、CI run 与原生结果）。
 
 ## 执行期周期 USN checkpoint
-
-新增内部 `workspaceChangeMonitor`，在已追踪工作区、唯一执行所有者且尚无 Job 准入时创建；入口先完成一次有界补读，再以 10 毫秒至 1 分钟的周期运行。工作区操作门与 profile 互斥锁串行后台 checkpoint、进程退出回执和关闭交接；外部命名空间/reparse/ACL writer guard 仍由调用方自快照起持续持有。累计身份、事件和 journal 容量继续受既有限额约束，周期调度不能替代 USN 保留区间与连续性证明。
-
-后台补读错误或生命周期取消先永久封闭该 profile 的启动与授权准入，再以独立 30 秒期限请求终止全部受管 Job 并确认退出。原始错误与退出确认失败共同保留，写盘失败时不确认执行。已有初始句柄延迟最终 close、未知导入或链接/reparse 证明不足同样使监视器保留错误并终止执行，须由后续生产协调完善这些执行期证明。监视器不修改 ACL；根/祖先/凭证绑定和 profile 引用保持到清理成功。
-
-正常 `Stop` 要求持久进程退出确认，故障后可收取已终止监视器的结果；停止会等待在途 checkpoint 结束后才解除工作区/profile 附着，超时继续保留所有权。观察 `Wait` 的取消或超时只影响观察者。附着期间禁止第二监视器、新执行所有者和新授权，工作区关闭须先完成监视器交接。后续工作区关闭继续执行最终 USN 补读及按 ID 回收。
-
-本地全量 race 共 300 项、vet、Windows amd64/arm64 vet 与 amd64 测试编译通过。新增四个真实 AppContainer 原生场景覆盖周期持久化、已移出目录的后续子对象、生命周期取消、历史连续性故障和写盘失败后的终止/恢复；并检查重复准入、停止前退出门禁、等待/停止期限、准确安全恢复与持久重放。四个原生子场景均通过。导入子树证明、执行期延迟 close 协调、外部 writer 协调、生产执行协调器和 exec/ConPTY 集成继续推进，Windows L2 保持 `sandbox.unavailable`。
-
-`20df0c0` 的 [push 工作流 38837835870](https://github.com/tzf1003/xmesh/actions/runs/38837835870) 与 [PR 工作流 38837840099](https://github.com/tzf1003/xmesh/actions/runs/38837840099) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38837835871` / `38837840086` 通过。原生 job `116770827835` / `116770840522` 的完整日志各确认 158 个独立 Job/AppContainer PASS 标记，保留全部既有 153 项。四个新增子场景验证真实 AppContainer 存活期间周期登记新增 ID，目录移出根后继续登记其新增子对象，以及取消、历史连续性故障和写盘失败后的封闭准入、进程终止与重试恢复。等待/停止期限保留附着，正常停止要求持久退出确认，写盘失败保持执行未确认；恢复完成后根描述符/控制位/标签准确、树外对象 profile ACE 清空，完成状态可持久重放。
-
+证据：[validation「执行期周期 USN checkpoint」](validation/2026-10-15-windows.md#执行期周期-usn-checkpoint)（提交、CI run 与原生结果）。
 
 ### 执行期删除观测跨 checkpoint 保留
-
-监视器先通过保留的初始身份句柄读取 `FileStandardInfo.DeletePending`，验证准确卷/对象身份与类型，将内核待删除观测刷盘为 `workspace-delete-pending`；该记录保留初始对象的 live census 义务。NTFS 可在最终关闭前延后发出删除事件，因此内核观测独立于 USN 删除证明。内部 USN 规划器对尚未出现最终 `FILE_DELETE | CLOSE` 的删除观测生成 `workspace-delete-intent`，记录准确卷/对象身份与首次观测 USN。新增身份和删除意图刷盘后才推进游标；每个完整持久前缀可重放、去重，游标必须覆盖意图 USN。累计对象限额继续包含这些身份。恢复清单独立复制意图，恢复前核对完整持久所有权。
+证据：[validation「执行期删除观测跨 checkpoint 保留」](validation/2026-10-15-windows.md#执行期删除观测跨-checkpoint-保留)（提交、CI run 与原生结果）。
 
 两类删除观测均保留对象在 live census 中的义务。已登记对象继续允许后续有界事件和目录继承源追踪；ACL 和存活身份句柄保留到进程退出确认。后续最终 close 仍须结合 NTFS 当前占用记录证明原身份不存在才登记删除回执。撤销 disposition 后仍存活的对象走正常身份核实和 ACL 回收；意图记录作为历史观测保留。新增但无法按 ID 核实的 delete-pending 对象、缺少独立不存在证明的最终 close、历史缺口和导入/link/reparse 证明不足继续保留错误。
 
-本地全量 race 共 358 项、vet、Windows amd64/arm64 vet 与 amd64 测试编译通过。原生监视器新增延迟删除和撤销 disposition 两个场景，覆盖执行期内核待删除观测持久化、独立恢复清单、所有权校验、最终删除或存活回收和完成重放；两个新增原生场景均通过。含 `workspace-delete-intent` / `workspace-delete-pending` 的日志须由本版本或更新恢复二进制处理。外部 writer 协调、导入子树证明和生产执行协调器及 exec/ConPTY 集成继续推进，Windows L2 保持 `sandbox.unavailable`。
-
-`2876bb4` 的 [push 工作流 38840835541](https://github.com/tzf1003/xmesh/actions/runs/38840835541) 与 [PR 工作流 38840840124](https://github.com/tzf1003/xmesh/actions/runs/38840840124) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38840835501` / `38840840015` 通过。原生 job `116780285725` / `116780300698` 的完整日志各确认 160 个独立 Job/AppContainer PASS 标记，保留全部既有 158 项。两个新增场景验证保留身份句柄上的内核待删除状态被周期刷盘、存活执行继续、独立恢复清单和所有权校验；退出后分别确认最终删除或撤销 disposition 后的存活回收，根安全状态和树外 ACE 回收准确，完成状态可重放。
-
-
 ### 受协调的导入源子树准入
-
-内部 `workspaceGrant.admitImport` 在命名空间变更前，按准确卷/对象身份扫描整个目录子树或单文件，核对工作区、journal 和凭证目录边界。可信协调器须从扫描前开始冻结全部源 namespace/reparse/ACL writer，并保持到移动结束，同时继续保持工作区所需的外部 writer guard。该原语补齐既有 USN checkpoint，将源根、完整身份清单和准确游标一次刷盘为 `workspace-import`，随后才允许调用方移动源。原语本身只记录身份，命名空间移动及访问授权由生产协调器承接。
-
-已准入源及其原有后代参与后续连续 USN 追踪，即使移动被取消、源目录或后代在下一 checkpoint 前再次移出工作区，仍保留完整回收义务。重叠已登记身份只计一次；重复完整准入复用既有记录，累计 10000 身份上限包括导入和删除身份。恢复清单深复制完整导入证明，日志重放及编辑前核对游标绑定、物理身份、类型、重复和退休状态。回收通过原身份核实当前对象，保留其他 ACL 字节，并处理后续新增或删除的子对象。
-
-本地全量 race 390 项、vet、Windows amd64/arm64 vet 与 amd64 测试编译通过。新增 Windows 原生场景覆盖后代在 checkpoint 前移出并删除、取消移动、单文件、写盘失败后重开重试、完整准入重放和限额，以及根/journal/祖先/reparse/hardlink 拒绝；本阶段六个导入子场景和五个边界拒绝子场景均通过 Windows 原生 CI 验收。含 `workspace-import` 的日志需本版本或更新恢复二进制。生产协调器仍须实现源 writer 冻结、移动与授权的完整事务、未知导入的处理、外部 writer 生命周期和 exec/ConPTY 集成；Windows L2 保持 `sandbox.unavailable`。
-
-
-`9797ddc` 的 [push 工作流 38843909295](https://github.com/tzf1003/xmesh/actions/runs/38843909295) 与 [PR 工作流 38843915406](https://github.com/tzf1003/xmesh/actions/runs/38843915406) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38843909297` / `38843915387` 通过。原生 job `116789955052` / `116789973291` 完整日志各确认 173 个独立 Job/AppContainer PASS 标记，保留全部既有 160 项。六个导入子场景和五个边界拒绝子场景均通过：完整导入清单在移动前持久化，取消或后代提前移出后仍按原 ID 回收；单文件、追加失败重开、重复准入、限额、独立清单及篡改拒绝、实际 AppContainer 后续写入、准确安全状态和完成重放均已执行。测试访问授权由专用 fixture 写入，生产移动/授权事务及源 writer 生命周期继续实现。
-
+证据：[validation「受协调的导入源子树准入」](validation/2026-10-15-windows.md#受协调的导入源子树准入)（提交、CI run 与原生结果）。
 
 ### 导入源的身份绑定移动与访问授权
-
-内部 `workspaceGrant.moveImport` 在工作区操作门和 profile 互斥锁下，补齐 USN 水位，按词法范围及实际根身份绑定已追踪目标父目录，拒绝覆盖现有目标。全部源身份和可写安全句柄完成预检后，先刷盘完整 `workspace-import` 清单，再释放阻止目录移动的路径句柄，从仍绑定的源父目录相对重开源根，核对完整原 ID/类型，再以目标父目录句柄执行同卷移动。原始源父目录、工作区根及目标父链持续绑定。
-
-移动后核对实际目标身份，逐对象在跨进程 ACL 锁内重新读取并添加准确 workspace 格式 ACE；已登记身份上的相同显式或继承权限可复用，未知身份已有 profile 权限、重复或非预期 SID 项在变更前拒绝。其他 DACL 字节、控制位及完整性标签保持。事务局部句柄关闭后完成最终 USN checkpoint；导入清单独立承担每个身份的回收义务，包括尚未授权或仅部分授权的对象。
+证据：[validation「导入源的身份绑定移动与访问授权」](validation/2026-10-15-windows.md#导入源的身份绑定移动与访问授权)（提交、CI run 与原生结果）。
 
 返回值单独报告移动是否已经发生。移动后的取消、ACL 或 checkpoint 错误永久封闭该 profile 的准入，以独立期限终止并确认受管 Job；确认写盘失败继续保留执行义务。后续按完整清单回收 ACL，保留已经发生的 namespace 移动。调用方仍须在入口前冻结全部源和目标 namespace/reparse/ACL writer，并持续持有工作区外部 writer guard；生产 writer 生命周期、未知导入处理和 exec/ConPTY 接入继续实现，Windows L2 保持 `sandbox.unavailable`。
 
-本地全量 race 390 项、vet、Windows amd64/arm64 vet 及 amd64 测试编译通过。新增原生场景覆盖目录、单文件、嵌套目标、重复导入、日志重开、真实 AppContainer 后续写入、准确安全回收和完成重放；拒绝覆盖、越界、reparse、hardlink、预存 profile ACE、追加失败、取消、移动被占用及限额。移动后 ACL 边界的取消和日志关闭故障同时验证真实受管进程终止、持久执行确认与恢复重试。本阶段移动/授权、准入拒绝及移动后故障场景已通过双轮 Windows 原生 CI 验收。
-
-原生首轮 `4996819` 的 [push 38846510170](https://github.com/tzf1003/xmesh/actions/runs/38846510170) 与 [PR 38846513723](https://github.com/tzf1003/xmesh/actions/runs/38846513723) 中，三平台常规检查及契约通过，九个导入拒绝子场景通过；五个移动场景及两个移动后故障场景在 namespace 调用处返回参数错误。绑定目标父目录的相对重命名现通过 `NtSetInformationFile(FileRenameInformation)` 执行；Win32 `FileRenameInfoEx` 接口要求 `RootDirectory` 为空，不能承接该绑定。双架构 vet 与 amd64 测试编译通过，修复后等待原生复验。
-
-`42c9b35` 的 push `38847064551` 与 PR `38847069438` 中，原生直接调用仍在使用按 ID 打开的源句柄时返回参数错误；其他三平台检查和契约通过。移动源句柄现从仍绑定的原父目录按单个名称相对打开，并在获得 DELETE 权限后核对完整卷/ID/类型；安全编辑和回收继续使用按 ID 句柄。新增原路径替换拒绝用例验证替代对象不能取得原身份的移动权限。原生复验待 CI。
-
-`8b31320` 的 [push 工作流 38848057826](https://github.com/tzf1003/xmesh/actions/runs/38848057826) 与 [PR 工作流 38848061817](https://github.com/tzf1003/xmesh/actions/runs/38848061817) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38848057944` / `38848061875` 通过。原生 job `116802934885` / `116802947514` 完整日志各确认 193 个独立 Job/AppContainer PASS 标记，保留全部既有 173 项。五个移动/授权子场景、九个准入拒绝子场景、原路径替换拒绝，以及两个移动后故障子场景均通过。真实 AppContainer 对导入目录/文件后续写入、重复导入和日志重开、准确 DACL/控制位/标签回收及持久完成重放均已执行；移动后取消和日志关闭故障确认受管进程已终止，执行回执仅在持久写入后确认，重开后可按完整身份清单重试回收。生产外部 writer 冻结生命周期、未知导入处理和 exec/ConPTY 集成继续推进，Windows L2 保持 `sandbox.unavailable`。
-
-
 ## Windows 卷级命名空间操作协调
-
-新增内部 `namespaceWriterLease`，从绑定目录句柄核对卷身份，以卷序列号命名 Global mutex。同卷工作区、祖先重叠和驱动器别名共享协调键；不同卷发生序列号碰撞时额外串行。工作区准入在完整扫描前持锁，活动工作区按“operation gate → namespace lease → profile mutex”的顺序持锁，覆盖监视 checkpoint、导入清单、移动/ACL 授权与清理，操作结束在取得锁的 goroutine 释放。等待支持取消与 30 秒总期限；失败释放操作门。检测到持锁进程退出时返回错误，后续完整身份证明和 journal 恢复仍由协调器负责。
+证据：[validation「Windows 卷级命名空间操作协调」](validation/2026-10-15-windows.md#windows-卷级命名空间操作协调)（提交、CI run 与原生结果）。
 
 该 lease 协调参与协议的 `winbox` 操作。其他文件系统、reparse 和 ACL writer、执行期全程冻结，以及异常宿主后的外部 guard 寿命仍须由生产协调器实现；Windows L2 保持 `sandbox.unavailable`。
 
-本地全量 race 390 项/22 包、vet、Windows amd64/arm64 vet 与测试编译通过；契约夹具和文档链接通过。新增原生回归覆盖卷身份/空身份拒绝、句柄不可继承、重复释放、同卷不同工作区的跨进程互斥与释放后实际写入、持锁子进程退出、操作等待取消及门恢复，以及活动监视器与重复工作区准入并发。Windows 原生 CI 双轮验收通过。
-
-
-`8b5dfdf` 的 [push 工作流 38851654880](https://github.com/tzf1003/xmesh/actions/runs/38851654880) 与 [PR 工作流 38851658583](https://github.com/tzf1003/xmesh/actions/runs/38851658583) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38851654913` / `38851658640` 通过。原生 job `116813968249` / `116813979672` 的完整日志各确认 245 个独立测试 PASS 标识，其中 Job/AppContainer 为 199 个，保留全部既有 239/193 项。新增卷身份校验、跨进程同卷互斥及释放后实际写入、持锁进程退出拒绝、等待取消与操作门恢复、活动监视器与重复准入并发均通过。子进程 helper 的顶层 SKIP 单独记录。该 lease 仅协调参与协议的操作；外部 writer 生命周期、崩溃后 guard 保持和生产 L2 集成继续实现。
-
-
 ### 工作区 journal 恢复参与卷级协调
-
-内部 `recoverWorkspaceJournalContext` 在独占 journal 与进程退出证明核实后，绑定记录中的准确工作区根，取得同一卷级 namespace lease，再执行 USN 补读、完整身份清单与 ACL 回收；根/祖先绑定和 lease 保持到 profile 完成记录刷盘。已持久 `workspace-released` 的日志可继续完成 profile 清理，完成日志保持幂等。目录 sweep 将调用方 context 传入该恢复路径；取消贯穿 namespace 等待、USN、清单扫描、ACL 锁等待及回收边界。ACL mutex 采用有界轮询并在取消后释放取得的所有权与线程绑定，保留原有对象锁/abandoned 描述符重读语义。
-
-新增原生场景在强退宿主后制造卷锁争用和 abandoned 所有权，要求失败前 journal、根 ACL 与完成义务保持，再由正常 sweep 重试并核实全部原始、移出和新增身份的准确安全状态与持久完成。另有 ACL 锁取消和释放后立即取得的原生验证。本地 390 项/22 包 race、vet、Windows amd64/arm64 vet 与 amd64 测试交叉编译通过。新恢复场景已通过双轮 Windows 原生 CI。参与协议的锁持续独立于协调器的外部 namespace/reparse/ACL writer、完整 census 和异常宿主后 guard 寿命条件；生产 Windows L2 保持 `sandbox.unavailable`。
-
-验收文档提交 `e747cb8` 的 [push 38852203973](https://github.com/tzf1003/xmesh/actions/runs/38852203973) 在原生删除恢复 catchup 用例的 AppContainer 子进程返回退出码 66；[PR 38852208479](https://github.com/tzf1003/xmesh/actions/runs/38852208479) 的三平台检查与完整原生任务通过。两轮三平台常规检查和契约均通过；失败原生日志保留，退出原因尚待定位。受限测试 helper 现将 race 诊断写入私有工作目录，并在失败时有界读取到测试日志；退出码与失败判定保持。新的 CI 将验证该诊断及恢复实现。
-
-
-`f52fb1f` 的 [push 工作流 38853397328](https://github.com/tzf1003/xmesh/actions/runs/38853397328) 与 [PR 工作流 38853403336](https://github.com/tzf1003/xmesh/actions/runs/38853403336) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38853397594` / `38853403345` 通过。原生 job `116819403285` / `116819420476` 的完整日志各确认 248 个独立测试 PASS 标识，其中 Job/AppContainer 为 202 个，保留全部既有 245/199 项。强退宿主后的 namespace 争用取消、abandoned 所有权拒绝、释放后 sweep 重试和 ACL 锁取消三个新增场景均通过；原始/移出/新增身份安全状态准确回收，完成记录可持久重放。失败前 journal 和根 ACL 保持，取消的 ACL 等待恢复后可立即再取得锁。完整 winbox 用时分别为 89.341 秒和 75.290 秒，CI 总超时扩至 180 秒；各原语自身的等待上限保持。两轮均未重现 `e747cb8` 的子进程退出码 66，其原因仍未确认，失败诊断采集继续保留。外部 writer/完整 census/异常宿主后 guard 生命周期和生产 L2 集成条件继续适用。
-
+证据：[validation「工作区 journal 恢复参与卷级协调」](validation/2026-10-15-windows.md#工作区-journal-恢复参与卷级协调)（提交、CI run 与原生结果）。
 
 ### 受管 AppContainer 标准流
-
-内部 `executionProcesses.startWithStdio` 接受可信调用方显式提供的 stdin/stdout/stderr 文件或管道句柄。入口验证三项句柄，创建可继承的私有副本，并通过 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 与 `STARTF_USESTDHANDLES` 传入子进程；原句柄继承标记及寿命保持，启动返回时关闭副本。显式流是调用方授予的访问能力，可承载工作区 ACL 范围以外的对象。创建时 Job 绑定、挂起准入、身份清单登记后恢复及独立监督路径继续适用。
-
-新增原生回归覆盖管道、stdout/stderr 共用文件和受监督启动，核实 Unicode/换行/NUL 输入、双输出、实际 AppContainer token、其他可继承文件句柄隔离、原句柄保持，以及无效句柄/取消/启动失败的清理义务。工作区测试 helper 使用 NUL 输入与 profile 私有运行日志，失败时有界采集标准输出、标准错误及 race sidecar。本地全量 race 390 项/22 包、vet、Windows amd64/arm64 vet 和 amd64 测试编译通过；新增场景已通过双轮 Windows 原生验收，证据见下。ConPTY、生产执行协调器和外部 writer 生命周期继续实现；Windows L2 保持 `sandbox.unavailable`。
-
-
-`bf7ec68` 的 [push 38855624507](https://github.com/tzf1003/xmesh/actions/runs/38855624507) 与 [PR 38855628133](https://github.com/tzf1003/xmesh/actions/runs/38855628133) 均通过三平台常规检查和契约；新增标准流的三个运行场景未通过。共享文件场景的完整日志定位到测试 helper 对未继承句柄调用 `GetFileInformationByHandle`，在 AppContainer 内触发 `0xc0000008`；管道场景在父进程等待退出时超时。句柄隔离核验现由父进程在 helper 等待 stdin 时复制并核对准确文件身份，管道输出同时排空并有界保留诊断。修正后的原生复验结果见下；既有退出码 66 的原因继续待查。
-
-
-`cd48542` 的 [push 工作流 38856278814](https://github.com/tzf1003/xmesh/actions/runs/38856278814) 与 [PR 工作流 38856284255](https://github.com/tzf1003/xmesh/actions/runs/38856284255) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38856278672` / `38856284293` 通过。原生 job `116828346274` / `116828362178` 完整日志各含 253 个独立测试 PASS 标识、322 个 PASS 行，其中 Job/AppContainer 为 207 个，保留全部既有 248/202 项且零失败。管道、共享文件、独立监督三个运行场景及标准流准入均通过：Unicode/换行/NUL 输入和双输出准确，实际 token 为 AppContainer，无关可继承文件能力保持隔离，原句柄寿命/继承标记保持，取消与失败启动保留准确回收义务。父进程的句柄身份核验及并发排空已通过原生验证；helper 顶层 SKIP 单独记录。既有 `e747cb8` 的退出码 66 在两轮均未重现，其原因仍未确认。
-
+证据：[validation「受管 AppContainer 标准流」](validation/2026-10-15-windows.md#受管-appcontainer-标准流)（提交、CI run 与原生结果）。
 
 ### 受管 AppContainer ConPTY 准入
+证据：[validation「受管 AppContainer ConPTY 准入」](validation/2026-10-15-windows.md#受管-appcontainer-conpty-准入)（提交、CI run 与原生结果）。
 
 内部 `executionProcesses.startWithConsole` 接受可信调用方持有的 HPCON，在创建时合并 pseudoconsole、Job 与 AppContainer 启动属性；统一执行挂起创建、完整进程身份登记和恢复准入，支持独立监督所有者。终端标准流由 ConPTY 提供，进程启动采用显式标准句柄配置。调用方持续排空输出并管理输入、窗口尺寸、HPCON 与管道寿命，保持到全部附着进程退出；关闭 HPCON 期间仍须排空输出。
 
-新增原生场景覆盖普通和受监督启动的 Unicode 输入、真实 AppContainer token、运行中窗口调整与正常退出，以及阻塞终端输入时的 Job 终止、准确退出码和持久执行确认；另验证无效 HPCON、预取消和启动失败后的 Job/调用方终端所有权。本地全量 race 390 项/22 包、vet、Windows amd64/arm64 vet 及 amd64 测试编译通过。ConPTY 新增原生场景已通过双轮 CI，证据见下；生产执行协调器、外部 writer/异常宿主 guard 生命周期及工具层 exec/ConPTY 接入继续实现，Windows L2 保持 `sandbox.unavailable`。
-
-
-`6636522` 的 [push 工作流 38856824625](https://github.com/tzf1003/xmesh/actions/runs/38856824625) 与 [PR 工作流 38856830319](https://github.com/tzf1003/xmesh/actions/runs/38856830319) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 `38856824554` / `38856830444` 通过。原生 job `116830059342` / `116830075739` 的完整日志各含 259 个独立测试 PASS 标识、328 个 PASS 行，其中 Job/AppContainer 为 213 个，保留全部既有 253/207 项且零失败。四个 ConPTY 子场景及准入场景全部通过：普通和受监督进程的 Unicode 输入、真实 AppContainer token、运行中调整至 137×43、正常退出，以及阻塞终端输入时 Job 终止、准确退出码和持久执行确认均已执行；无效 HPCON、取消、启动失败与调用方终端所有权保持也通过。helper 顶层 SKIP 单独记录。该阶段完成内部受管 ConPTY 能力原语的原生验收；生产外部 writer/异常宿主 guard 生命周期、完整 census、未知导入及工具层 exec/ConPTY L2 接入继续推进，Windows L2 保持 `sandbox.unavailable`。两轮均未重现 `e747cb8` 的 helper 退出码 66，其原因继续待查。
-
-
 ### Windows 工作区执行生命周期协调
-
-新增内部 `workspaceExecution`，先取得可信调用方提供的外部 namespace/reparse/ACL writer guard，再依次建立私有 journal、新 profile、工作区授权、USN 追踪、独立进程监督器和监视器。普通进程与 ConPTY 启动串行执行，并在准入时检查生命周期取消。部分准备失败返回持有清理义务的所有者及错误，调用方须保留所有者并重试关闭。
-
-关闭先封闭准入，终止并确认全部 Job，将完整进程清单确认回执持久化，再停止监视器、按准确身份回收 ACL、删除 profile 并刷盘 complete，最后依次关闭 journal 与外部 guard。调用方 context 贯穿进程关闭和工作区 journal 清理；取消、期限到达及清理失败保留剩余义务。guard 关闭失败继续保留供重试，poisoned journal 保留原文件和恢复义务。
-
-本地全量 race 390 项/22 包、vet、Windows amd64/arm64 vet、amd64 测试编译及契约检查通过。新增 Windows 原生测试覆盖真实进程、ConPTY 与生命周期取消，新增/移出身份与待删除对象，根 DACL 字节、控制位和标签准确恢复，以及 guard 释放前 complete 的持久读回；另覆盖准备、journal、工作区和监督器失败，关闭取消/期限、guard 重试及并发关闭。新增场景已通过双轮 Windows 原生 CI，证据见下。
+证据：[validation「Windows 工作区执行生命周期协调」](validation/2026-10-15-windows.md#windows-工作区执行生命周期协调)；[validation「生命周期协调导入」](validation/2026-10-15-windows.md#生命周期协调导入)（提交、CI run 与原生结果）。
 
 该阶段提供内部活动执行协调。生产外部 writer 机制及异常宿主后 guard 保持、完整 census 集成、未知导入处理和工具层 exec/ConPTY L2 接入继续推进；生产 Windows L2 保持 `sandbox.unavailable`。
-
-`5398f18` 的 [push 38858803793](https://github.com/tzf1003/xmesh/actions/runs/38858803793) 与 [PR 38858808808](https://github.com/tzf1003/xmesh/actions/runs/38858808808) 均通过三平台常规检查和契约，新增实际进程、ConPTY 与生命周期取消场景通过。关闭期限后的重试在两轮均失败：监督器已收到 close 并开始退出，协调器重试再次发送 reap，导致管道错误并保留未完成所有者。
-
-进程所有者现显式记录关闭阶段，在完整持久确认后继续资源释放事务；协调器先停止监视器，再关闭监督器。新增握手用例将监督器保持在已确认 close、实际进程尚未退出的状态，在此时取消等待，验证持久回执、剩余所有者和重试完成。工作区操作门争用后的重试继续保留覆盖。本地全量 race、vet、Windows amd64/arm64 vet 与 amd64 测试编译通过；修复后的原生复验已通过，证据见下。
-
-`4b6889e`（`4b6889e9134133c280a28b63fe4c09673bb10df9`）的 [push 38859559082](https://github.com/tzf1003/xmesh/actions/runs/38859559082) 与 [PR 38859562973](https://github.com/tzf1003/xmesh/actions/runs/38859562973) 均通过三平台全量 race、vet、构建和完整 Windows 原生任务；契约 [38859558994](https://github.com/tzf1003/xmesh/actions/runs/38859558994) / [38859562978](https://github.com/tzf1003/xmesh/actions/runs/38859562978) 通过。原生 job [116838507734](https://github.com/tzf1003/xmesh/actions/runs/38859559082/job/116838507734) / [116838518990](https://github.com/tzf1003/xmesh/actions/runs/38859562973/job/116838518990) 的完整日志各含 274 个独立测试 PASS 标识、343 个 PASS 行，其中 Job/AppContainer 为 228 个，保留全部既有 259/213 项，零失败；两轮均包含全部 15 个生命周期 PASS 标识。覆盖真实进程、ConPTY、取消，新增/移出/待删除身份，根 DACL 字节、控制位和标签准确恢复，guard 释放前 complete 持久读回，准备/journal/工作区/监督器失败，guard 重试，关闭取消、操作门争用期限和并发关闭。新增握手控制回归在监督器确认关闭后取消、保持 helper 存活，再核实持久确认保留和释放重试成功。进程所有者保留关闭释放阶段，生命周期在 reap 后停止监视器，再释放进程所有者；`5398f18` 的 busy-close 重试失败经该修正通过双轮验收。历史 `e747cb8` helper 退出码 66 的原因仍未确认。生产外部 writer 机制、异常宿主后 guard 寿命、完整 census 集成、未知导入和工具层 exec/ConPTY L2 接入继续推进；Windows L2 保持 `sandbox.unavailable`。
 
 Windows workspace execution 已将协调导入纳入与启动、关闭共用的串行入口。受信源协调回调在 census 和移动前接收源、目标路径；回调返回的 guard（包括伴随准备错误返回的 guard）由生命周期持有，上限为 256 个。关闭先完成受监督进程回收、ACL 恢复及 profile/journal 的持久化清理，再逆序释放源 guard，最后释放原 workspace guard；释放失败保留剩余 owner，供关闭重试。移动后故障封闭准入，并通过既有导入原语回收受监督 Jobs。
 
 原生测试已补充文件与目录的受监督子进程访问、准备错误、缺失 guard、取消、目标冲突、释放重试、顺序与上限、移动后取消、并发启动/关闭等待，以及 DACL/control/label 恢复和 guard 释放前的 durable complete 断言。本地 22 个包、390 项 race 测试、go vet、Windows amd64/arm64 vet、amd64 测试编译及契约/链接检查通过；协调导入及测试观察同步已在 `f121709` 通过 push/PR 双轮完整 Windows 原生 CI，证据见下。源 guard 的生产协调与宿主故障后持续保护仍待接入，Windows 生产 L2 保持 `sandbox.unavailable`。
-
-`7bbc1c8` 的 [push 38861711672](https://github.com/tzf1003/xmesh/actions/runs/38861711672) 与 [PR 38861715771](https://github.com/tzf1003/xmesh/actions/runs/38861715771) 均通过三平台全量 race、vet、构建及完整 Windows 原生任务；契约 [38861711640](https://github.com/tzf1003/xmesh/actions/runs/38861711640) / [38861715890](https://github.com/tzf1003/xmesh/actions/runs/38861715890) 通过，原生 job 为 [116845248205](https://github.com/tzf1003/xmesh/actions/runs/38861711672/job/116845248205) / [116845261313](https://github.com/tzf1003/xmesh/actions/runs/38861715771/job/116845261313)。`f121709`（`f12170989d8b873a7562632b8513bf40498ffdc8`）将测试中的活动 journal 导入计数与进程确认观察置于 `profile.mu` 下，与监视器写入同步；其 [push 38862020090](https://github.com/tzf1003/xmesh/actions/runs/38862020090) 与 [PR 38862024942](https://github.com/tzf1003/xmesh/actions/runs/38862024942) 同样通过三平台全量 race、vet、构建和完整 Windows 原生任务，契约 [38862020058](https://github.com/tzf1003/xmesh/actions/runs/38862020058) / [38862024953](https://github.com/tzf1003/xmesh/actions/runs/38862024953) 通过。原生 job [116846229468](https://github.com/tzf1003/xmesh/actions/runs/38862020090/job/116846229468) / [116846244701](https://github.com/tzf1003/xmesh/actions/runs/38862024942/job/116846244701) 的完整日志各含 291 个独立 `Test_` PASS 标识、360 个 PASS 行、245 个 WindowsJob/AppContainer 标识和全部 17 个 WorkspaceExecutionImport 标识，零失败及 data race；准确 PASS 集合与 `7bbc1c8` 双轮一致，保留 `8235e92` 的全部 274/228 项基线。历史 `e747cb8` helper 退出码 66 的原因仍未确认。生产源 namespace/reparse/ACL writer 协调、导入身份在完整清理期间的保护、宿主故障后的 guard 存续及工具层 L2 集成仍待完成；Windows 生产 L2 保持 `sandbox.unavailable`。
-
 
 ## 独立 guard keeper（宿主崩溃后保持目录绑定）
 
