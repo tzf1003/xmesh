@@ -74,8 +74,11 @@ def pairrecord(root, name):
     return json.loads((root / name / "device-pair.json").read_text())
 
 
-with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
+cache = pathlib.Path.home() / ".cache" / "xmesh-coexist"
+cache.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-", dir=cache) as temp:
     root = pathlib.Path(temp).resolve()
+    (root / "home").mkdir()
     try:
         print("creating isolated network", flush=True)
         docker("network", "create", network)
@@ -121,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
             "--user",
             container_user,
             "-e",
-            "HOME=/tmp",
+            "HOME=/work/home",
             "-d",
             "--name",
             hs,
@@ -258,7 +261,7 @@ with tempfile.TemporaryDirectory(prefix="xmesh-coexist-live-") as temp:
                 "--user",
                 container_user,
                 "-e",
-                "HOME=/tmp",
+                "HOME=/work/home",
                 "-d",
                 "--name",
                 name,
