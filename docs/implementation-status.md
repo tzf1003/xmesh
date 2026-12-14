@@ -61,15 +61,12 @@ Headscale v0.29.5 的 macOS 与 Ubuntu 节点双向工具调用通过，独立�
 
 工作树授权新增内部 `grantWorkspace`：既有目录的准确 profile ACE 可向后续子目录与文件继承；回收先撤下显式授权源，再从仍固定的根重扫，按已选对象清理当前 profile 的已知继承 ACE。回收完成前独立持有 profile 引用和根 guard，失败可重试。调用方须独占 profile、协调外部命名空间及 ACL 写入，并在回收前结束全部沙箱进程。新增真实 AppContainer 用例覆盖多层新对象创建读写、回收后拒绝、其他 profile ACE 与标签保持，以及扫描超限后的 profile/guard 保留与重试。本地全量 race/vet、Windows 双架构 vet 和 amd64 交叉编译通过，原生结果待 CI。运行期目录改名、跨进程协调、持久恢复和启动接入仍待完成。
 
-
 凭证目录准入使用进程 token 的 profile 与 RoamingAppData，覆盖 `.ssh`、`.config/gcloud`、`.azure`、`.aws` 和 Windows RoamingAppData 下的 `gcloud`。逐组件打开并按卷号和 128 位 ID 比较根、祖先与工作树对象；检查大小写、短路径和重定向目录的实际身份，已存在前缀的目录句柄保留至回收结束。缺失目录的祖先仍参与检查；非目录、无法检查和取消均停止准入。调用方继续协调外部命名空间写入，包括 reparse 数据修改和缺失组件创建。新增原生用例验证重叠拒绝、独立兄弟目录允许、别名身份、句柄释放及 token 目录选择；原生结果待 CI。
-
 
 ## 工作树与凭证准入验收通过
 证据：[validation「工作树与凭证准入验收通过」](validation/2026-10-15-windows.md#工作树与凭证准入验收通过)（提交、CI run 与原生结果）。
 
 生产 Windows L2 继续等待完整执行期状态追踪、命名空间协调、持久 journal 与异常退出恢复、exec/ConPTY 接入。工作树准入已接入事务式后代文件 ID 句柄切换，`564e8b0` 的两个工作流及 Windows 原生组合验收通过；调用方仍须独占 profile、协调外部 ACL/命名空间/reparse 和缺失凭证组件写入，并在回收前结束全部沙箱进程。
-
 
 ## 目录改名与跨进程 ACL 验收通过
 
@@ -121,7 +118,6 @@ Headscale v0.29.5 的 macOS 与 Ubuntu 节点双向工具调用通过，独立�
 以上自动测试覆盖已实现行为；各门的外部验收仍按[符合性矩阵](conformance.md)逐项执行。
 
 2026-10-16 的逐项实现与真实验收清单见[验收清单](validation/2026-10-16-acceptance-checklist.md)，按代码实现、模拟/CI 验证与真实环境验收三层记录；真实环境的逐项操作步骤见[真实环境验收步骤](validation/real-environment-runbook.md)。
-
 
 ## Job 成员追踪原生验收通过
 证据：[validation「Job 成员追踪原生验收通过」](validation/2026-10-15-windows.md#job-成员追踪原生验收通过)（提交、CI run 与原生结果）。
@@ -224,7 +220,7 @@ journal-backed profile 的受管所有者在任何进程准入前刷盘唯一 `e
 
 Windows workspace execution 已将协调导入纳入与启动、关闭共用的串行入口。受信源协调回调在 census 和移动前接收源、目标路径；回调返回的 guard（包括伴随准备错误返回的 guard）由生命周期持有，上限为 256 个。关闭先完成受监督进程回收、ACL 恢复及 profile/journal 的持久化清理，再逆序释放源 guard，最后释放原 workspace guard；释放失败保留剩余 owner，供关闭重试。移动后故障封闭准入，并通过既有导入原语回收受监督 Jobs。
 
-原生测试已补充文件与目录的受监督子进程访问、准备错误、缺失 guard、取消、目标冲突、释放重试、顺序与上限、移动后取消、并发启动/关闭等待，以及 DACL/control/label 恢复和 guard 释放前的 durable complete 断言。本地 22 个包、390 项 race 测试、go vet、Windows amd64/arm64 vet、amd64 测试编译及契约/链接检查通过；协调导入及测试观察同步已在 `f121709` 通过 push/PR 双轮完整 Windows 原生 CI，证据见下。源 guard 的生产协调与宿主故障后持续保护仍待接入，Windows 生产 L2 保持 `sandbox.unavailable`。
+原生测试已补充文件与目录的受监督子进程访问、准备错误、缺失 guard、取消、目标冲突、释放重试、顺序与上限、移动后取消、并发启动/关闭等待，以及 DACL/control/label 恢复和 guard 释放前的 durable complete 断言。本地 22 个包、390 项 race 测试、go vet、Windows amd64/arm64 vet、amd64 测试编译及契约/链接检查通过；协调导入及测试观察同步已在 `f121709` 通过 push/PR 双轮完整 Windows 原生 CI，证据见上。源 guard 的生产协调与宿主故障后持续保护仍待接入，Windows 生产 L2 保持 `sandbox.unavailable`。
 
 ## 独立 guard keeper（宿主崩溃后保持目录绑定）
 

@@ -66,7 +66,7 @@ nav.toc{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;margin-bottom:8p
 <header>
   <div class="meta">xmesh 设计文档 · 2026-11-01 · 2026-12-14 状态核对</div>
   <h1>把 agent-browser 与 agent-desktop 接入 xmesh</h1>
-  <p style="background:var(--warn-soft);color:var(--ink);border-left:4px solid var(--warn);padding:10px 14px;margin:12px 0;"><b>状态：已部分实现（2026-12-14 核对）。</b>P0、P1 已有验证记录（<code>docs/validation/2026-11-01-agent-browser-desktop-p0.md</code>、<code>docs/validation/2026-11-01-agent-browser.md</code>）。P2 已落地：<code>internal/computer/adengine/</code>，引擎可切换，默认仍为 <code>native</code>（见 <code>docs/contracts/computer.md</code>）。P3（macOS 默认切换）与 P4（Windows / Linux 切换并删除 <code>computer-native</code>）未落地，无在飞 issue，<b>搁置</b>。本文保留为提案记录，行为以契约与代码为准。</p>
+  <p style="background:var(--warn-soft);color:var(--ink);border-left:4px solid var(--warn);padding:10px 14px;margin:12px 0;"><b>状态：已部分实现（2026-12-14 核对）。</b>P0、P1 已有验证记录（<code>docs/validation/2026-11-01-agent-browser-desktop-p0.md</code>、<code>docs/validation/2026-11-01-agent-browser.md</code>）。P2 已落地：<code>internal/computer/adengine/</code>，引擎可切换，默认仍为 <code>native</code>（见 <code>docs/contracts/computer.md</code>）。P3（macOS 默认切换）与 P4（Windows / Linux 切换并删除 <code>computer-native</code>）未落地，由 #288 跟进。本文保留为提案记录，行为以契约与代码为准。</p>
   <nav class="toc" aria-label="目录">
     <a href="#s1">1 结论</a><a href="#s2">2 两个项目</a><a href="#s3">3 xmesh 现状</a><a href="#s4">4 浏览器方案</a><a href="#s5">5 桌面替换</a><a href="#s6">6 安全</a><a href="#s7">7 分期</a><a href="#s7b">P0 结果</a><a href="#s8">8 风险与待确认</a>
   </nav>
