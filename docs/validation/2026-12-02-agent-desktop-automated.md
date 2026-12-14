@@ -66,6 +66,6 @@ linux-x64 与 win32-x64 上，1.0.2 的动作验收由 CI 自动完成，结果�
 - 横向 `delta_x` 未测。
 - Wayland 下未测。
 - `dy=+15` 后的滚动数值在运行之间不稳定，原因未查。方向在所有运行中一致。
-- 智能体可见的工具描述仍写「正值向右或向下」：`internal/role/agent/computer.go:161`，`internal/computer/agentdesktop.go:615` 的注释也一样。这与本记录的测量不一致。本次只改了契约，没有改代码，另开 #246 跟踪。
+- 智能体可见的工具描述仍写「正值向右或向下」：`internal/role/agent/computer.go:161`，`internal/computer/agentdesktop.go:615` 的注释也一样。这与本记录的测量不一致。本次只改了契约，没有改代码，另开 #246 跟踪。**2026-12-14 更正**：#246 已关闭；代码中已不再有「正值向右或向下」的描述。`internal/role/agent/computer.go:161` 的 `delta_y` 现为 "Positive moves the view up toward the start of the content; negative moves it down."；`internal/computer/agentdesktop.go:615` 现为 `}`。以上为 2026-12-02 当时的记录，未改写。
 - macOS 的滚轮方向：见 `docs/validation/2026-11-09-agent-desktop-1.2.0.md`，未在无反向滚动插件的 Mac 上测。
 - 固定版本仍为 1.0.2。升级固定版本需要另外的 PR。
