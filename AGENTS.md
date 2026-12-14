@@ -73,11 +73,11 @@
 
 看板按「状态」字段分列，对应上面的六个状态。本仓库的 issue 和 PR 都应进入看板，合并或关闭后自动进入「完成」。
 
-看板属于用户账号，创建、自动化和收录需要用户操作。设置步骤与 2026-12-14 的核对结果如下（经 GraphQL 核对；`gh project` 无法读取该用户看板）：
+看板属于用户账号，创建、自动化和收录需要用户操作。设置步骤与 2026-12-15 的核对结果如下（经 GraphQL 核对；`gh project` 无法读取该用户看板）：
 
 1. 已完成：看板已创建，「Status」单选字段的选项为待办、进行中、待评审、等用户、阻塞、完成。
-2. 部分完成：*Auto-add to project* 已开启，但其筛选条件未验证（应为 `repo:tzf1003/xmesh is:issue,pr`）。*Item closed* 与 *Pull request merged* 核对时未开启，需用户在看板的 Settings → Workflows 中开启，目标状态都设为「完成」。
-3. 部分完成：核对时仓库内的 issue 已全部在看板中。PR 是否被自动收录未验证；第一段要求 PR 也进入看板，未被收录的 PR 需补入。
+2. 部分完成：*Auto-add to project* 已开启，但其筛选条件无法经 GraphQL 读取（本节要求的筛选条件为 `repo:tzf1003/xmesh is:issue,pr`，需用户核对）。*Item closed* 与 *Pull request merged* 均未开启（workflows 的 enabled 为 false），需用户在看板的 Settings → Workflows 中开启，目标状态都设为「完成」。
+3. 部分完成：仓库内的 issue 与看板中的 xmesh issue 编号逐一一致。看板中的 PR 只有 #286：它的 item 创建于 2026-12-14 09:24Z，创建者为用户账号，而该 PR 开启于 08:47Z；已观察到的 issue item（#283、#285）创建者为 github-project-automation。因此未观察到 Auto-add 收录 PR，已合并的 #289 也未被收录；Auto-add 对 PR 是否生效未验证，需用户核对筛选条件后，把未收录的 PR 补入看板。
 4. 已完成：看板链接已补到本文件末尾。
 
 ## 8. 编码与验证的约定
