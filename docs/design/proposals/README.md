@@ -15,9 +15,3 @@
 | 文档 | 内容 |
 | --- | --- |
 | [cloud-to-mac-auth-chain.md](notes/cloud-to-mac-auth-chain.md) | 云端 Claude → ingress → Mac 的鉴权四道关卡梳理，每条标「代码确认」或「推断」 |
-
-## 参考与原型
-
-| 路径 | 内容 |
-| --- | --- |
-| [mac-background-session/probe.swift](mac-background-session/probe.swift) | macOS 后台会话输入探针原型（实验代码，不参与构建） |

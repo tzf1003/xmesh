@@ -2,7 +2,7 @@
 
 本文档库是 XmeSh 的方案说明，以及实现与测试必须遵守的约束和契约。方案正文按主题拆开；约束回答「什么必须始终成立」；契约回答「跨边界的请求、响应、错误和副作用长什么样」。
 
-日期：2026-12-07。原文里用嵌入图表达的三张图，在本库中改写成图示：架构见 [整体架构](design/02-architecture.md)，PTY 状态机见 [并发](design/06-concurrency.md)，路线图见 [落地路线](design/10-roadmap.md)。这些图是 Mermaid 源码，GitHub 会渲染；其他 Markdown 阅读器可能只显示代码块。
+日期：2026-12-14。原文里用嵌入图表达的三张图，在本库中改写成图示：架构见 [整体架构](design/02-architecture.md)，PTY 状态机见 [并发](design/06-concurrency.md)，路线图见 [落地路线](design/10-roadmap.md)。这些图是 Mermaid 源码，GitHub 会渲染；其他 Markdown 阅读器可能只显示代码块。
 
 ## 规范用语
 
@@ -101,6 +101,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [运行手册](operations.md) | 设备网络、Cloudflare Tunnel、L2 沙箱、本机控制通道、tailnet 管理等运维步骤 |
+| [实现记录](implementation-status.md) | 代码与验证的落地状态；规范行为仍以契约和符合性矩阵为准 |
 | [安装指引（agent）](agent/README.md) | 面向 agent 的安装、配置、恢复与排错指引 |
 | [验收与实测记录](validation/) | 各阶段的验收记录与真机运行清单（按日期命名的为过程记录） |
 | [维护与发布](maintainers/macos-release.md) | macOS 本地打包与发布步骤 |
