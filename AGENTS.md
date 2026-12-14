@@ -77,8 +77,9 @@
 
 1. 「Status」单选字段的选项为待办、进行中、待评审、等用户、阻塞、完成。
 2. *Auto-add to project* 的筛选条件应为 `repo:tzf1003/xmesh is:issue,pr`（设置位置：看板的 Settings → Workflows）。
-3. *Item closed* 与 *Pull request merged* 两项自动化的目标状态为「完成」。当前是否开启，见 [HANDOFF.md](HANDOFF.md)。
-4. 看板链接见本文件末尾。
+3. 启用 Auto-add 之前已存在的 issue 和 PR，Auto-add 不保证回填，需在看板的 *Add item* 里用同一条筛选条件手动加入。
+4. *Item closed* 与 *Pull request merged* 两项自动化的目标状态为「完成」。当前是否开启，见 [HANDOFF.md](HANDOFF.md)。
+5. 看板链接见本文件末尾。
 
 ## 8. 编码与验证的约定
 
