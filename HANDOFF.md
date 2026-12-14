@@ -11,7 +11,8 @@
 | #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 标签不一致，未改名，待协调者确认） | 等用户 | 等用户在 Windows 真机上验收 |
 | #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | 未记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
 | #283 文档审计 2026-12-14 | claude | `claude/docs-audit-2026-12-14`，草稿 PR #284 | 待评审 | 等协调者指定交叉评审人；Codex 对当前 head 的结论；全量 CI 通过后再转 Ready，不合并 |
-| #288 agent-desktop P3（macOS 默认切到 agent-desktop） | claude | `claude/agent-desktop-p3`，草稿 PR（Refs #288） | 进行中 | CI 全绿后转 Ready；P4（删除 computer-native/）等业主决定，见 PR 描述 |
+| #288 agent-desktop P3（macOS 默认切到 agent-desktop） | claude | `claude/agent-desktop-p3`，草稿 PR #290（Refs #288） | 待评审 | CI 全绿后转 Ready；交叉评审人待协调者指定；Codex 对当前 head 的结论；P4（删除 computer-native/）等业主决定，见 PR 描述 |
+| #287 coexist_ci.py 的 HOME=/tmp 改为 ~/.cache 下目录 | claude | `claude/coexist-home-cache`，草稿 PR（Closes #287） | 待评审 | 本地两种模式 PASS 且运行目录已清理；等全量 CI（`gh workflow run CI --ref claude/coexist-home-cache`）后转 Ready；交叉评审人待协调者指定；Codex 对当前 head 的结论 |
 
 #205 的分支未记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；已合并的 PR #36（分支 `claude/control-cli-pair-pats-ingress-rsmy4e`）与 #205 的关系未核对。
 
