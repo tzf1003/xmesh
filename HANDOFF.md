@@ -8,13 +8,19 @@
 
 | issue | 执行方 | 分支 | 状态 | 卡在哪 / 下一步 |
 | --- | --- | --- | --- | --- |
-| #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 不一致，待业主决定，见 PR #286） | 等用户 | 等用户在 Windows 真机上验收 |
+| #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 不一致，业主已接受，见 PR #286） | 等用户 | 等用户在 Windows 真机上验收 |
 | #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | `antigravity/control-pair-pat-ingress-client`（远端已不存在，内容已在 master） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
 | #285 文档审计 2026-12-14 跟进（#284 正文「需要协调者判断」9 项） | claude | `claude/285-docs-audit-followup`，PR #286（已转 Ready） | 待评审 | 等协调者派交叉评审；结论以 PR #286 当前 head 为准；不合并 |
+| #288 agent-desktop P3/P4：默认切到 adengine 并删除 computer-native | claude | `claude/agent-desktop-p3`，PR #290（Refs #288，非草稿） | 待评审 | 等另一会话交叉评审 PR #290 |
+| #291 `Test_Gate2_TwoMCPClients` 在 macOS 偶发 unknown tool `ida_echo` | claude | 未核实（远端无名称含 291 的分支） | 进行中 | 偶发失败原因未查明；记录于 PR #290（head `2f906b2`）的 CI run 49312604671 第 1 次尝试（见 #291 正文） |
+
+## 业主决定与看板状态
+
+- 业主决定暂不开启看板自动化：*Item closed* 与 *Pull request merged* 保持未开启（目标「完成」）。核对（2026-12-15，GraphQL）：*Auto-add to project* 已开启，但筛选条件无法读取；看板中仅 PR #286，其 item 创建者为用户账号；#289 未入板；Auto-add 对 PR 是否生效未验证。已关闭的 item（如 #283）「状态」为空。设置步骤见 [AGENTS.md](AGENTS.md) 第 7 节。
+- #207 分支前缀 `antigravity/` 与 `执行/claude` 不一致：业主已接受，分支不改名。
 
 ## 需要用户做的事
 
-- 看板 https://github.com/users/tzf1003/projects/1 的自动化需用户处理（2026-12-15 经 GraphQL 核对）：*Item closed* 与 *Pull request merged* 未开启，已关闭的 issue 不会自动变为「完成」；*Auto-add to project* 已开启，但筛选条件未能读取；看板中唯一的 PR 是 #286，其 item 的创建者为用户账号（非 github-project-automation），Auto-add 对 PR 是否生效未验证。设置步骤见 [AGENTS.md](AGENTS.md) 第 7 节。
 - #218 等用户：Windows 代码签名与 Apple 开发者证书。
 - `发版前冒烟` 标签仍 open 的 issue 只有 #205，需要用户在真机上执行；真机结果不得在 PR 中声称已通过。
 
