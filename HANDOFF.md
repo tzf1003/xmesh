@@ -10,6 +10,7 @@
 | --- | --- | --- | --- | --- |
 | #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在）。分支名由来：2026-11-29 由 Antigravity 会话创建（#207 评论）；该会话额度耗尽后，Claude 会话按协调者指示沿用此分支接手 PR #237，未另开新分支。前缀与 `执行/claude` 标签不一致，未改分支 | 等用户 | 等用户在 Windows 真机上验收 |
 | #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | `antigravity/control-pair-pat-ingress-client`，远端已不存在；内容已由 PR #234 合入 master（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
+| #285 文档审计 2026-12-14 跟进（#284 正文「需要协调者判断」9 项） | claude | `claude/285-docs-audit-followup`，草稿 PR #286 | 待评审 | 等协调者指定交叉评审人；Codex 对当前 head 的结论；全量 CI 通过后再转 Ready，不合并 |
 
 #205 的分支：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在（2026-12-14 `git ls-remote` 核对）。其内容由 PR #234（feat(control,ui): complete LAN pairing/mDNS, ingress, and restart status tests，2026-11-29 合并，merge commit `78f0dd3`）合入 master。已合并的 PR #36（CLI 子命令 pair、pats、ingress，分支 `claude/control-cli-pair-pats-ingress-rsmy4e`，merge commit `4f95718`）与 PR #234 没有共同文件，是两组独立改动。#36 的远端分支仍在，其提交补丁已在 master（`git cherry` 核对），未删除。
 
