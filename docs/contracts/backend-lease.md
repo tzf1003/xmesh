@@ -11,7 +11,7 @@ Agent 把后端的每个工具暴露为 `<backend>_<tool>`（超过 48 字符时
 3. `exclusive`：按 [CTR-BE-02](#ctr-be-02) 校验 token。失败则不向后端发送任何请求。
 4. `per-caller`：选择该 `caller_id` 的进程，没有则拉起。
 5. 经 [CTR-MUX-01](mcpmux.md#ctr-mux-01) 把请求送入该后端的 actor。
-6. 后端的成功或工具错误原样返回。Agent 不包裹后端自己的 `isError` 正文，除非传输失败。后端以 JSON-RPC 错误应答（例如工具名不存在）时连接仍然存活：Agent 返回 `not_found`，带 `resource`（`backend:<名>`）、`tool` 与 `reason`（后端的错误信息），不标记后端崩溃，也不撤销 exclusive 租约。HTTP 层的拒绝（错误状态码，或连接失败）不是后端的 JSON-RPC 应答，按传输失败处理：返回 `backend_unavailable`，标记后端崩溃，撤销 exclusive 租约。
+6. 后端的成功或工具错误原样返回。Agent 不包裹后端自己的 `isError` 正文，除非传输失败。后端以 JSON-RPC 错误应答（例如工具名不存在）时连接仍然存活：Agent 返回 `not_found`，带 `resource`（`backend:<名>`）、`tool` 与 `reason`（后端的错误信息），不标记后端崩溃，也不撤销 exclusive 租约。HTTP 层的拒绝由 go-sdk 按下面的规则分类（依赖 SDK 默认行为，即未设置 `MCPGODEBUG=noprotocolerrorbody=1`）：SDK 的瞬时状态码 429、500、502、503、504 与连接失败，不论响应体是什么，都是传输失败；其余错误状态码（如 400、401、403、404）若响应体是 JSON-RPC 错误对象，是后端的应答，按上文 JSON-RPC 应答的规则处理；响应体不是 JSON-RPC 错误对象的（包括带会话 ID 的 404），是传输失败。传输失败时返回 `backend_unavailable`，标记后端崩溃，撤销 exclusive 租约。
 
 ### 启动
 

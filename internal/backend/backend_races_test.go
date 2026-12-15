@@ -134,7 +134,8 @@ func Test_CTRBE02_GrantIsRevokedWhenBackendCrashesBeforeSync(t *testing.T) {
 		default:
 		}
 	})
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	out, e := m.Control(ctx, "n/a", "backend_acquire", raw(map[string]any{"name": "ida", "ttl": "5m"}))
 	if e != nil {
 		t.Fatal(e)
@@ -142,7 +143,8 @@ func Test_CTRBE02_GrantIsRevokedWhenBackendCrashesBeforeSync(t *testing.T) {
 	granted := out.(lease.Lease)
 	// The backend's connection dies after the grant and before the caller's catalogue sync. The
 	// supervisor invalidates the exclusive lease before it announces the crash, and nothing grants
-	// again here, so waiting for the invalidation is deterministic and needs no timer.
+	// again here, so the wait is driven by that announcement. The 30s bound only turns a missing
+	// invalidation into a failure instead of a hang.
 	a := m.actorOf("ida")
 	a.mu.Lock()
 	bridge := a.bridge

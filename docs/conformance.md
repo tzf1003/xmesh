@@ -63,7 +63,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-CONC-02 CON-CONC-06 CON-CONC-07 CON-CONC-08 CON-CONC-11 CON-CONC-12 | 身份、actor 串行、token、重启清空、断线 Orphan、id 重映射 |
 | CON-IMPL-02 | 映射测试不依赖真实后端二进制与 tsnet |
 | INV-01 INV-04 | 一个持有者；剥离 token |
-| CTR-BE-01 CTR-BE-02 CTR-LEASE-01 | 两个客户端同时调 exclusive 工具，无租约方得到 `resource_busy`；后端刚重启、目录通知未到时，调用先重读设备目录，不因未知后端被拒；协议错误（如工具名不存在）得到 `not_found` 且保留后端与租约；HTTP 层拒绝（错误状态码、连接失败）按传输失败处理，撤销 exclusive 租约；授予后目录同步前后端崩溃则撤销授予，确认失败不返回成功；重启后旧连接的过期目录不覆盖新连接（`Test_BackendToolCallRefreshesCatalogueBeforeRefusing`、`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope`、`Test_CTRBE01_ProtocolErrorKeepsLeaseAndBackend`、`Test_CTRBE02_GrantIsRevokedWhenBackendCrashesBeforeSync`、`Test_CTRBE02_ConfirmKeepsGrantWhileBackendRuns`、`Test_CTRBE02_StaleListingCannotReplaceRestartedCatalogue`、`Test_CTRBE02_ConfirmRefusesMissingConnection`、`Test_CTRBE02_ConfirmRefusesReplacedConnection`、`Test_CTRBE01_HTTPRejectionRevokesExclusiveLease`、`Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync`、`Test_CTRBE01_TransportRejectionIsNotAnAnswer`、`Test_CTRBE01_PeerJSONRPCErrorOverHTTPIsAnAnswer`、`Test_CTRBE01_FailedCallRecordsCrashBeforeReturning`、`Test_CTRBE01_StaleBridgeFailureKeepsCurrentLease`） |
+| CTR-BE-01 CTR-BE-02 CTR-LEASE-01 | 两个客户端同时调 exclusive 工具，无租约方得到 `resource_busy`；后端刚重启、目录通知未到时，调用先重读设备目录，不因未知后端被拒；协议错误（如工具名不存在）得到 `not_found` 且保留后端与租约；HTTP 层拒绝按 SDK 分类：429、500、502、503、504 与连接失败为传输失败（不论响应体），其余错误状态码的响应体若是 JSON-RPC 错误对象（如 400、401、403、404）为应答，否则为传输失败；传输失败撤销 exclusive 租约；授予后目录同步前后端崩溃则撤销授予，确认失败不返回成功；重启后旧连接的过期目录不覆盖新连接（`Test_BackendToolCallRefreshesCatalogueBeforeRefusing`、`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope`、`Test_CTRBE01_ProtocolErrorKeepsLeaseAndBackend`、`Test_CTRBE02_GrantIsRevokedWhenBackendCrashesBeforeSync`、`Test_CTRBE02_ConfirmKeepsGrantWhileBackendRuns`、`Test_CTRBE02_StaleListingCannotReplaceRestartedCatalogue`、`Test_CTRBE02_ConfirmRefusesMissingConnection`、`Test_CTRBE02_ConfirmRefusesReplacedConnection`、`Test_CTRBE01_HTTPRejectionRevokesExclusiveLease`、`Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync`、`Test_CTRBE01_TransportRejectionIsNotAnAnswer`、`Test_CTRBE01_PeerJSONRPCErrorOverHTTPIsAnAnswer`、`Test_CTRBE01_FailedCallRecordsCrashBeforeReturning`、`Test_CTRBE01_StaleBridgeFailureKeepsCurrentLease`） |
 | CTR-MUX-01 CTR-MUX-02 CTR-MUX-03 CTR-MUX-04 | 相同上游 id 不串线；进度不广播；无持有者拒绝 sampling；崩溃后旧 token 失效且两端都收到 `backend_unavailable` |
 | RUL-03 RUL-06 | acquire 不自动续期；renew 与 release 的参数名也是 `_lease_token` |
 
@@ -78,7 +78,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-NET-08 | 配置 `relay` 时模式校验失败，进程不启动 |
 | CON-SEC-01 CON-SEC-03 | 缺 WhoIs 即拒绝；未配置的 tag 默认拒绝 |
 | INV-09 | 节点断开后不再路由，不改派 |
-| CTR-GW-04 | 发现与 30 秒能力缓存；连接一断立即停路由 |
+| CTR-GW-04 | 发现与 30 秒能力缓存；连接一断立即停路由；HTTP 层拒绝（503）同样断开设备连接（`Test_CTRGW04_TransportRejectionDropsDevice`） |
 | CTR-AUTHZ-01 | 入口 scope 通过后，Agent 仍可按 `tag:ingress` 拒绝后端 |
 
 官方 Tailscale 与 Headscale 各跑通一次三台设备。至少一台路径是 DERP 而不是直接打洞，用控制面的连接状态确认，而不是只看 ping 成功。

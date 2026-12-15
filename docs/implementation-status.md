@@ -486,6 +486,6 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 ## 2026-12-16 后端授予、目录刷新与失败分支修复（#295、#296、#297）
 
 - **问题**：`backend_acquire` 授予租约后、目录同步前后端崩溃，调用方可拿到已失效的租约与空目录（#295，CTR-BE-02）；刷新与后端重启竞争时，旧连接的目录覆盖新连接（#296）；JSON-RPC 协议错误被当作传输失败，误标 exclusive 后端 `crashed` 并丢失租约（#297）。
-- **实现**：授予后先读取运行中的连接（`Manager.Connection`，只读，不拉起后端），同步调用方目录后由 `Manager.Confirm` 确认同一连接仍在运行且租约未失效；连接缺失或已被替换时撤销授予并返回 `backend_unavailable`，租约 token 已失效时返回 `resource_busy`（`reason: token_stale`）。`actor.refresh` 写目录前校验 `a.bridge == b`。`mcpmux.ProtocolError` 只把 peer 的 JSON-RPC 应答视为应答（返回 `not_found`，保留后端与租约）；SDK 的传输拒绝哨兵（code -32005，message `rejected by transport`，覆盖 HTTP 502、503、504、429 与连接失败）按传输失败处理：标记 `crashed`、撤销 exclusive 租约、返回 `backend_unavailable`。
+- **实现**：授予后先读取运行中的连接（`Manager.Connection`，只读，不拉起后端），同步调用方目录后由 `Manager.Confirm` 确认同一连接仍在运行且租约未失效；连接缺失或已被替换时撤销授予并返回 `backend_unavailable`，租约 token 已失效时返回 `resource_busy`（`reason: token_stale`）。`actor.refresh` 写目录前校验 `a.bridge == b`。`mcpmux.ProtocolError` 只把 peer 的 JSON-RPC 应答视为应答（返回 `not_found`，保留后端与租约）；SDK 的传输拒绝哨兵（code -32005，message `rejected by transport`，覆盖 HTTP 429、500、502、503、504 的任何响应与连接失败）按传输失败处理：标记 `crashed`、撤销 exclusive 租约、返回 `backend_unavailable`；其余错误状态码（如 400、401、403、404）若响应体是 JSON-RPC 错误对象，与 peer 应答同样处理。
 - **契约**：后端拒绝调用时的 `not_found` 携带 `resource`、`tool`、`reason`，不带 `name`，见 [errors.md](contracts/errors.md) 与 `contracts/schemas/error.schema.json`。
-- **测试**：全部新增用例列在 [conformance.md](conformance.md) 的 CTR-BE-01/02 行中；Agent 级回归 `Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync` 使用真实后端崩溃，不直接失效租约。
+- **测试**：全部新增用例列在 [conformance.md](conformance.md) 的 CTR-BE-01/02 行中，网关的传输拒绝用例在 CTR-GW-04 行中；Agent 级回归 `Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync` 使用真实后端崩溃，不直接失效租约。

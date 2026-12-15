@@ -10,6 +10,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/mesh"
 	"github.com/tzf1003/xmesh/internal/role/agent"
 	"github.com/tzf1003/xmesh/internal/toolerr"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -40,15 +42,21 @@ func (s *scripted) tool(name string, schema map[string]any, handler func(context
 
 func (s *scripted) gateway(t *testing.T, o Options) (*Gateway, *mcp.ClientSession) {
 	t.Helper()
-	o.NodeName = "test-node"
-	o.LocalPeer = mesh.Peer{Name: "test-node", ID: "device"}
-	o.Dial = func(ctx context.Context, _ mesh.Peer, _ Principal, opts mcpmux.Options) (*mcpmux.Bridge, error) {
+	return gatewayDialing(t, o, func(ctx context.Context, _ mesh.Peer, _ Principal, opts mcpmux.Options) (*mcpmux.Bridge, error) {
 		one, two := mcp.NewInMemoryTransports()
 		if _, e := s.server.Connect(ctx, one, nil); e != nil {
 			return nil, e
 		}
 		return mcpmux.Connect(ctx, two, opts)
-	}
+	})
+}
+
+// gatewayDialing starts a Gateway whose local device is reached through dial, and connects a client to its HTTP endpoint.
+func gatewayDialing(t *testing.T, o Options, dial Dial) (*Gateway, *mcp.ClientSession) {
+	t.Helper()
+	o.NodeName = "test-node"
+	o.LocalPeer = mesh.Peer{Name: "test-node", ID: "device"}
+	o.Dial = dial
 	g := New(o)
 	t.Cleanup(g.Close)
 	server := httptest.NewServer(g.HTTP(func(*http.Request) (Principal, error) {
@@ -448,5 +456,39 @@ func Test_CTRGW01_ProtocolErrorKeepsDeviceConnected(t *testing.T) {
 	}
 	if o = call(t, client, "local/ida.fine", map[string]any{}); o.IsError {
 		t.Fatal("device unusable after one failed call", object(t, o))
+	}
+}
+
+// conformance: CTR-GW-04
+func Test_CTRGW04_TransportRejectionDropsDevice(t *testing.T) {
+	device := newScripted()
+	device.tool("ida.fine", map[string]any{"type": "object"}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return agent.Result(map[string]any{"ok": true}, nil), nil
+	})
+	// refuse makes the device's HTTP endpoint answer ida.fine calls with 503, which the SDK reports as a transport refusal.
+	var refuse atomic.Bool
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return device.server }, nil)
+	deviceHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		if refuse.Load() && strings.Contains(string(body), `"name":"ida.fine"`) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(deviceHTTP.Close)
+	dial := func(ctx context.Context, _ mesh.Peer, _ Principal, opts mcpmux.Options) (*mcpmux.Bridge, error) {
+		transport := &mcp.StreamableClientTransport{Endpoint: deviceHTTP.URL, MaxRetries: -1, DisableStandaloneSSE: true}
+		return mcpmux.Connect(ctx, transport, opts)
+	}
+	_, client := gatewayDialing(t, Options{}, dial)
+	if o := call(t, client, "local/ida.fine", map[string]any{}); o.IsError {
+		t.Fatal("device unusable before the refusal", object(t, o))
+	}
+	refuse.Store(true)
+	o := call(t, client, "local/ida.fine", map[string]any{})
+	if !o.IsError || object(t, o)["error"] != "not_found" || object(t, o)["message"] != "设备连接已断开" {
+		t.Fatal("a transport refusal did not drop the device connection", object(t, o))
 	}
 }

@@ -121,6 +121,8 @@ Agent 上不存在这个工具。若客户端直连 Agent 并调用它，得到 
 
 一旦到某节点的 MCP 客户端断开，立即停止路由，不等待 30 秒缓存。这满足 [INV-09](../constraints/invariants.md#inv-09)。
 
+设备的下游连接因传输失败断开（HTTP 层拒绝，或连接失败）时，调用返回 `not_found`，消息为「设备连接已断开」，该连接标记为断开，随后目录刷新会重新拨号。设备返回的 JSON-RPC 应答（如工具名不存在）不断开连接。
+
 ## CTR-GW-05
 
 控制面下线不是云端 MCP 工具。它是 tailnet 内的控制消息：每台 Agent 在设备网络监听上提供 `POST /control/drain`，请求体为下表的 JSON。端点只接受可信身份带 `tag:admin` 的调用（认证失败 401，缺少 tag 403），请求体最大 4096 字节，字段无效返回 400（`invalid_args`），`scope=device` 而 `device` 不是本节点名返回 404；成功返回 `{"ok": true}`。`--local` 开发模式不提供该端点。最小载荷：
