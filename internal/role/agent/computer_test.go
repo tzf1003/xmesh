@@ -319,6 +319,59 @@ func TestComputerMCPImagesOwnershipAndHotDisable(t *testing.T) {
 	}
 }
 
+// #299: a snapshot read while computer was disabled, and applied only after the re-enable, must not revoke the session
+// the re-enable allowed. The late apply runs on its own goroutine, released right after the re-enable, so it races the
+// open. Before the fix, the late disable either refuses the open or revokes the session, whichever runs first.
+func TestComputerStaleDisabledSnapshotCannotRevokeReenabledSession(t *testing.T) {
+	path, store := configuration(t)
+	setComputerEnabled(t, path, true)
+	a, e := New(store, WithComputerProvider(&desktopFixture{}))
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(a.Close)
+	// The caller is not a live MCP caller here, so tag authorization is not under test; the lifecycle is.
+	a.Computer.SetAuthorization(func(string, string) bool { return true })
+	setComputerEnabled(t, path, false)
+	stale := store.Get().Agent.Computer
+	setComputerEnabled(t, path, true)
+	a.Computer.Configure(store.Get().Agent.Computer)
+	gate, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		<-gate
+		a.Computer.Configure(stale)
+	}()
+	close(gate)
+	_, openErr := a.Computer.Open(context.Background(), "tag:peer", computer.OpenRequest{Mode: "control"})
+	<-done
+	if openErr != nil {
+		t.Fatalf("re-enabled computer refused the open after a stale disable: %v", openErr)
+	}
+	if n := len(a.Computer.Sessions("")); n != 1 {
+		t.Fatalf("stale disabled snapshot left %d sessions, want the re-enabled one", n)
+	}
+}
+
+func setComputerEnabled(t *testing.T, path string, enabled bool) {
+	t.Helper()
+	b, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var doc map[string]any
+	if e := json.Unmarshal(b, &doc); e != nil {
+		t.Fatal(e)
+	}
+	doc["agent"].(map[string]any)["computer"] = map[string]any{"enabled": enabled}
+	if b, e = json.Marshal(doc); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(path, b, 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestComputerObserverTagCannotReserveControl(t *testing.T) {
 	path, store := configuration(t)
 	b, _ := os.ReadFile(path)
