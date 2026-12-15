@@ -64,7 +64,8 @@ func (a *Agent) toolAllowed(cfg *config.Config, caller identity.Caller, name str
 	if _, builtin := builtinSpecs()[norm]; builtin {
 		// The delegate tools stay registered while the switch is off, so a call is refused with delegate.disabled.
 		// They are hidden from tools/list until the switch is on.
-		return Allowed(cfg, caller, norm, "") && (prefix != "delegate" || cfg.Agent.Delegate.Enabled)
+		// A built-in that the configuration switches off is hidden at once, not at the next supervise tick.
+		return builtinRefusal(cfg, norm) == nil && Allowed(cfg, caller, norm, "") && (prefix != "delegate" || cfg.Agent.Delegate.Enabled)
 	}
 	return Allowed(cfg, caller, name, "") && Allowed(cfg, caller, name, prefix)
 }
