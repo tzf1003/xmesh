@@ -317,15 +317,11 @@ func (a *actor) supervise(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// Invalidate fencing before waking queued calls or announcing the crash.
-		if a.cfg.Policy == "exclusive" {
-			_ = a.manager.leases.Invalidate("backend:" + a.name)
+		// Fence the lease before waking queued calls or announcing the crash. A failed call that already recorded
+		// this crash has announced it, so only a crash recorded here is announced here.
+		if a.crash(bridge) {
+			a.notify()
 		}
-		a.mu.Lock()
-		a.bridge = nil
-		a.state = "crashed"
-		a.mu.Unlock()
-		a.notify()
 		// A stable run starts a new sequence of consecutive restart attempts.
 		if time.Since(started) >= 30*time.Second {
 			attempt = 0
@@ -371,6 +367,23 @@ func (a *actor) refresh() {
 	if changed {
 		a.notify()
 	}
+}
+
+// crash ends the running state of bridge b when b is still the current bridge, and fences the exclusive
+// lease in the same critical section. Control grants leases under this lock, so a grant either precedes
+// the crash, which revokes it, or observes the crash and is refused. It reports whether b was current.
+func (a *actor) crash(b *mcpmux.Bridge) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.bridge != b {
+		return false
+	}
+	if a.cfg.Policy == "exclusive" {
+		_ = a.manager.leases.Invalidate("backend:" + a.name)
+	}
+	a.bridge = nil
+	a.state = "crashed"
+	return true
 }
 
 func (a *actor) setToolsLocked(tools []*mcp.Tool) {
@@ -541,8 +554,10 @@ func (m *Manager) Call(ctx context.Context, caller, name string, raw json.RawMes
 		if ctx.Err() != nil {
 			return nil, toolerr.New("timeout", "后端调用超时", "timeout_ms", 0)
 		}
-		if a.cfg.Policy == "exclusive" {
-			_ = m.leases.Invalidate("backend:" + backend)
+		// A failed call is the first sign of a crash. Record it before the caller learns of it, so that an
+		// acquire issued after this error cannot be granted on the dead bridge.
+		if a.crash(b) {
+			a.notify()
 		}
 		_ = b.Close()
 		return nil, a.unavailable()
@@ -604,13 +619,16 @@ func (m *Manager) Control(ctx context.Context, caller, name string, raw json.Raw
 	case <-ctx.Done():
 		return nil, a.unavailable()
 	}
+	// The state check and the grant share a.mu with crash: a lease is never granted on a bridge that a crash
+	// has already ended, and a crash after the grant revokes it.
 	a.mu.Lock()
-	running := a.state == "running"
-	a.mu.Unlock()
-	if !running {
+	if a.state != "running" {
+		a.mu.Unlock()
 		return nil, a.unavailable()
 	}
-	return m.leases.Acquire(resource, caller, ttl, maxTTL)
+	held, err := m.leases.Acquire(resource, caller, ttl, maxTTL)
+	a.mu.Unlock()
+	return held, err
 }
 func (m *Manager) Tools() []*mcp.Tool {
 	m.mu.Lock()
