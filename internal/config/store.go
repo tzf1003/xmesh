@@ -102,6 +102,9 @@ type Store struct {
 	path    string
 	startup *Config
 	current *Config
+	// generation counts the files adopted so far. Each adopted configuration carries its value in
+	// Agent.Computer.Generation, so a computer snapshot read before a later adoption is recognizably older.
+	generation uint64
 	// digest is the file the generation in effect corresponds to. While a restart is pending
 	// it stays at the last file that needed none, so Digest differs from the file on disk.
 	digest [32]byte
@@ -274,6 +277,8 @@ func (s *Store) load(b []byte, e error) (*Config, bool) {
 	c.Audit = s.startup.Audit
 	c.Agent.Policy.WindowsAppContainer = s.startup.Agent.Policy.WindowsAppContainer
 	c.Agent.Computer.Endpoint = s.startup.Agent.Computer.Endpoint
+	s.generation++
+	c.Agent.Computer.Generation = s.generation
 	s.current = c
 	s.seen = digest
 	if len(s.restart) == 0 {

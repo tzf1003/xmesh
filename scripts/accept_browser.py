@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-environment acceptance for the agent-browser backend (docs/validation/agent-browser.md).
+"""Real-environment acceptance for the agent-browser backend (docs/validation/2026-11-01-agent-browser.md).
 
 Starts a local xmesh node whose `browser` backend runs packages/agent-browser through the
 Gateway, serves a small fixture page on 127.0.0.1, and checks, with two separate callers:
@@ -13,8 +13,8 @@ Gateway, serves a small fixture page on 127.0.0.1, and checks, with two separate
 
 Needs Node.js 20+, a Chrome that agent-browser can launch, and the package installed:
 
-    node packages/agent-browser/install.mjs --prefix /tmp/xmesh-browser
-    python3 scripts/accept_browser.py --binary ./xmesh --prefix /tmp/xmesh-browser
+    node packages/agent-browser/install.mjs --prefix "$HOME/.cache/xmesh-browser"
+    python3 scripts/accept_browser.py --binary ./xmesh --prefix "$HOME/.cache/xmesh-browser"
 """
 
 # conformance: CON-TOOL-10 CON-TOOL-12

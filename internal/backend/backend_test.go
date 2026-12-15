@@ -28,6 +28,14 @@ func TestBackendProcess(t *testing.T) {
 	if !helper {
 		return
 	}
+	// --xmesh-refuse-start=<path> makes every start exit while <path> exists, so a test can keep a backend crashed.
+	for _, arg := range os.Args {
+		if marker, ok := strings.CutPrefix(arg, "--xmesh-refuse-start="); ok {
+			if _, e := os.Stat(marker); e == nil {
+				os.Exit(3)
+			}
+		}
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "mock-ida", Version: "1"}, nil)
 	acceptedSession := "<uninitialized>"
 	for _, name := range []string{"echo", "crash", "slow", "env", "run", "result"} {
@@ -98,7 +106,7 @@ func TestBackendAsyncExecutionPollKeepsCallerTransport(t *testing.T) {
 	}
 	t.Fatal("async task result not read from accepting backend", active)
 }
-func fixture(t *testing.T, policy string) (*Manager, *lease.Manager) {
+func fixture(t *testing.T, policy string, extra ...string) (*Manager, *lease.Manager) {
 	t.Helper()
 	root := t.TempDir()
 	root, _ = filepath.EvalSymlinks(root)
@@ -111,7 +119,7 @@ func fixture(t *testing.T, policy string) (*Manager, *lease.Manager) {
 	c := &config.Config{}
 	c.Agent.DefaultCWD = root
 	c.Agent.CWDPolicy = cwd.Policy{Allow: []string{root}}
-	c.Agent.Backends = map[string]config.Backend{"ida": {Transport: "stdio", Command: []string{bin, "-test.run=TestBackendProcess", "--", "--xmesh-backend-helper"}, Policy: policy, IdleTimeout: "30m"}}
+	c.Agent.Backends = map[string]config.Backend{"ida": {Transport: "stdio", Command: append([]string{bin, "-test.run=TestBackendProcess", "--", "--xmesh-backend-helper"}, extra...), Policy: policy, IdleTimeout: "30m"}}
 	m := New(c, leases, nil, nil)
 	t.Cleanup(m.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

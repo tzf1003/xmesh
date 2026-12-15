@@ -2,30 +2,32 @@
 
 规则见 [AGENTS.md](AGENTS.md)。本文件只记录**正在进行**的工作，结束后删掉对应行。与 issue 冲突时以 issue 为准。
 
-快照时间：2026-12-14，基线 `master` 在 `d82d024`（#282）。
+快照时间：2026-12-16，基线 `master` 在 `9f64661`。
 
 ## 在飞
 
 | issue | 执行方 | 分支 | 状态 | 卡在哪 / 下一步 |
 | --- | --- | --- | --- | --- |
-| #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 标签不一致，未改名，待协调者确认） | 等用户 | 等用户在 Windows 真机上验收 |
-| #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | 未记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
-| #283 文档审计 2026-12-14 | claude | `claude/docs-audit-2026-12-14`，草稿 PR #284 | 待评审 | 等协调者指定交叉评审人；Codex 对当前 head 的结论；全量 CI 通过后再转 Ready，不合并 |
-| #288 agent-desktop P3（macOS 默认切到 agent-desktop） | claude | `claude/agent-desktop-p3`，PR #290（Refs #288） | 待评审 | 交叉评审人待协调者指定；P4（删除 computer-native/）等业主决定，见 PR 描述 |
-| #287 coexist_ci.py 的 HOME=/tmp 改为 ~/.cache 下目录 | claude | `claude/coexist-home-cache`，草稿 PR（Closes #287） | 待评审 | 本地两种模式 PASS 且运行目录已清理；等全量 CI（`gh workflow run CI --ref claude/coexist-home-cache`）后转 Ready；交叉评审人待协调者指定；Codex 对当前 head 的结论 |
-| #295、#296、#297 后端并发与失败分支（一个 PR） | claude | `claude/fix-295-297-backend-races`，PR #298 | 待评审 | 合并前需：全量 CI（`gh workflow run CI --ref claude/fix-295-297-backend-races`）全绿；Codex 对当前 head 无未解决 P1/P2；交叉评审人待协调者指定（AGENTS.md 第 4 节）；与 PR #293 改同一段代码，注意冲突 |
+| #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 不一致，业主已接受，见 PR #286） | 等用户 | 等用户在 Windows 真机上验收 |
+| #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | `antigravity/control-pair-pat-ingress-client`（远端已不存在，内容已在 master） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
+| #285 文档审计 2026-12-14 跟进（#284 正文「需要协调者判断」9 项） | claude | `claude/285-docs-audit-followup`，PR #286（已转 Ready） | 待评审 | 等协调者派交叉评审；结论以 PR #286 当前 head 为准；不合并 |
+| #292 热禁用的内置工具在工具表同步前返回 unknown tool（竞态） | claude | `claude/fix-292-switched-off-builtin`，PR #294（Closes #292） | 待评审 | 已 rebase 到 master（a9687ed）并已转 Ready；验收、CI 与 Codex 结论以 PR #294 正文和当前 head 为准；交叉评审人待协调者指定 |
+| #299 热禁用与重新启用交错时，过期配置快照撤销较新的桌面会话 | claude | `claude/299-computer-config-generation`，草稿 PR（正文含 Closes #299） | 待评审 | 配置代际与 `Manager.Configure` 丢弃过期快照已提交；`-race -count=50` 结果以 PR 正文为准；等协调者指定交叉评审人；Codex 结论以 PR 当前 head 为准；不合并 |
+| #295、#296、#297 后端并发与失败分支（一个 PR） | claude | `claude/fix-295-297-backend-races`，PR #298 | 进行中 | 已合并 master `9f64661`，冲突已解决；全量 CI、Codex 对新 head 的结论与未解决 P1/P2、交叉评审人（待协调者指定，AGENTS.md 第 4 节）以 PR #298 为准 |
 
-#205 的分支未记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；已合并的 PR #36（分支 `claude/control-cli-pair-pats-ingress-rsmy4e`）与 #205 的关系未核对。
+## 业主决定与看板状态
+
+- 业主决定暂不开启看板自动化。
 
 ## 需要用户做的事
 
-- 看板的 *Item closed* 与 *Pull request merged* 两个自动化（目标状态都设为「完成」）：2026-12-07 核对时两者都未开启；2026-12-14 无法经 `gh` 读取看板自动化设置，未重新核对。看板为 https://github.com/users/tzf1003/projects/1，设置步骤见 [AGENTS.md](AGENTS.md) 第 7 节。
 - #218 等用户：Windows 代码签名与 Apple 开发者证书。
 - `发版前冒烟` 标签仍 open 的 issue 只有 #205，需要用户在真机上执行；真机结果不得在 PR 中声称已通过。
 
 ## 待办概览
 
 - `状态/待办`：#216 Computer：macOS 非控制台会话第三步（不在后台渲染的应用的回退路径）。
+- `状态/待办`：#288 agent-desktop P4（删除 `computer-native/`）。P3 已由 PR #290 合并入 master `e4a2108`；P4 门槛见 PR #290 正文「P4 删除门槛」。
 
 ## 需要确认的遗留分支
 

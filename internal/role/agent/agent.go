@@ -351,6 +351,20 @@ func toolDisabled(disabled []string, name string) bool {
 	return false
 }
 
+// builtinRefusal is the policy_denied result for a built-in tool that agent.disabled_tools or agent.computer.enabled
+// switches off, or nil when the tool may run. The tools/list filter, the tools/call middleware and the tool handler
+// all decide from it, so a switched-off tool gets the same answer whether or not the SDK tool table has caught up
+// with the reload.
+func builtinRefusal(cfg *config.Config, name string) *mcp.CallToolResult {
+	if strings.HasPrefix(name, "computer_") && !cfg.Agent.Computer.Enabled {
+		return Result(nil, toolerr.New("policy_denied", "桌面能力已关闭", "rule", "computer.disabled"))
+	}
+	if toolDisabled(cfg.Agent.DisabledTools, name) {
+		return Result(nil, toolerr.New("policy_denied", "工具已在配置中关闭", "rule", "tool.disabled", "tool", name))
+	}
+	return nil
+}
+
 func Allowed(c *config.Config, caller identity.Caller, tool, backend string) bool {
 	normTool := mcpmux.CanonicalToolBase(tool)
 	for _, grant := range grantsFor(c, caller) {
@@ -493,12 +507,9 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			cfg := a.store.Get()
 			if strings.HasPrefix(name, "computer_") {
 				a.Computer.Configure(cfg.Agent.Computer)
-				if !cfg.Agent.Computer.Enabled {
-					return Result(nil, toolerr.New("policy_denied", "桌面能力已关闭", "rule", "computer.disabled")), nil
-				}
 			}
-			if toolDisabled(cfg.Agent.DisabledTools, name) {
-				return Result(nil, toolerr.New("policy_denied", "工具已在配置中关闭", "rule", "tool.disabled", "tool", name)), nil
+			if refusal := builtinRefusal(cfg, name); refusal != nil {
+				return refusal, nil
 			}
 			if strings.HasPrefix(name, "delegate_") {
 				if caller.Delegated {
@@ -665,6 +676,19 @@ func (a *Agent) server(p Principal) *mcp.Server {
 			}
 			if method == "tools/call" {
 				audit.SetExecutionState(ctx, "running")
+				call := req.(*mcp.CallToolRequest)
+				if _, builtin := builtinSpecs()[call.Params.Name]; builtin {
+					// The SDK tool table drops a switched-off built-in only on the next supervise tick, so refuse here, as
+					// tools/list does, rather than let the SDK answer unknown tool. A refused computer call also applies the
+					// configuration, so a hot-disabled computer's sessions are revoked before the refusal returns.
+					cfg := a.store.Get()
+					if refusal := builtinRefusal(cfg, call.Params.Name); refusal != nil {
+						if strings.HasPrefix(call.Params.Name, "computer_") {
+							a.Computer.Configure(cfg.Agent.Computer)
+						}
+						return refusal, nil
+					}
+				}
 			}
 			result, e = next(ctx, method, req)
 			if e == nil && method == "tools/list" {

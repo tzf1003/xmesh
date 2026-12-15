@@ -134,6 +134,25 @@ func Test_RolesNeedRestart(t *testing.T) {
 
 // The gateway role comes and goes with the generation: it is in the roles of the generation in
 // effect at once and asks for no restart, while a role outside HotRoles waits for one.
+// #299: each adopted file takes a larger computer generation, so a snapshot read before it is recognizably older;
+// reads of an unchanged file keep the generation.
+func Test_ComputerGenerationAdvancesOnlyOnAdoption(t *testing.T) {
+	f := newReloadFixture(t)
+	s, err := NewStore(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := s.Get().Agent.Computer.Generation
+	f.write(func(doc map[string]any) { section(section(doc, "agent"), "computer")["enabled"] = false })
+	adopted := s.Get().Agent.Computer.Generation
+	if adopted <= before {
+		t.Fatalf("adopted file kept generation %d", adopted)
+	}
+	if again := s.Get().Agent.Computer.Generation; again != adopted {
+		t.Fatalf("unchanged file moved generation from %d to %d", adopted, again)
+	}
+}
+
 func Test_HotRolesFollowTheGeneration(t *testing.T) {
 	f := newReloadFixture(t)
 	s, err := NewStore(f.path)
