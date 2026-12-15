@@ -12,7 +12,7 @@
 | #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | 未记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
 | #283 文档审计 2026-12-14 | claude | `claude/docs-audit-2026-12-14`，草稿 PR #284 | 待评审 | 等协调者指定交叉评审人；Codex 对当前 head 的结论；全量 CI 通过后再转 Ready，不合并 |
 | #287 coexist_ci.py 的 HOME=/tmp 改为 ~/.cache 下目录 | claude | `claude/coexist-home-cache`，草稿 PR（Closes #287） | 待评审 | 本地两种模式 PASS 且运行目录已清理；等全量 CI（`gh workflow run CI --ref claude/coexist-home-cache`）后转 Ready；交叉评审人待协调者指定；Codex 对当前 head 的结论 |
-| #291 Test_Gate2_TwoMCPClients 在 macOS 偶发 `unknown tool "ida_echo"` | claude | `claude/fix-gate2-twomcpclients`，草稿 PR（Closes #291） | 待评审 | 根因：失败调用后后端仍标 running，acquire 落在已断开后端；已在 `internal/backend/backend.go` 修复（`crash`）；确定性回归 `Test_CTRBE01_FailedCallRecordsCrashBeforeReturning` 修前 46/60 失败、修后 0/60；Gate2 `-count=50` 零失败；全量 CI（`gh workflow run CI --ref claude/fix-gate2-twomcpclients`）与 Codex 待；交叉评审人待协调者指定 |
+| #291 Test_Gate2_TwoMCPClients 在 macOS 偶发 `unknown tool "ida_echo"` | claude | `claude/fix-gate2-twomcpclients`，PR #293（Closes #291） | 待评审 | 根因：失败调用后后端仍标 running，acquire 落在已断开后端；修复在 `internal/backend/backend.go`（`crash`）；确定性回归 `Test_CTRBE01_FailedCallRecordsCrashBeforeReturning` 修前 60 次中 46 次失败、修后 0 次；代码 head 0f2da34 的全量 CI 与 PR 事件 CI 全绿（含 macOS，`CI result` success），Codex 对该 head 无发现；当前 head 的复跑结论见 PR #293；交叉评审人待协调者指定；合并后删本行 |
 
 #205 的分支未记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；已合并的 PR #36（分支 `claude/control-cli-pair-pats-ingress-rsmy4e`）与 #205 的关系未核对。
 
