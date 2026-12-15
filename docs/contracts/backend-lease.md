@@ -25,9 +25,9 @@ HTTP 后端连接配置的 `url`。该 URL 必须是回环地址或 tailnet 地�
 
 ### 崩溃
 
-stdio 进程退出或 HTTP 连续失败时：
+stdio 进程退出、HTTP 连接断开，或一次调用因传输失败而返回时：
 
-1. 把后端标为 `crashed`。失败的调用在把错误返回给调用方之前完成这一步，不等待监督协程异步观察到断开；因此错误返回之后发起的 `backend_acquire` 不会在已断开的后端上获得租约。
+1. 把后端标为 `crashed`。因传输失败而返回的调用在把错误返回给调用方之前完成这一步，不等待监督协程异步观察到断开；因此错误返回之后发起的 `backend_acquire` 不会在已断开的后端上获得租约。调用方自身的超时（context 到期，返回 `timeout`）不算传输失败，不在此时标记 `crashed`：若后端恰在此时断开，状态保持 `running`，直到监督协程观察到断开，这段窗口内 `backend_acquire` 仍可能获得该后端的租约。
 2. 若是 `exclusive`，在同一临界区内使当前租约失效并递增 fencing 计数，使旧 token 不能再被使用。陈旧连接（已被后续拉起替换）上的失败不得使新连接的租约失效。
 3. 按指数退避拉起，最多连续 5 次。仍失败则保持 `crashed`，后续调用返回 `backend_unavailable`。
 4. 拉起成功后对所有上游发送 `notifications/tools/list_changed`，见 [CTR-MUX-04](mcpmux.md#ctr-mux-04)。
