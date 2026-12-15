@@ -624,11 +624,30 @@ func (m *Manager) Control(ctx context.Context, caller, name string, raw json.Raw
 	return m.leases.Acquire(resource, caller, ttl, maxTTL)
 }
 
+// Connection returns the bridge of the running backend, or nil while it is not running. It reads the
+// existing actor and never spawns one.
+func (m *Manager) Connection(name string) *mcpmux.Bridge {
+	m.mu.Lock()
+	a := m.instances[name]
+	m.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state != "running" {
+		return nil
+	}
+	return a.bridge
+}
+
 // Confirm runs after backend_acquire granted a lease and the caller's tool catalogue was synced.
-// The grant stands only while the backend is running and the lease has not been invalidated since
-// it was granted. Otherwise the grant is revoked, so no success response carries a lease the backend
-// no longer honours. It reads the existing actor and never spawns one.
-func (m *Manager) Confirm(name string, granted lease.Lease) error {
+// connection is the bridge Connection returned after the grant. The grant stands only while that same
+// connection is still running and the lease has not been invalidated since it was granted. A crash
+// invalidates the lease and a restart replaces the connection, so either one revokes the grant. A nil
+// connection (the backend was not running) is refused. Otherwise the grant is revoked, so no success
+// response carries a lease the backend no longer honours. It reads the existing actor and never spawns one.
+func (m *Manager) Confirm(name string, granted lease.Lease, connection *mcpmux.Bridge) error {
 	m.mu.Lock()
 	a := m.instances[name]
 	m.mu.Unlock()
@@ -637,9 +656,9 @@ func (m *Manager) Confirm(name string, granted lease.Lease) error {
 		e = toolerr.New("backend_unavailable", "后端暂时不可用", "resource", "backend:"+name, "attempts", 1)
 	} else {
 		a.mu.Lock()
-		running := a.state == "running"
+		current := connection != nil && a.state == "running" && a.bridge == connection
 		a.mu.Unlock()
-		if running {
+		if current {
 			return m.leases.Validate(granted.Resource, granted.Owner, granted.Token)
 		}
 		e = a.unavailable()

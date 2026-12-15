@@ -231,7 +231,7 @@
         "properties": { "error": { "const": "not_found" } },
         "required": ["error"]
       },
-      "then": { "required": ["name"] }
+      "then": { "anyOf": [{ "required": ["name"] }, { "required": ["resource", "tool", "reason"] }] }
     },
     {
       "if": {

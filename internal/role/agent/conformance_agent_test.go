@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,6 +137,30 @@ func Test_CTRBE02_RUL06_BuiltinLeaseToolsOverMCP(t *testing.T) {
 	again := object(t, tool(t, two, "backend.acquire", map[string]any{"name": "ida", "ttl": "1m"}))
 	if again["token"].(float64) <= token {
 		t.Fatal("token not advanced after release", again)
+	}
+}
+
+// conformance: CTR-BE-02
+func Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync(t *testing.T) {
+	path, _ := conformanceConfig(t, nil)
+	a, server := startAgent(t, path, nil)
+	var fired atomic.Bool
+	// A crash between the grant and the catalogue sync revokes an exclusive grant. The hook revokes the
+	// grant at that same point, so the Agent's Confirm is the only code that can refuse the acquire.
+	a.afterBackendGrant = func(name string) {
+		fired.Store(true)
+		_ = a.Leases.Invalidate("backend:" + name)
+	}
+	one := connect(t, server.URL+"/mcp")
+	code, body := errorCode(t, tool(t, one, "backend.acquire", map[string]any{"name": "ida", "ttl": "1m"}))
+	if !fired.Load() {
+		t.Fatal("the grant hook never ran")
+	}
+	if code != "resource_busy" || body["reason"] != "token_stale" {
+		t.Fatalf("acquire after its grant was revoked = %q %v, want resource_busy with reason token_stale", code, body)
+	}
+	if owner := a.Leases.Owner("backend:ida"); owner != "" {
+		t.Fatalf("owner = %q after the refused acquire, want no lease", owner)
 	}
 }
 

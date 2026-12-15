@@ -296,11 +296,21 @@ func (b *Bridge) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 	return tools, nil
 }
 
+// The SDK wraps every transport-level refusal (an HTTP error status, or a
+// failed connection) with its unexported jsonrpc2.ErrRejected sentinel, which
+// is carried as a JSON-RPC error. The peer never answered, so it is not one.
+const (
+	transportRejectedCode    = -32005
+	transportRejectedMessage = "rejected by transport"
+)
+
 // ProtocolError reports whether err is a JSON-RPC error answered by the peer,
 // which proves the connection itself is alive, and returns the peer's message.
+// A transport refusal is not an answer. A peer error carried over HTTP is,
+// because errors.As finds the peer's error before the sentinel.
 func ProtocolError(err error) (string, bool) {
 	var rpc *jsonrpc.Error
-	if errors.As(err, &rpc) {
+	if errors.As(err, &rpc) && !(rpc.Code == transportRejectedCode && rpc.Message == transportRejectedMessage) {
 		return rpc.Message, true
 	}
 	return "", false

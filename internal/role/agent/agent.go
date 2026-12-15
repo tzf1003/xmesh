@@ -79,6 +79,10 @@ type Agent struct {
 	done                chan struct{}
 	executionCtx        context.Context
 	executionCancel     context.CancelFunc
+
+	// afterBackendGrant is a test seam. It runs after backend_acquire granted a lease and before
+	// the backend connection is read. It is nil outside tests.
+	afterBackendGrant func(name string)
 }
 type NetworkInfo struct {
 	Mode string   `json:"mode"`
@@ -567,13 +571,20 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 				}
 				out, e = a.Backends.Control(ctx, caller.ID, name, raw)
 				if e == nil && name == "backend_acquire" {
+					if a.afterBackendGrant != nil {
+						a.afterBackendGrant(args.Name)
+					}
+					// Read the running connection after the grant. Confirm refuses the grant if the
+					// backend crashed (which invalidates the lease) or restarted (which replaces the
+					// connection). A nil connection means the backend was not running.
+					connection := a.Backends.Connection(args.Name)
 					// A ready lease must expose the restarted backend's tool catalog
 					// before its caller can send the next tools/call request.
 					a.refreshBackends()
 					// Confirm only after the sync. A crash before the sync invalidates the grant,
 					// so the caller never receives a stale token for an empty catalogue.
 					if granted, ok := out.(lease.Lease); ok {
-						e = a.Backends.Confirm(args.Name, granted)
+						e = a.Backends.Confirm(args.Name, granted, connection)
 					} else {
 						e = toolerr.New("internal", "本机操作失败", "op", "backend.acquire")
 					}
