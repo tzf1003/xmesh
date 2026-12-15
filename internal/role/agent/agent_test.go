@@ -34,11 +34,15 @@ func Test_CTRCFG02_ReloadFailureAuditAndStatus(t *testing.T) {
 	server := httptest.NewServer(a.HTTP(Local))
 	t.Cleanup(server.Close)
 	client := connect(t, server.URL+"/mcp")
+	// policy_reload_failures adds the process-wide deny-file failure count (cwd.DenyFailures) to
+	// this store's count. Earlier tests in the same process may already have raised that count,
+	// so the check is the increase caused by this test's own bad write.
+	before := object(t, tool(t, client, "sys.info", map[string]any{}))["policy_reload_failures"].(float64)
 	if e = os.WriteFile(path, []byte("invalid: ["), 0600); e != nil {
 		t.Fatal(e)
 	}
 	info := object(t, tool(t, client, "sys.info", map[string]any{}))
-	if info["policy_reload_failures"] != float64(1) || info["network"].(map[string]any)["node_id"] != "stable-self" {
+	if info["policy_reload_failures"] != before+1 || info["network"].(map[string]any)["node_id"] != "stable-self" {
 		t.Fatal(info)
 	}
 	deadline := time.Now().Add(3 * time.Second)

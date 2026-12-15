@@ -11,6 +11,7 @@
 | #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 不一致，业主已接受，见 PR #286） | 等用户 | 等用户在 Windows 真机上验收 |
 | #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | `antigravity/control-pair-pat-ingress-client`（远端已不存在，内容已在 master） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
 | #285 文档审计 2026-12-14 跟进（#284 正文「需要协调者判断」9 项） | claude | `claude/285-docs-audit-followup`，PR #286（已转 Ready） | 待评审 | 等协调者派交叉评审；结论以 PR #286 当前 head 为准；不合并 |
+| #292 热禁用的内置工具在工具表同步前返回 unknown tool（竞态） | claude | `claude/fix-292-switched-off-builtin`，PR #294（Closes #292） | 待评审 | 已 rebase 到 master（a9687ed）并已转 Ready；验收、CI 与 Codex 结论以 PR #294 正文和当前 head 为准；交叉评审人待协调者指定 |
 
 ## 业主决定与看板状态
 
