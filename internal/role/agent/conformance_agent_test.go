@@ -17,6 +17,8 @@ import (
 	"github.com/tzf1003/xmesh/internal/audit"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/identity"
+	"github.com/tzf1003/xmesh/internal/lease"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/toolerr"
 )
 
@@ -142,22 +144,39 @@ func Test_CTRBE02_RUL06_BuiltinLeaseToolsOverMCP(t *testing.T) {
 
 // conformance: CTR-BE-02
 func Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync(t *testing.T) {
-	path, _ := conformanceConfig(t, nil)
-	a, server := startAgent(t, path, nil)
-	var fired atomic.Bool
-	// A crash between the grant and the catalogue sync revokes an exclusive grant. The hook revokes the
-	// grant at that same point, so the Agent's Confirm is the only code that can refuse the acquire.
-	a.afterBackendGrant = func(name string) {
-		fired.Store(true)
-		_ = a.Leases.Invalidate("backend:" + name)
+	// The marker keeps ida down once it crashes, so the supervisor cannot restart it before Confirm runs.
+	marker := filepath.Join(t.TempDir(), "refuse-start")
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	one := connect(t, server.URL+"/mcp")
+	command := []string{bin, "-test.run=TestAgentBackendProcess", "--", "--xmesh-agent-backend-helper", "--xmesh-refuse-start=" + marker}
+	var crashed atomic.Bool
+	a, url, _ := conformanceAgent(t, func(agent map[string]any, root string) {
+		agent["backends"] = map[string]any{
+			"ida": map[string]any{"transport": "stdio", "command": command, "policy": "exclusive"},
+		}
+	})
+	// The backend crashes after the grant and before the catalogue sync. The crash goes through the production
+	// Call path, so the failed call records the crash and revokes the grant. Confirm then refuses the acquire.
+	a.afterBackendGrant = func(name string, granted lease.Lease) {
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Error(err)
+			return
+		}
+		args, _ := json.Marshal(map[string]any{"_lease_token": granted.Token})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, callErr := a.Backends.Call(ctx, granted.Owner, name+".crash", args, mcpmux.Progress{})
+		crashed.Store(callErr != nil)
+	}
+	one := connect(t, url)
 	code, body := errorCode(t, tool(t, one, "backend.acquire", map[string]any{"name": "ida", "ttl": "1m"}))
-	if !fired.Load() {
-		t.Fatal("the grant hook never ran")
+	if !crashed.Load() {
+		t.Fatal("the backend did not crash between the grant and the sync")
 	}
-	if code != "resource_busy" || body["reason"] != "token_stale" {
-		t.Fatalf("acquire after its grant was revoked = %q %v, want resource_busy with reason token_stale", code, body)
+	if code != "backend_unavailable" {
+		t.Fatalf("acquire after a crash between grant and sync = %q %v, want backend_unavailable", code, body)
 	}
 	if owner := a.Leases.Owner("backend:ida"); owner != "" {
 		t.Fatalf("owner = %q after the refused acquire, want no lease", owner)

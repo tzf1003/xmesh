@@ -82,7 +82,7 @@ type Agent struct {
 
 	// afterBackendGrant is a test seam. It runs after backend_acquire granted a lease and before
 	// the backend connection is read. It is nil outside tests.
-	afterBackendGrant func(name string)
+	afterBackendGrant func(name string, granted lease.Lease)
 }
 type NetworkInfo struct {
 	Mode string   `json:"mode"`
@@ -582,8 +582,8 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 				}
 				out, e = a.Backends.Control(ctx, caller.ID, name, raw)
 				if e == nil && name == "backend_acquire" {
-					if a.afterBackendGrant != nil {
-						a.afterBackendGrant(args.Name)
+					if granted, ok := out.(lease.Lease); ok && a.afterBackendGrant != nil {
+						a.afterBackendGrant(args.Name, granted)
 					}
 					// Read the running connection after the grant. Confirm refuses the grant if the
 					// backend crashed (which invalidates the lease) or restarted (which replaces the
