@@ -68,10 +68,10 @@ Host 可按设备在两种执行器之间切换，Go 管理层（会话、租约
 
 | 引擎 | 说明 |
 | --- | --- |
-| `native`（默认） | 内置 Rust 执行器 `computer-native` |
-| `agent-desktop` | 由 Host 监督固定版本的 [agent-desktop](https://github.com/vercel-labs/agent-desktop) CLI 子进程，经适配器翻译 info / capture / execute / release |
+| `native` | 内置 Rust 执行器 `computer-native`。Windows 与 Linux 的默认引擎；macOS 上 agent-desktop 不可用时的回退 |
+| `agent-desktop`（macOS 默认） | 由 Host 监督固定版本的 [agent-desktop](https://github.com/vercel-labs/agent-desktop) CLI 子进程，经适配器翻译 info / capture / execute / release |
 
-选择顺序：`xmesh computer host --engine`，其次 Host 状态目录中的 `engine` 文件，最后是 `native`。`xmesh computer engine [native|agent-desktop]` 读取或写入该文件，随后重启 Host 生效；回退只需写回 `native`。`--agent-desktop` 指定二进制的绝对路径，同样需要通过清单校验。缺省顺序为：本机 `state/engines/agent-desktop/active` 指向的受管安装，其次是 xmesh 可执行文件旁的内置副本（macOS 优先 `xmesh-computer.app/Contents/MacOS/`，使辅助功能授权记在 xmesh 名下）。无法验证或不在验收范围内的二进制不会运行：Host 回退 native，并在 `info` 中说明原因（见下文）。
+选择顺序：`xmesh computer host --engine`，其次 Host 状态目录中的 `engine` 文件，最后是平台默认：macOS 为 `agent-desktop`，Windows 与 Linux 为 `native`（代码见 `internal/computer/engine.go` 的 `defaultEngine`）。`xmesh computer engine [native|agent-desktop]` 读取或写入该文件，随后重启 Host 生效；macOS 上回退只需写回 `native`，写入的选择优先于平台默认。`--agent-desktop` 指定二进制的绝对路径，同样需要通过清单校验。缺省顺序为：本机 `state/engines/agent-desktop/active` 指向的受管安装，其次是 xmesh 可执行文件旁的内置副本（macOS 优先 `xmesh-computer.app/Contents/MacOS/`，使辅助功能授权记在 xmesh 名下）。无法验证或不在验收范围内的二进制不会运行：Host 回退 native，并在 `info` 中说明原因（见下文）。
 
 ### 引擎清单、校验与更新
 

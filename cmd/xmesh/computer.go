@@ -34,7 +34,7 @@ func computerCommand(args []string) error {
 	f := flag.NewFlagSet("computer "+args[0], flag.ContinueOnError)
 	state := f.String("state-dir", computer.DefaultStateDir(), "用户桌面服务状态目录")
 	helper := f.String("helper", "", "原生桌面执行器的绝对路径")
-	engineFlag := f.String("engine", "", "桌面引擎：native 或 agent-desktop；缺省读取状态目录的 engine 文件，再缺省为 native")
+	engineFlag := f.String("engine", "", "桌面引擎：native 或 agent-desktop；缺省读取状态目录的 engine 文件，再缺省为平台默认（macOS 为 agent-desktop，其余为 native）")
 	adHelper := f.String("agent-desktop", "", "agent-desktop 可执行文件的绝对路径")
 	authorize := f.Bool("authorize", false, "在本机请求系统桌面权限")
 	endpoint := f.String("endpoint", "", "本机桌面服务端点")
