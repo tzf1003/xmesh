@@ -77,14 +77,14 @@
 
 1. 「Status」单选字段的选项为待办、进行中、待评审、等用户、阻塞、完成。
 2. *Auto-add to project* 的筛选条件以看板的 Settings → Workflows 为准。
-3. Auto-add 目前只自动收录 issue；PR 需在看板的 *Add item* 里手动加入（启用 Auto-add 之前已存在的 issue 同样需要手动加入）。
-4. *Item closed* 与 *Pull request merged* 两项自动化的目标状态为「完成」。
+3. PR 未见被自动收录（已观察，原因未核实；未核对设置页筛选条件）。未出现在看板中的 issue 或 PR，需在看板的 *Add item* 里手动补入。
+4. 在看板的 Settings → Workflows 中开启 *Item closed* 与 *Pull request merged*，目标状态均为「完成」。
 5. 看板链接见本文件末尾。
 
 ## 8. 编码与验证的约定
 
 - 先读 `README.md`、`docs/README.md` 和相关契约再改代码；契约（`docs/contracts/`）、`docs/implementation-status.md`、`docs/conformance.md` 随行为变化一起更新。
-- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的主 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。另有三个带 `paths` 过滤的 `pull_request` 工作流，只在对应路径变化时对 PR 运行：`pages.yml`（工作流名 Install site）、`ui-package.yml`（打包桌面 UI）、`agent-desktop-upstream.yml`（agent-desktop upstream）。这三个工作流同样不区分草稿。转 Ready 不触发新的运行（默认触发类型不含 `ready_for_review`，四个工作流均未覆盖该默认值）。合并前再跑一次全量：本仓库没有 `ci:full` 之类的标签，全量用 `gh workflow run CI --ref <分支>` 手动触发 `go.yml`（`workflow_dispatch` 即全量），通过后才转 Ready 并合并。
+- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的主 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。另有带 `paths` 过滤的 `pull_request` 工作流（清单见 `.github/workflows/`），只在对应路径变化时对 PR 运行，同样不区分草稿。转 Ready 不触发新的运行：这些工作流和 `go.yml` 的 `pull_request` 触发都未声明 `types`，默认触发类型不含 `ready_for_review`。合并前再跑一次全量：本仓库没有 `ci:full` 之类的标签，全量用 `gh workflow run CI --ref <分支>` 手动触发 `go.yml`（`workflow_dispatch` 即全量），通过后才转 Ready 并合并。
 - **不写死会随改动变化的计数**：注册表条目总数、工具数量这类数字，由代码实时计算或用生成的快照，不在测试、文档里手写。几个 PR 并行时，手写计数一定互相冲突。
 - **删除要彻底**：删功能或接口时，同步删调用方、测试、测试数据、文档（含契约、`docs/implementation-status.md`、`docs/conformance.md`）和 CI 路径选择（`scripts/ci_changes.py`、`.github/workflows/`）里的对应条目。
 - **文档不堆积**：不新增与现有文档重复的文档。计划文档完成后要么更新成现状，要么删掉。
