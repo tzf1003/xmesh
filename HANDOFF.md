@@ -13,7 +13,7 @@
 | #283 文档审计 2026-12-14 | claude | `claude/docs-audit-2026-12-14`，草稿 PR #284 | 待评审 | 等协调者指定交叉评审人；Codex 对当前 head 的结论；全量 CI 通过后再转 Ready，不合并 |
 | #288 agent-desktop P3（macOS 默认切到 agent-desktop） | claude | `claude/agent-desktop-p3`，PR #290（Refs #288） | 待评审 | 交叉评审人待协调者指定；P4（删除 computer-native/）等业主决定，见 PR 描述 |
 | #287 coexist_ci.py 的 HOME=/tmp 改为 ~/.cache 下目录 | claude | `claude/coexist-home-cache`，草稿 PR（Closes #287） | 待评审 | 本地两种模式 PASS 且运行目录已清理；等全量 CI（`gh workflow run CI --ref claude/coexist-home-cache`）后转 Ready；交叉评审人待协调者指定；Codex 对当前 head 的结论 |
-| #295、#296、#297 后端并发与失败分支（一个 PR） | claude | `claude/fix-295-297-backend-races`，草稿 PR（`gh pr list --head claude/fix-295-297-backend-races`） | 进行中 | 三处修复与回归测试本地已过（含 `-race -count=50`）；待推送、全量 CI（`gh workflow run CI --ref claude/fix-295-297-backend-races`）、Codex 对当前 head 的结论、转 Ready；交叉评审人待协调者指定（AGENTS.md 第 4 节）；与 PR #293 改同一段代码，注意冲突 |
+| #295、#296、#297 后端并发与失败分支（一个 PR） | claude | `claude/fix-295-297-backend-races`，PR #298 | 待评审 | 合并前需：全量 CI（`gh workflow run CI --ref claude/fix-295-297-backend-races`）全绿；Codex 对当前 head 无未解决 P1/P2；交叉评审人待协调者指定（AGENTS.md 第 4 节）；与 PR #293 改同一段代码，注意冲突 |
 
 #205 的分支未记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；已合并的 PR #36（分支 `claude/control-cli-pair-pats-ingress-rsmy4e`）与 #205 的关系未核对。
 
