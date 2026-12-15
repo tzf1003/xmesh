@@ -109,10 +109,15 @@ func (m *Manager) sweep() {
 	}
 }
 
+// Configure applies a configuration snapshot. A snapshot older than the one in effect (see Settings.Generation) was read
+// before a newer file was adopted; applying it could revoke sessions that the newer configuration allowed, so it is dropped.
 func (m *Manager) Configure(settings Settings) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	settings = settings.Effective()
+	if settings.Generation < m.settings.Generation {
+		return
+	}
 	if m.settings.Enabled && !settings.Enabled {
 		m.revokeLocked("")
 	}

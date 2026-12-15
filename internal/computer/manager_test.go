@@ -316,6 +316,21 @@ func TestLeaseExpiryAndConfigurationDisable(t *testing.T) {
 	}
 }
 
+// #299: a snapshot older than the one in effect is dropped, so a stale disable cannot revoke a newer session.
+func TestConfigureDropsOlderGeneration(t *testing.T) {
+	m, _ := manager(t)
+	m.Configure(Settings{Enabled: true, Generation: 2})
+	_ = open(t, m, "a/1", "control")
+	m.Configure(Settings{Enabled: false, Generation: 1})
+	if n := len(m.Sessions("")); n != 1 {
+		t.Fatalf("stale disable left %d sessions, want the newer one", n)
+	}
+	m.Configure(Settings{Enabled: false, Generation: 3})
+	if n := len(m.Sessions("")); n != 0 {
+		t.Fatalf("newer disable left %d sessions", n)
+	}
+}
+
 func TestActionValidationAndObservationRequired(t *testing.T) {
 	m, _ := manager(t)
 	s := open(t, m, "a/1", "control")

@@ -201,6 +201,9 @@ type Settings struct {
 	LeaseSeconds           int            `json:"lease_seconds,omitempty"`
 	MaxImageBytes          int            `json:"max_image_bytes,omitempty"`
 	Engine                 EngineSettings `json:"engine,omitempty"`
+	// Generation orders the snapshots of one configuration file. The config store stamps each file it adopts with a
+	// larger value, and Manager.Configure ignores a snapshot older than the one in effect. It is not part of the file.
+	Generation uint64 `json:"-"`
 }
 
 // EngineSettings controls how the agent-desktop engine is kept current.
