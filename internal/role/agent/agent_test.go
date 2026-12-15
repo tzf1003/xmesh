@@ -38,8 +38,13 @@ func Test_CTRCFG02_ReloadFailureAuditAndStatus(t *testing.T) {
 	// this store's count. Earlier tests in the same process may already have raised that count,
 	// so the check is the increase caused by this test's own bad write.
 	before := object(t, tool(t, client, "sys.info", map[string]any{}))["policy_reload_failures"].(float64)
-	// The supervise tick logs the process-wide deny-file count, which earlier tests may already have
-	// raised, so count new policy_reload_failed lines from a baseline taken just before this write.
+	// With a non-zero process-wide count, the first supervise tick logs one policy_reload_failed line
+	// of its own, about a second after New. Wait for that line before the baseline, so the audit wait
+	// below can only be satisfied by this write's line. With a zero count this test configures no deny
+	// file and the tick writes nothing, so there is nothing to wait for.
+	if before > 0 {
+		eventually(t, "the first supervise tick's policy_reload_failed line", func() bool { return countReloadFailureAudits(dir) > 0 })
+	}
 	audits := countReloadFailureAudits(dir)
 	if e = os.WriteFile(path, []byte("invalid: ["), 0600); e != nil {
 		t.Fatal(e)
