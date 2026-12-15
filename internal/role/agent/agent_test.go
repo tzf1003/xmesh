@@ -38,6 +38,9 @@ func Test_CTRCFG02_ReloadFailureAuditAndStatus(t *testing.T) {
 	// this store's count. Earlier tests in the same process may already have raised that count,
 	// so the check is the increase caused by this test's own bad write.
 	before := object(t, tool(t, client, "sys.info", map[string]any{}))["policy_reload_failures"].(float64)
+	// The supervise tick logs the process-wide deny-file count, which earlier tests may already have
+	// raised, so count new policy_reload_failed lines from a baseline taken just before this write.
+	audits := countReloadFailureAudits(dir)
 	if e = os.WriteFile(path, []byte("invalid: ["), 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -47,16 +50,23 @@ func Test_CTRCFG02_ReloadFailureAuditAndStatus(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		files, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
-		for _, file := range files {
-			b, _ := os.ReadFile(file)
-			if strings.Contains(string(b), `"event":"policy_reload_failed"`) {
-				return
-			}
+		if countReloadFailureAudits(dir) > audits {
+			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("policy reload failure audit missing")
+}
+
+// countReloadFailureAudits counts the policy_reload_failed lines written under dir.
+func countReloadFailureAudits(dir string) int {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	count := 0
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		count += strings.Count(string(b), `"event":"policy_reload_failed"`)
+	}
+	return count
 }
 
 func configuration(t *testing.T) (string, *config.Store) {
