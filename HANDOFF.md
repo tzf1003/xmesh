@@ -2,30 +2,29 @@
 
 规则见 [AGENTS.md](AGENTS.md)。本文件只记录**正在进行**的工作，结束后删掉对应行。与 issue 冲突时以 issue 为准。
 
-快照时间：2026-12-14，基线 `master` 在 `d82d024`（#282）。
+快照时间：2026-12-15，基线 `master` 在 `e4a2108`（#290）。
 
 ## 在飞
 
 | issue | 执行方 | 分支 | 状态 | 卡在哪 / 下一步 |
 | --- | --- | --- | --- | --- |
-| #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 标签不一致，未改名，待协调者确认） | 等用户 | 等用户在 Windows 真机上验收 |
-| #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | 未记录（见下） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
-| #283 文档审计 2026-12-14 | claude | `claude/docs-audit-2026-12-14`，草稿 PR #284 | 待评审 | 等协调者指定交叉评审人；Codex 对当前 head 的结论；全量 CI 通过后再转 Ready，不合并 |
-| #288 agent-desktop P3（macOS 默认切到 agent-desktop） | claude | `claude/agent-desktop-p3`，PR #290（Refs #288） | 待评审 | 交叉评审人待协调者指定；P4（删除 computer-native/）等业主决定，见 PR 描述 |
-| #287 coexist_ci.py 的 HOME=/tmp 改为 ~/.cache 下目录 | claude | `claude/coexist-home-cache`，草稿 PR（Closes #287） | 待评审 | 本地两种模式 PASS 且运行目录已清理；等全量 CI（`gh workflow run CI --ref claude/coexist-home-cache`）后转 Ready；交叉评审人待协调者指定；Codex 对当前 head 的结论 |
-| #291 Test_Gate2_TwoMCPClients 在 macOS 偶发 `unknown tool "ida_echo"` | claude | `claude/fix-gate2-twomcpclients`，PR #293（Closes #291） | 待评审 | 卡在：交叉评审人待协调者指定（AGENTS §4）。下一步：交叉评审无阻塞、当前 head 的 Codex 结论与未解决线程、全量 CI 绿，然后合并；合并后删本行 |
+| #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 不一致，业主已接受，见 PR #286） | 等用户 | 等用户在 Windows 真机上验收 |
+| #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | `antigravity/control-pair-pat-ingress-client`（远端已不存在，内容已在 master） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
+| #285 文档审计 2026-12-14 跟进（#284 正文「需要协调者判断」9 项） | claude | `claude/285-docs-audit-followup`，PR #286（已转 Ready） | 待评审 | 等协调者派交叉评审；结论以 PR #286 当前 head 为准；不合并 |
 
-#205 的分支未记录：issue 评论提到的 `antigravity/control-pair-pat-ingress-client` 远端不存在；已合并的 PR #36（分支 `claude/control-cli-pair-pats-ingress-rsmy4e`）与 #205 的关系未核对。
+## 业主决定与看板状态
+
+- 业主决定暂不开启看板自动化。
 
 ## 需要用户做的事
 
-- 看板的 *Item closed* 与 *Pull request merged* 两个自动化（目标状态都设为「完成」）：2026-12-07 核对时两者都未开启；2026-12-14 无法经 `gh` 读取看板自动化设置，未重新核对。看板为 https://github.com/users/tzf1003/projects/1，设置步骤见 [AGENTS.md](AGENTS.md) 第 7 节。
 - #218 等用户：Windows 代码签名与 Apple 开发者证书。
 - `发版前冒烟` 标签仍 open 的 issue 只有 #205，需要用户在真机上执行；真机结果不得在 PR 中声称已通过。
 
 ## 待办概览
 
 - `状态/待办`：#216 Computer：macOS 非控制台会话第三步（不在后台渲染的应用的回退路径）。
+- `状态/待办`：#288 agent-desktop P4（删除 `computer-native/`）。P3 已由 PR #290 合并入 master `e4a2108`；P4 门槛见 PR #290 正文「P4 删除门槛」。
 
 ## 需要确认的遗留分支
 
