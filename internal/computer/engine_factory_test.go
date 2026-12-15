@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -20,12 +21,18 @@ func (s stubProvider) Execute(context.Context, Execution) (ActionResult, error) 
 func (s stubProvider) Release(context.Context, Execution) error { return nil }
 func (s stubProvider) Close() error                             { return nil }
 
-func TestResolveDefaultsToNative(t *testing.T) {
+// The configured engine is the platform default. Nothing is installed in a fresh
+// state dir, so an agent-desktop default (macOS) reports not_installed and runs native.
+func TestResolveDefaultsToPlatformEngine(t *testing.T) {
 	res, err := EngineOptions{StateDir: t.TempDir()}.Resolve()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Configured != EngineNative || res.Effective != EngineNative || res.Status.State != "native" {
+	wantState := "native"
+	if defaultEngine(runtime.GOOS) == EngineAgentDesktop {
+		wantState = "not_installed"
+	}
+	if res.Configured != defaultEngine(runtime.GOOS) || res.Effective != EngineNative || res.Status.State != wantState {
 		t.Fatalf("default resolution = %s", res)
 	}
 }

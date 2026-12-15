@@ -252,9 +252,6 @@ func TestBackgroundWithoutFallbackFails(t *testing.T) {
 
 func TestEngineSelection(t *testing.T) {
 	dir := t.TempDir()
-	if e, err := ReadEngine(dir); err != nil || e != EngineNative {
-		t.Fatalf("default must be native: %v %v", e, err)
-	}
 	if err := WriteEngine(dir, EngineAgentDesktop); err != nil {
 		t.Fatal(err)
 	}
