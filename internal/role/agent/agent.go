@@ -570,6 +570,13 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 					// A ready lease must expose the restarted backend's tool catalog
 					// before its caller can send the next tools/call request.
 					a.refreshBackends()
+					// Confirm only after the sync. A crash before the sync invalidates the grant,
+					// so the caller never receives a stale token for an empty catalogue.
+					if granted, ok := out.(lease.Lease); ok {
+						e = a.Backends.Confirm(args.Name, granted)
+					} else {
+						e = toolerr.New("internal", "本机操作失败", "op", "backend.acquire")
+					}
 				}
 			}
 			return Result(out, e), nil

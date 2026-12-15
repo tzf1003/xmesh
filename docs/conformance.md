@@ -63,7 +63,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-CONC-02 CON-CONC-06 CON-CONC-07 CON-CONC-08 CON-CONC-11 CON-CONC-12 | 身份、actor 串行、token、重启清空、断线 Orphan、id 重映射 |
 | CON-IMPL-02 | 映射测试不依赖真实后端二进制与 tsnet |
 | INV-01 INV-04 | 一个持有者；剥离 token |
-| CTR-BE-01 CTR-BE-02 CTR-LEASE-01 | 两个客户端同时调 exclusive 工具，无租约方得到 `resource_busy`；后端刚重启、目录通知未到时，调用先重读设备目录，不因未知后端被拒（`Test_BackendToolCallRefreshesCatalogueBeforeRefusing`、`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope`） |
+| CTR-BE-01 CTR-BE-02 CTR-LEASE-01 | 两个客户端同时调 exclusive 工具，无租约方得到 `resource_busy`；后端刚重启、目录通知未到时，调用先重读设备目录，不因未知后端被拒；协议错误（如工具名不存在）得到 `not_found` 且保留后端与租约；授予后目录同步前后端崩溃则撤销授予，确认失败不返回成功；重启后旧连接的过期目录不覆盖新连接（`Test_BackendToolCallRefreshesCatalogueBeforeRefusing`、`Test_MissingBackendToolReadsDeviceOnlyForDeviceScope`、`Test_CTRBE01_ProtocolErrorKeepsLeaseAndBackend`、`Test_CTRBE02_GrantIsRevokedWhenBackendCrashesBeforeSync`、`Test_CTRBE02_ConfirmKeepsGrantWhileBackendRuns`、`Test_CTRBE02_StaleListingCannotReplaceRestartedCatalogue`） |
 | CTR-MUX-01 CTR-MUX-02 CTR-MUX-03 CTR-MUX-04 | 相同上游 id 不串线；进度不广播；无持有者拒绝 sampling；崩溃后旧 token 失效且两端都收到 `backend_unavailable` |
 | RUL-03 RUL-06 | acquire 不自动续期；renew 与 release 的参数名也是 `_lease_token` |
 

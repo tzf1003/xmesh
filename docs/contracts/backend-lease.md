@@ -11,7 +11,7 @@ Agent 把后端的每个工具暴露为 `<backend>_<tool>`（超过 48 字符时
 3. `exclusive`：按 [CTR-BE-02](#ctr-be-02) 校验 token。失败则不向后端发送任何请求。
 4. `per-caller`：选择该 `caller_id` 的进程，没有则拉起。
 5. 经 [CTR-MUX-01](mcpmux.md#ctr-mux-01) 把请求送入该后端的 actor。
-6. 后端的成功或工具错误原样返回。Agent 不包裹后端自己的 `isError` 正文，除非传输失败。
+6. 后端的成功或工具错误原样返回。Agent 不包裹后端自己的 `isError` 正文，除非传输失败。后端以 JSON-RPC 错误应答（例如工具名不存在）时连接仍然存活：Agent 返回 `not_found`，带 `resource`（`backend:<名>`）、`tool` 与 `reason`（后端的错误信息），不标记后端崩溃，也不撤销 exclusive 租约。
 
 ### 启动
 
@@ -39,6 +39,8 @@ stdio 进程退出或 HTTP 连续失败时：
 ### backend_acquire
 
 成功返回前，后端已经就绪且其当前工具目录已同步到 Agent 的 MCP 视图。调用方可以立即调用该目录中的工具；后端重启后的目录刷新不会暂时移除同名的保留工具。Gateway 对设备目录里尚未出现的后端工具，持有覆盖该设备的后端 scope（设备段为 `*` 或该设备名，后端段任意）的调用方会先重新读取该设备的目录再鉴权，不因 `list_changed` 尚未送达而拒绝（见 [CTR-GW-01](gateway.md#ctr-gw-01)）。
+
+授予之后，Agent 先同步调用方的工具目录，再确认租约。确认要求后端仍在运行，且租约仍是这次授予的 token；否则撤销这次授予（`Release`），返回 `backend_unavailable`（后端已不在运行），或 `resource_busy`（`reason: token_stale`，租约已在后端崩溃时失效）。调用方因此不会拿到指向空目录或已失效 token 的成功结果。
 
 参数：`name`（后端名）、`ttl`（duration 字符串，必须，最大不超过配置的 `idle_timeout`，默认上限 30 分钟）。
 
