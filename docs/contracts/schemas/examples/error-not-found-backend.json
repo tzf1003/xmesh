@@ -1,0 +1,7 @@
+{
+  "error": "not_found",
+  "message": "后端没有此工具，或拒绝了此调用",
+  "resource": "backend:ida",
+  "tool": "echo",
+  "reason": "unknown tool"
+}

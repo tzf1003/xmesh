@@ -37,7 +37,7 @@
 | `backend_unavailable` | 后端进程拉起失败或 HTTP 后端不可达 | `resource`、`attempts` |
 | `unauthenticated` | WhoIs 失败或没有 token | 无 |
 | `unauthorized` | scope 或 tag 不允许 | `scope` 或 `tag`、`tool` |
-| `not_found` | 设备、工具、output_ref 不存在 | `name` |
+| `not_found` | 设备、工具、output_ref 不存在；后端以 JSON-RPC 错误拒绝调用（如工具名不存在）时同样返回，且不标记后端崩溃 | `name`；后端拒绝调用时为 `resource`（`backend:<名>`）、`tool`、`reason` |
 | `timeout` | 命令或后端调用超过 timeout | `timeout_ms` |
 | `internal` | 未分类的本机故障 | `op`；Windows 上底层是 Win32 错误时另带 `win32_error`（错误码）与 `reason`（系统给出的文字） |
 | `delegate_saturated` | `delegate_run` 时运行中的任务已达 `agent.delegate.max_concurrent`，见 [CTR-DLG-02](delegate.md#ctr-dlg-02) | `in_use`、`limit` |

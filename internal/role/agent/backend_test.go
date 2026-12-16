@@ -22,6 +22,14 @@ func TestAgentBackendProcess(t *testing.T) {
 	if !helper {
 		return
 	}
+	// --xmesh-refuse-start=<path> makes every start exit while <path> exists, so a test can keep a backend crashed.
+	for _, arg := range os.Args {
+		if marker, ok := strings.CutPrefix(arg, "--xmesh-refuse-start="); ok {
+			if _, e := os.Stat(marker); e == nil {
+				os.Exit(3)
+			}
+		}
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "ida", Version: "1"}, nil)
 	for _, name := range []string{"echo", "crash"} {
 		name := name

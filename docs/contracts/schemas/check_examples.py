@@ -40,6 +40,7 @@ if "date-time" not in FormatChecker.checkers:
     "error-conflict.json": "error.schema.json",
     "error-policy-denied.json": "error.schema.json",
     "error-exec-saturated.json": "error.schema.json",
+    "error-not-found-backend.json": "error.schema.json",
     "lease.json": "lease.schema.json",
     "audit-event.json": "audit-event.schema.json",
     "audit-progress-unrouted.json": "audit-event.schema.json",
@@ -55,6 +56,7 @@ if "date-time" not in FormatChecker.checkers:
 # 反例同样按文件名选择模式。这些文件必须无法通过校验。
 反例 = {
     "invalid/error-busy-missing-holder.json": "error.schema.json",
+    "invalid/error-not-found-bare.json": "error.schema.json",
     "invalid/config-relay.json": "config.schema.json",
     "invalid/config-lan-ephemeral.json": "config.schema.json",
     "invalid/config-pat-empty-scopes.json": "config.schema.json",

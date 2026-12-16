@@ -361,6 +361,12 @@ func (a *actor) refresh() {
 		return
 	}
 	a.mu.Lock()
+	if a.bridge != b {
+		// The backend restarted while this listing was in flight. The supervisor has already
+		// installed the new connection's catalogue, so this listing is stale and must not replace it.
+		a.mu.Unlock()
+		return
+	}
 	changed := !reflect.DeepEqual(tools, a.tools)
 	a.setToolsLocked(tools)
 	a.mu.Unlock()
@@ -554,6 +560,11 @@ func (m *Manager) Call(ctx context.Context, caller, name string, raw json.RawMes
 		if ctx.Err() != nil {
 			return nil, toolerr.New("timeout", "后端调用超时", "timeout_ms", 0)
 		}
+		if reason, answered := mcpmux.ProtocolError(e); answered {
+			// The backend answered with a JSON-RPC error, so its connection is alive. Keep the
+			// lease and the backend rather than treating the call as a transport failure.
+			return nil, toolerr.New("not_found", "后端没有此工具，或拒绝了此调用", "resource", "backend:"+backend, "tool", tool, "reason", reason)
+		}
 		// A failed call is the first sign of a crash. Record it before the caller learns of it, so that an
 		// acquire issued after this error cannot be granted on the dead bridge.
 		if a.crash(b) {
@@ -630,6 +641,50 @@ func (m *Manager) Control(ctx context.Context, caller, name string, raw json.Raw
 	a.mu.Unlock()
 	return held, err
 }
+
+// Connection returns the bridge of the running backend, or nil while it is not running. It reads the
+// existing actor and never spawns one.
+func (m *Manager) Connection(name string) *mcpmux.Bridge {
+	m.mu.Lock()
+	a := m.instances[name]
+	m.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state != "running" {
+		return nil
+	}
+	return a.bridge
+}
+
+// Confirm runs after backend_acquire granted a lease and the caller's tool catalogue was synced.
+// connection is the bridge Connection returned after the grant. The grant stands only while that same
+// connection is still running and the lease has not been invalidated since it was granted. A crash
+// invalidates the lease and a restart replaces the connection, so either one revokes the grant. A nil
+// connection (the backend was not running) is refused. Otherwise the grant is revoked, so no success
+// response carries a lease the backend no longer honours. It reads the existing actor and never spawns one.
+func (m *Manager) Confirm(name string, granted lease.Lease, connection *mcpmux.Bridge) error {
+	m.mu.Lock()
+	a := m.instances[name]
+	m.mu.Unlock()
+	var e error
+	if a == nil {
+		e = toolerr.New("backend_unavailable", "后端暂时不可用", "resource", "backend:"+name, "attempts", 1)
+	} else {
+		a.mu.Lock()
+		current := connection != nil && a.state == "running" && a.bridge == connection
+		a.mu.Unlock()
+		if current {
+			return m.leases.Validate(granted.Resource, granted.Owner, granted.Token)
+		}
+		e = a.unavailable()
+	}
+	_ = m.leases.Release(granted.Resource, granted.Owner, granted.Token)
+	return e
+}
+
 func (m *Manager) Tools() []*mcp.Tool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

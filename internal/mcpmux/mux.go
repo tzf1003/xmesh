@@ -296,11 +296,30 @@ func (b *Bridge) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 	return tools, nil
 }
 
+// The SDK (go-sdk v1.8.0, checkResponse in mcp/streamable.go) classifies an
+// HTTP refusal before it reaches us. A transient status (429, 500, 502, 503,
+// 504) and a failed connection come back as only the unexported
+// jsonrpc2.ErrRejected sentinel, carried as a JSON-RPC error with code -32005;
+// the response body is ignored. Any other error status whose body is a
+// JSON-RPC error object (such as 400, 401, 403 or 404) comes back as the peer's
+// own error wrapped with that sentinel, and errors.As finds the peer's error
+// first, so that refusal is an answer. Any other refusal is a plain error, not
+// an answer. This relies on the SDK default: with
+// MCPGODEBUG=noprotocolerrorbody=1 the SDK ignores error-status bodies, and
+// every HTTP refusal becomes a transport failure.
+const (
+	transportRejectedCode    = -32005
+	transportRejectedMessage = "rejected by transport"
+)
+
 // ProtocolError reports whether err is a JSON-RPC error answered by the peer,
 // which proves the connection itself is alive, and returns the peer's message.
+// A transport refusal is not an answer, so the SDK's ErrRejected sentinel is
+// excluded here. A peer error carried over HTTP is an answer, because errors.As
+// finds the peer's error before the sentinel.
 func ProtocolError(err error) (string, bool) {
 	var rpc *jsonrpc.Error
-	if errors.As(err, &rpc) {
+	if errors.As(err, &rpc) && !(rpc.Code == transportRejectedCode && rpc.Message == transportRejectedMessage) {
 		return rpc.Message, true
 	}
 	return "", false
