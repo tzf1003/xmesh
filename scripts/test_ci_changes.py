@@ -61,6 +61,7 @@ class CIChanges(unittest.TestCase):
 
     def test_native_shared_and_ci_inputs(self):
         for path in ["computer-native/src/main.rs", "ui/scripts/test-native-desktop.mjs",
+                     "ui/scripts/background-desktop-fixture.cjs", "computer-native/macos/Tests/BackgroundRenderProbe.swift",
                      "ui/src/main/update/native.ts", "internal/desktopbroker/ipc.go",
                      "scripts/package_computer.py"]:
             with self.subTest(path=path):

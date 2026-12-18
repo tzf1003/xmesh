@@ -26,6 +26,71 @@ class FocusObservationStalled(Exception):
     pass
 
 
+def compile_fixture_tool(root, name, executable):
+    source = root / "computer-native/macos/Tests" / (name + ".swift")
+    subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-o", str(executable), str(source)], check=True)
+
+
+def fixture_target(info, pid, window, app_id=None):
+    matches = [item for item in info.get("targets", [])
+               if (app_id is None or item["app_id"] == app_id)
+               and json.loads(item["layout_version"])[:2] == [window, pid]]
+    assert len(matches) == 1 and matches[0]["id"], "expected exactly one disposable fixture window"
+    return matches[0]
+
+
+def check_windows(state, pid, occluded, windows, target):
+    original, cover = state["window"], state["cover_window"]
+    assert state["pid"] == pid and original > 0 and state["occluded"] is occluded
+    order = [w["id"] for w in windows]
+    assert original in order, "fixture window is off screen"
+    x1, y1, x2, y2 = windows[order.index(original)]["bounds"]
+    assert json.loads(target["layout_version"])[3:] == [x1, y1, x2-x1, y2-y1], "fixture geometry changed"
+    assert (target["width"], target["height"]) == (x2-x1, y2-y1), "fixture size changed"
+    if not occluded:
+        assert cover == 0, "unexpected fixture cover"
+        return
+    assert cover > 0 and cover in order and order.index(cover) < order.index(original), "cover must be above target"
+    front = windows[order.index(cover)]
+    left, top, right, bottom = front["bounds"]
+    assert front["alpha"] == 1 and left <= x1 < x2 <= right and top <= y1 < y2 <= bottom, "incomplete fixture cover"
+
+
+def marker_phase(probe, frame, target, epoch):
+    assert frame["desktop_epoch"] == epoch and frame["target_id"] == target["id"], "capture identity changed"
+    assert frame["layout_version"] == target["layout_version"], "capture layout changed"
+    assert frame["capture_region"] == dict(x=0, y=0, width=target["width"], height=target["height"])
+    assert abs(frame["image_height"] - frame["image_width"] * target["height"] / target["width"]) <= 1, "capture aspect ratio changed"
+    image = base64.b64decode(frame.pop("image"), validate=True)
+    size = [frame["image_width"], frame["image_height"], target["width"], target["height"]]
+    return int(subprocess.check_output([str(probe), "marker", *map(str, size)], input=image, timeout=3))
+
+
+def verify_render(capture, check_cover, phase, signal):
+    # Require both colors in different positions in response to a request made
+    # after the initial frame. A fresh frame ID alone can still mean stale pixels.
+    initial_geometry = None
+    for expected in (0, 1):
+        check_cover()
+        if expected == 1:
+            signal.touch(exist_ok=False)
+        deadline = time.monotonic() + 3
+        while True:
+            frame = capture()
+            check_cover()
+            geometry = frame["layout_version"], frame["image_width"], frame["image_height"]
+            if initial_geometry is not None:
+                assert geometry == initial_geometry, "capture geometry changed during rendering check"
+            observed = phase(frame)
+            if observed == expected:
+                initial_geometry = geometry
+                break
+            assert time.monotonic() < deadline, "fixture marker did not update" if expected else "fixture marker missing"
+            time.sleep(.1)
+            check_cover()
+    return frame
+
+
 class MouseTrace:
     """Read-only input provenance; records neither key codes nor input text."""
     def __init__(self):
@@ -109,25 +174,29 @@ def main():
     parser.add_argument("--binary", type=pathlib.Path, help="Use the actual local Gateway / Agent / protected Host MCP chain")
     parser.add_argument("--steps",default="click,text,key,drag,scroll")
     parser.add_argument("--fixture",choices=["appkit","electron"],default="appkit")
-    parser.add_argument("--occluded",action="store_true",help="Cover the AppKit target with another window of the same fixture")
+    parser.add_argument("--occluded",action="store_true",help="Cover the target with another window of the same fixture")
+    parser.add_argument("--require-background-session",action="store_true",help="Require a non-console macOS account session before testing")
     parser.add_argument("--cancel-drag",action="store_true",help="Verify native cancellation during an AppKit drag and button release")
     parser.add_argument("--pause-on-user-input",action="store_true",help="Enable the kernel's target-scoped user-intervention policy")
     parser.add_argument("--reject-other-window-key",action="store_true",help="Verify native keyboard delivery refuses another window in the same app")
     options = parser.parse_args()
+    if not __debug__:
+        parser.error("background acceptance requires Python assertions")
     assert os.environ.get("XMESH_TEST_ALLOW_BACKGROUND_INPUT") == "1", "obtain desktop-user approval and set XMESH_TEST_ALLOW_BACKGROUND_INPUT=1"
     assert options.helper.is_absolute() and options.helper.is_file()
-    assert not options.occluded or options.fixture=="appkit","occlusion fixture requires AppKit"
     assert not options.cancel_drag or (options.fixture=="appkit" and not options.binary),"native cancellation fixture requires AppKit without --binary"
     assert not options.pause_on_user_input or options.binary,"user-intervention policy requires --binary"
-    assert not options.reject_other_window_key or (options.binary and options.occluded),"other-window rejection requires MCP and the occluded AppKit fixture"
+    assert not options.reject_other_window_key or (options.binary and options.occluded and options.fixture=="appkit"),"other-window rejection requires MCP and the occluded AppKit fixture"
     steps=options.steps.split(',')
     assert steps and all(step in ('click','sky_click','text','append','key','native_key','drag','scroll') for step in steps)
     assert "append" not in steps or "text" in steps, "append expects the text step, which writes the base value"
     root = pathlib.Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="xmesh-background-accept-") as temporary, ExitStack() as cleanup:
         directory = pathlib.Path(temporary)
+        probe = directory / "render-probe"
+        compile_fixture_tool(root, "BackgroundRenderProbe", probe)
         observer_binary=directory/'observer'
-        subprocess.run(['xcrun','swiftc','-swift-version','5','-parse-as-library','-o',str(observer_binary),str(root/'computer-native/macos/Tests/DesktopObserver.swift')],check=True)
+        compile_fixture_tool(root, "DesktopObserver", observer_binary)
         observer=subprocess.Popen([str(observer_binary),str(directory/'observation.json')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         cleanup.callback(stop_process,observer)
         deadline=time.monotonic()+5
@@ -135,14 +204,15 @@ def main():
             assert observer.poll() is None and time.monotonic()<deadline,'observer failed to start'
             time.sleep(.03)
         observation_file=directory/'observation.json'
-        app_id = "app.xmesh.background-test." + uuid.uuid4().hex
+        app_id = None
         if options.fixture=="appkit":
+            app_id = "app.xmesh.background-test." + uuid.uuid4().hex
             app = directory / "Xmesh Background Fixture.app"
             executable = app / "Contents/MacOS/fixture"
             executable.parent.mkdir(parents=True)
             with (app / "Contents/Info.plist").open("wb") as stream:
                 plistlib.dump({"CFBundleIdentifier": app_id, "CFBundleExecutable": "fixture", "CFBundleName": "Xmesh Background Fixture", "CFBundlePackageType": "APPL", "LSUIElement": True}, stream)
-            subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-o", str(executable), str(root / "computer-native/macos/Tests/BackgroundFixture.swift")], check=True)
+            compile_fixture_tool(root, "BackgroundFixture", executable)
             subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)
             fixture_command=[str(executable),str(directory)]
         else:
@@ -241,15 +311,16 @@ def main():
             while "background:keyboard" not in info.get("capabilities",[]) or (options.pause_on_user_input and not info.get("user_input_monitor")):
                 assert time.monotonic()<deadline,"native background input not ready"
                 time.sleep(.05);info=call("info",{})
-            def fixture_target(info):
-                if options.fixture=="appkit":
-                    window=json.loads(state_file.read_text())["window"]
-                    return next((item for item in info.get("targets",[]) if item["app_id"]==app_id and json.loads(item["layout_version"])[0]==window),None)
-                # This acceptance fixture owns this exact process. Window layout
-                # metadata is executor-issued; no arbitrary app is selected.
-                return next((item for item in info.get("targets",[]) if json.loads(item["layout_version"])[1]==fixture.pid),None)
-            target = fixture_target(info)
-            assert target, "disposable fixture window not discovered"
+            if options.require_background_session:
+                assert info.get("session") == "background", "expected a non-console macOS session"
+            state = json.loads(state_file.read_text())
+            target = fixture_target(info, fixture.pid, state["window"], app_id)
+            def check_cover():
+                current = json.loads(state_file.read_text())
+                assert fixture.poll() is None and all(current[key] == state[key] for key in ("window", "cover_window")), "fixture window changed"
+                windows = json.loads(subprocess.check_output([str(probe), "windows", str(fixture.pid)], timeout=3))
+                check_windows(current, fixture.pid, options.occluded, windows, target)
+            check_cover()
             if mcp:
                 session = tool("open", {"mode": "control", "interaction": "background", "target_id": target["id"], "ttl_seconds": 30})["structuredContent"]
                 identity = {key: session[key] for key in ("session_id", "desktop_epoch", "lease_token")}
@@ -299,17 +370,26 @@ def main():
                     if interference:return
             # AppKit can finish initial placement after its first state write.
             # Re-observation before input is safe; input actions are never retried.
-            for attempt in range(5):
-                try:
-                    frame = call("capture", {"target_id": target["id"], "max_width": 1280})
-                    break
-                except AssertionError:
-                    if attempt==4:raise
-                    time.sleep(.15)
-                    info=call("info",{})
-                    target=fixture_target(info)
-                    assert target,"disposable target disappeared"
-            assert frame["target_id"] == target["id"] and len(base64.b64decode(frame.pop("image"))) > 100
+            def capture():
+                nonlocal target
+                for attempt in range(5):
+                    try:
+                        return call("capture", {"target_id": target["id"], "max_width": 1280})
+                    except AssertionError:
+                        if attempt == 4: raise
+                        time.sleep(.15)
+                        refreshed = call("info", {})
+                        candidate = fixture_target(refreshed, fixture.pid, state["window"], app_id)
+                        assert refreshed["desktop_epoch"] == info["desktop_epoch"] and candidate["id"] == target["id"]
+                        target = candidate
+                        check_cover()
+            frame = verify_render(capture, check_cover, lambda f: marker_phase(probe, f, target, info["desktop_epoch"]), directory / "marker-next")
+            def check_session():
+                current = call("info", {})
+                assert current.get("session") == info.get("session") and current["desktop_epoch"] == info["desktop_epoch"], "desktop session changed"
+            check_session()
+            print(json.dumps({"background_step":"marker-update", "fixture":options.fixture, "occluded":options.occluded,
+                              "session":info.get("session"), "result":"PASS"}),flush=True)
             baseline = pointer_and_focus()
             assert baseline[2] not in (fixture.pid,native_pid), {"phase":"capture","test_process_became_foreground":True,"fixture":baseline[2]==fixture.pid}
             print(json.dumps({"background_fixture_pid":fixture.pid,"native_executor_pid":native_pid,"baseline_foreground_pid":baseline[2],"baseline_foreground_app":baseline[3]}),flush=True)
@@ -320,13 +400,13 @@ def main():
             assert baseline[2] not in (fixture.pid,native_pid),"test process became foreground before input"
             assert baseline[5],"foreground AX focus identity unavailable; no input emitted"
             watch = threading.Thread(target=monitor, daemon=True); watch.start()
-            state = json.loads(state_file.read_text())
-            assert state.get("occluded",False)==options.occluded
+            check_cover()
             def point(name):
                 p = state[name]
                 return {"x": int(p["x"] * frame["image_width"] / target["width"]), "y": int(p["y"] * frame["image_height"] / target["height"])}
             results = []
             def act(name, actions):
+                check_cover()
                 result = call("execute", {"desktop_epoch": info["desktop_epoch"], "lease_token": "1", "action_id": name, "interaction": "background", "target_id": target["id"], "frame": frame, "actions": actions})
                 results.append({"action": name, "state": result["state"], "error": result.get("error")})
                 assert result["state"] == "executed", {"result":results[-1],"interference":interference,"fixture_state":json.loads(state_file.read_text())}
@@ -351,10 +431,13 @@ def main():
             result = json.loads(state_file.read_text())
             observed = {"clicks": result["clicks"], "value": result["value"], "drag": result["drag_complete"], "scrolled": result["scroll_y"] != state["scroll_y"]}
             assert len(results)==len(steps),observed
+            check_cover()
+            check_session()
             verify_monitor()
             if mcp:
                 assert tool("renew", {**identity, "ttl_seconds": 30})["structuredContent"]["lease_token"] == identity["lease_token"]
             if options.cancel_drag:
+                check_cover()
                 before=len(result["drag_events"])
                 serial+=1
                 execute_id=serial
@@ -384,12 +467,14 @@ def main():
             call("release", {"desktop_epoch": info["desktop_epoch"], "lease_token": "1"})
             if options.reject_other_window_key:
                 before=json.loads(state_file.read_text())["value"]
-                cover=json.loads(state_file.read_text())["cover_window"]
-                other=next(item for item in tool("info",{})["structuredContent"]["targets"] if json.loads(item["layout_version"])[0]==cover)
+                check_cover()
+                other=fixture_target(tool("info",{})["structuredContent"], fixture.pid, state["cover_window"], app_id)
+                assert other["id"] != target["id"], "cover must be a separate target"
                 session=tool("open",{"mode":"control","interaction":"background","target_id":other["id"],"ttl_seconds":30})["structuredContent"]
                 other_identity={key:session[key] for key in ("session_id","desktop_epoch","lease_token")}
                 try:
                     other_frame=tool("observe",{**other_identity,"max_width":1280})["structuredContent"]
+                    assert other_frame["target_id"] == other["id"] and other_frame["layout_version"] == other["layout_version"]
                     refused=tool("act",{**other_identity,"frame_id":other_frame["frame_id"],"action_id":"wrong-window-key","actions":[{"type":"key","keys":["x"]}]})["structuredContent"]
                     assert refused["state"]=="failed" and refused["executed"]==0 and refused["error"]=="background_action_unsupported",refused
                     time.sleep(.1)
@@ -397,7 +482,19 @@ def main():
                     verify_monitor()
                     print(json.dumps({"background_step":"other-window-key","result":"PASS","state":refused["state"],"executed":0}),flush=True)
                 finally:tool("close",other_identity)
-            print(json.dumps({"result": "PASS", "fixture": options.fixture,"occluded":options.occluded,"pause_on_user_input":options.pause_on_user_input, "transport": "mcp-gateway-agent-host" if mcp else "native-stdio", "actions": results,"user_activity_events":sum(pid==0 and marker==0 for _,_,pid,marker in mouse_trace.events), "checks": ["single-window-capture",*steps,*( ["cancel-drag-button-release"] if options.cancel_drag else []),*( ["reject-other-window-key"] if options.reject_other_window_key else []), "no-unexplained-system-pointer-movement", "no-target-foreground-activation", "foreground-AX-control-and-window-identity"]}, ensure_ascii=False))
+            check_cover()
+            verify_monitor()
+            print(json.dumps({
+                "result": "PASS", "fixture": options.fixture, "occluded": options.occluded, "session": info.get("session"),
+                "pause_on_user_input": options.pause_on_user_input,
+                "transport": "mcp-gateway-agent-host" if mcp else "native-stdio", "actions": results,
+                "user_activity_events": sum(pid == 0 and marker == 0 for _, _, pid, marker in mouse_trace.events),
+                "checks": ["single-window-capture", "marker-update", *(["full-window-cover"] if options.occluded else []),
+                           *steps, *(["cancel-drag-button-release"] if options.cancel_drag else []),
+                           *(["reject-other-window-key"] if options.reject_other_window_key else []),
+                           "no-unexplained-system-pointer-movement", "no-target-foreground-activation",
+                           "foreground-AX-control-and-window-identity"],
+            }, ensure_ascii=False))
         finally:
             stopped.set()
             mouse_trace.stop()
