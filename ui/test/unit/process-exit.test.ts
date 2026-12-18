@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { stopNativeTestProcess, waitForNativeExit } from "../e2e/process-exit";
+import { removeFixtureTree, stopNativeTestProcess, waitForNativeExit } from "../e2e/process-exit";
 
 test("native exit is observed while a descendant still holds the output pipe", { skip: process.platform === "win32" ? "Windows parent-exit policy can terminate the descendant; POSIX pipe inheritance case" : false }, async () => {
   const code = `const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setTimeout(()=>{},10000)'],{stdio:['ignore','inherit','inherit']}); process.stdout.write(String(child.pid),()=>process.exit(0));`;
@@ -51,4 +51,22 @@ test("fixture cleanup reclaims its native child when an automation exit request 
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     child.stdout?.destroy();
   }
+});
+
+test("profile cleanup shares a retry budget across locked descendants and surfaces permanent failures", async () => {
+  const busy = Object.assign(new Error("profile locked"), { code: "EBUSY" });
+  let calls = 0;
+  await removeFixtureTree("profile", async (directory, options) => {
+    assert.equal(directory, "profile");
+    assert.deepEqual(options, { recursive: true, force: true, maxRetries: 0 });
+    if (++calls < 3) throw busy;
+  }, 0);
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(removeFixtureTree("profile", async () => { calls++; throw busy; }, 0), error => error === busy);
+  assert.equal(calls, 9);
+  const fatal = Object.assign(new Error("disk error"), { code: "EIO" });
+  calls = 0;
+  await assert.rejects(removeFixtureTree("state", async () => { calls++; throw fatal; }, 0), error => error === fatal);
+  assert.equal(calls, 1);
 });

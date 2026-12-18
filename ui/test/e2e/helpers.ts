@@ -1,9 +1,9 @@
-import { type ElectronApplication, type Page, _electron as electron, expect } from "@playwright/test";
+import { type ElectronApplication, type Page, _electron as electron, expect, test } from "@playwright/test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { FakeKernel, type FakeKernelOptions } from "../../testserver/server";
-import { stopNativeTestProcess } from "./process-exit";
+import { removeFixtureTree, stopNativeTestProcess } from "./process-exit";
 
 export const UI_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -134,20 +134,17 @@ export async function launch(opts: { kernel?: FakeKernelOptions; publish?: boole
       closing = (async () => {
         // Test teardown must bypass the production unsaved-draft beforeunload
         // guard, then wait for the native process before deleting its profile.
-        if (child.exitCode === null && child.signalCode === null) {
-          await stopNativeTestProcess(child, () => app.evaluate(({ app, BrowserWindow }) => {
-            for (const window of BrowserWindow.getAllWindows()) window.destroy();
-            app.quit();
-          }));
-        }
-        await Promise.race([kernel.stop(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
-        // Let process and pipe cleanup callbacks run while Windows releases
-        // Chromium profile handles, with bounded retries for transient locks.
-        const removeTree = async (directory: string): Promise<void> => {
-          await fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
-        };
-        await removeTree(root);
-        await removeTree(userData);
+        await test.step("Wait for Electron exit", () => stopNativeTestProcess(child, () => app.evaluate(({ app, BrowserWindow }) => {
+          for (const window of BrowserWindow.getAllWindows()) window.destroy();
+          app.quit();
+        })));
+        const cleanup = await Promise.allSettled([
+          test.step("Stop fake kernel", () => kernel.stop(), { timeout: 5_000 }),
+          test.step("Remove fixture state", () => removeFixtureTree(root), { timeout: 15_000 }),
+          test.step("Remove Chromium profile", () => removeFixtureTree(userData), { timeout: 15_000 }),
+        ]);
+        const failures = cleanup.filter(result => result.status === "rejected");
+        if (failures.length) throw new AggregateError(failures.map(result => result.reason), "Electron fixture cleanup failed");
       })();
       return closing;
     },
