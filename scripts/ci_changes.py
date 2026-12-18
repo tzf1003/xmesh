@@ -36,7 +36,8 @@ MCP_PACKAGES = {
     "quota", "role", "sandbox", "toolerr", "winbox", "winjob",
 }
 KNOWN_PACKAGES = (NETWORK_PACKAGES | WINDOWS_PACKAGES | L2_PACKAGES
-                  | COMPUTER_PACKAGES | MCP_PACKAGES | {"ci", "onboarding"})
+                  | COMPUTER_PACKAGES | MCP_PACKAGES | {"ci", "onboarding", "hostaccount", "hostbilling", "hosted",
+                                                   "hostportal", "hostclient", "hostwire"})
 WORKFLOW_SUITES = {
     "headscale.yml": ("headscale",),
     "ui.yml": ("ui",),
@@ -70,7 +71,7 @@ def select(paths, full=False):
             selected.update(dict.fromkeys(SUITES, True))
         if matches("*.go", "cmd/*", "internal/*", "meshadmin/*", "api/*",
                    "testdata/*", "examples/*", "docs/contracts/schemas/*",
-                   "scripts/smoke*.py", "scripts/accept*.py"):
+                   "scripts/smoke*.py", "scripts/accept*.py", "scripts/accept_hosted_browser.cjs"):
             selected["go"] = True
         if path.startswith("internal/"):
             package = path.split("/")[1]
@@ -82,13 +83,13 @@ def select(paths, full=False):
                                     ("computer", COMPUTER_PACKAGES), ("ui_mcp", MCP_PACKAGES)]:
                 if package in packages:
                     selected[suite] = True
-        if matches("cmd/*", "api/*", "docs/contracts/schemas/config.schema.json"):
+        if matches("cmd/xmesh/*", "api/*", "docs/contracts/schemas/config.schema.json"):
             for suite in ("windows_native", "l2_unix", "headscale", "computer", "ui_mcp"):
                 selected[suite] = True
         if matches("meshadmin/*", "scripts/headscale_ci.py", "scripts/coexist_ci.py",
                    "scripts/oauth_client.py"):
             selected["headscale"] = True
-        if matches("ui/*", "api/control/*", "docs/contracts/schemas/control-*",
+        if matches("ui/*", "internal/hostportal/*", "scripts/accept_hosted_browser.cjs", "api/control/*", "docs/contracts/schemas/control-*",
                    "docs/contracts/schemas/config.schema.json",
                    "docs/contracts/schemas/onboarding.schema.json", "scripts/gen-onboarding-types.py"):
             selected["ui"] = True

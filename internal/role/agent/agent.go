@@ -29,6 +29,7 @@ import (
 	"os"
 	"path"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -425,6 +426,7 @@ func (a *Agent) bind(session *mcp.ServerSession, p Principal) identity.Caller {
 	}
 	return c
 }
+
 // DelegateGuard returns the guard tracking delegated subprocesses of this Agent.
 func (a *Agent) DelegateGuard() *delegateguard.Guard { return a.Delegate.Guard() }
 
@@ -643,6 +645,11 @@ func (a *Agent) server(p Principal) *mcp.Server {
 				call := req.(*mcp.CallToolRequest)
 				caller := a.bind(call.Session, p)
 				x := log.BeginExecution(a.executionCtx, caller.ID, caller.OAuthClient, a.store.Get().Node.Name, call.Params.Name, "agent")
+				if call.Params.Meta != nil {
+					if current, ok := a.Callers.Get(caller.ID); ok && slices.Contains(current.Tags, "tag:ingress") {
+						x.SetTraceID(mcpmux.TraceID(call.Params.Meta))
+					}
+				}
 				ctx = x.Context(ctx)
 				defer func() {
 					call := req.(*mcp.CallToolRequest)

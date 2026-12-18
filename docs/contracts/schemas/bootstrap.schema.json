@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xmesh:schema:bootstrap:1",
+  "title": "CTR-BOOT-01 平台签发、设备兑换与绑定结果",
+  "oneOf": [
+    {"$ref": "#/$defs/IssueRequest"},
+    {"$ref": "#/$defs/Issued"},
+    {"$ref": "#/$defs/Redeem"},
+    {"$ref": "#/$defs/Binding"}
+  ],
+  "$defs": {
+    "DeviceID": {"type": "string", "pattern": "^dev-[0-9a-f]{64}$"},
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "device_id", "name", "public_key"],
+      "properties": {
+        "version": {"const": 2},
+        "device_id": {"$ref": "#/$defs/DeviceID"},
+        "name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,62}$"},
+        "public_key": {
+          "type": "string",
+          "description": "44 字节的 Ed25519 DER SPKI，公钥与设备 ID 的对应关系由运行时检查",
+          "pattern": "^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$"
+        }
+      }
+    },
+    "IssueRequest": {"type": "object", "maxProperties": 0},
+    "Issued": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "expires_at"],
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Link.URL 签发的规范顺序，客户端另支持 HTTPS 片段形式",
+          "maxLength": 2048,
+          "pattern": "^xmesh://bind[?]v=1&server=https%3A%2F%2F(?:[A-Za-z0-9.-]+|%5B(?:[a-fA-F0-9.]|%3A)+%5D)(?:%3A[1-9][0-9]{0,4})?&token=xmb1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]&fp=[0-9a-f]{64}$"
+        },
+        "expires_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "Redeem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "device", "nonce", "ts", "proof"],
+      "properties": {
+        "token": {"type": "string", "pattern": "^xmb1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"},
+        "device": {"$ref": "#/$defs/Document"},
+        "nonce": {"type": "string", "pattern": "^[0-9A-Fa-f]{48}$"},
+        "ts": {"type": "integer", "description": "Unix 秒，运行时要求与平台时间相差至多 60 秒"},
+        "proof": {"type": "string", "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$"}
+      }
+    },
+    "Binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant_id", "server", "fp", "device_id", "server_identity"],
+      "properties": {
+        "tenant_id": {"type": "string", "pattern": "^t-[0-9a-f]{12,64}$"},
+        "server": {"type": "string", "maxLength": 300, "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?$"},
+        "fp": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "device_id": {"$ref": "#/$defs/DeviceID"},
+        "server_identity": {
+          "$ref": "#/$defs/Document",
+          "properties": {"name": {"const": "xmesh-server"}}
+        }
+      }
+    }
+  }
+}

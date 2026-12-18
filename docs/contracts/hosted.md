@@ -1,0 +1,74 @@
+# 独立托管平台
+
+## CTR-HOSTED-01
+
+[拆分 RFC](../design/21-split-bootstrap-saas-rfc.md) 的 P0 边界由[架构约束](../constraints/architecture.md#con-arch-02)和[网络约束](../constraints/network.md#con-net-08)定义。本文以单主机 `xmesh-server` 为准。管理面使用 HTTPS JSON，云端工具使用 [OAuth 保护的 MCP](oauth-authz.md#ctr-oauth-01)，设备通过[绑定](bootstrap.md)和[中继](relay.md)接入。
+
+### 本机与平台
+
+| 启动方式 | 行为 |
+| --- | --- |
+| `xmesh serve --local` | 开发用本机节点，保留回环 Agent。可使用已有本机 Gateway 和 PAT |
+| `xmesh serve --local-only` | 回环 Gateway 使用 PAT，Agent 在进程内提供服务，无需启动设备网络监听。显式启用 Tailnet、Direct 或 Cloudflare 时，命令行会解除服务单元的 `--local-only` 限定 |
+| `xmesh serve` 配置 `ingress` | 自托管单主体 OAuth，沿用原 `xmesh.yaml`、口令和设备配对 |
+| `xmesh-server --state-dir <目录> --local` | 仅允许回环监听，按实际监听地址生成 HTTPS 源，自建并复用 `loopback.pem`。不得同时指定 `--issuer`、`--cert`、`--key` |
+| `xmesh-server --state-dir <目录> --issuer <源> --cert <链> --key <私钥>` | 独立部署，校验证书主机名和有效期。`--listen` 默认 `127.0.0.1:9443`，与对外公布的源分开配置 |
+
+两个节点本地模式都允许已有有效绑定的 Agent 主动建立出站 WSS。未绑定时本机使用、离线 `xmesh pair` 和设备直连均可独立运行。平台本地模式也使用 TLS、账号、OAuth 和指纹固定。更换回环端口会改变源，保留原状态目录与监听地址才能沿用原链接所指的源和密钥。
+
+平台状态目录须独立、私有（Unix `0700`），禁止文件系统根目录。进程持有 `server.lock`。账号、计量和设备登记分别保存在 `accounts/`、`billing/`、`enrollments.json`。`tenants/<tenant>/` 下的设备身份、信任和 `oauth/` 仅归该租户使用。不得在两个发行者之间复用 OAuth 状态目录。
+
+### 源和请求边界
+
+平台源 `O` 是不带路径、末尾斜杠、用户信息、查询或片段的 `https://host[:port]`。允许 ASCII 域名、IPv4、方括号 IPv6，端口用规范十进制 `1..65535`，全长上限 300 字节。浏览器与设备共用该源的 TLS 监听器，设备握手的 SNI 规则见 [CTR-RELAY-01](relay.md#ctr-relay-01)。
+
+平台要求 TLS 和与 `O` 一致的 HTTP Host（含显式端口，忽略大小写），否则 `421 misdirected_request`。`RawPath` 非空或路径含反斜杠返回 `400 invalid_path`。响应设置 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。普通请求体上限 64 KiB，账号 JSON 另限 8 KiB，`/mcp` 为 16 MiB，计费 webhook 为 1 MiB。
+
+### 控制台 HTTP
+
+账号及设备管理的 POST 请求发送 `Origin: <O>` 和 `Content-Type: application/json`，每次一个 JSON 对象。账号接口的 GET 若带 Origin 也需同源。会话 Cookie 由注册或登录成功的响应设置。管理操作从会话取得租户，调用方不得在请求体里指定 `tenant_id`。错误形状为 `{"error":"<code>"}`。
+
+| 方法和路径 | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /healthz` | 无需登录 | 200 `{"ok":true}` |
+| `POST /v1/signup` | `email`、`password`，平台设置 `XMESH_SIGNUP_CODE` 时加 `signup_code` | 200 `{tenant_id,email}`，创建账号及独立租户 |
+| `POST /v1/login` | `email`、`password` | 200 `{tenant_id,email}`，签发会话 |
+| `GET /v1/me` | 会话 | 200 `{tenant_id,email}` |
+| `POST /v1/logout` | `{}` | 200 `{"ok":true}`，清除当前会话 |
+| `GET /v1/overview` | 会话 | 200 [概览](schemas/examples/hosted-overview.json)，含 `mcp_url`、设备及用量 |
+| `POST /v1/bootstrap` | 会话和 `{}` | 201 [一次性链接](bootstrap.md#ctr-boot-01) |
+| `POST /v1/revoke` | 会话和 `{"device_id":"<设备 ID>"}` | 200 `{"ok":true}`，撤销本租户登记与信任 |
+
+邮箱去除首尾空白并转小写，最多 254 字节。密码须为有效 UTF-8，至少 8 个字符、最多 1024 字节，禁止全空白。平台保存独立盐的 Argon2id 校验值。每个账号创建一个 `t-` 加 32 位小写十六进制的租户 ID，协议接受 `^t-[a-f0-9]{12,64}$`。会话 Cookie 使用 `Secure`、`HttpOnly`、`SameSite=Lax`、`Path=/`，绝对有效期 7 天，每租户最多 16 个会话，服务端保存令牌摘要。控制台会话、OAuth Bearer 和设备证书各有独立用途。
+
+注册按来源 IP 每小时 5 次，登录每分钟 30 次，超限返回 `429 rate_limited` 与 `Retry-After`。同一邮箱的失败预算为 15 分钟 5 次，与 OAuth 账号验证共享。无效凭据返回 `401 invalid_credentials`，邮箱重复返回 `409 email_in_use`，错误注册码返回 `403 invalid_signup_code`。管理操作无会话返回 `401 login_required`，Origin 错误返回 `403 invalid_origin`。跨租户或未知设备的撤销返回 `404 unknown_device`。
+
+### 工具目录与调用
+
+`xmesh-server --surface` 选择平台向 MCP 客户端发布的工具形式，默认 `full`，可选 `unified`、`compact`。其他非空值启动失败。该参数独立于节点 Gateway 的 `tool_surface`。三个模式都按同一租户、设备登记、套餐上限和 OAuth scope 过滤目标，`devices_list` 需要 `devices:read`。平台 `--scopes` 默认 `devices:read sys:* fs:read:*`。
+
+下表以读取别名为 `workstation` 的设备上的 `marker.txt` 为例。各行都是 MCP `tools/call` 请求的 `params`。
+
+| `--surface` | `tools/list` 中的设备工具 | 调用示例 |
+| --- | --- | --- |
+| `full` | 每台设备分别发布 `<别名>__<工具>`，按 [CTR-GW-01](gateway.md#ctr-gw-01) 限长。直接使用原参数 | `{"name":"workstation__fs_read","arguments":{"path":"marker.txt"}}` |
+| `unified` | 同名、输入 Schema 一致且可合并的工具只发布一次，增加必填字符串 `device`。同时提供搜索与通用调用 | `{"name":"fs_read","arguments":{"device":"workstation","path":"marker.txt"}}` |
+| `compact` | 仅保留目录与通用调用入口，不逐项发布设备工具 | `{"name":"tools_call","arguments":{"device":"workstation","tool":"fs_read","arguments":{"path":"marker.txt"}}}` |
+
+`unified` 和 `compact` 共用以下规则。
+
+- `tools_search` 需要 `devices:read`。可选 `device` 精确匹配别名，`pattern` 对原工具名做忽略大小写的子串匹配，空串或 `*` 匹配全部。返回的 `tools` 每项含 `device`、`tool`、`description`、`inputSchema`，仅列出已授权、仍登记且会话可用的目标。
+- `tools_call` 要求明确的 `device` 和原始 `tool`，可选 `arguments` 对象原样传给目标。内层 `arguments.device` 属于工具本身。选择器仅在当前授权目录查找，缺少目标或无法匹配时返回 `invalid_or_unavailable_target`，不会改派其他设备。
+- `unified` 只合并名称合法、输入类型为对象且未占用 `device` 属性的工具。`devices_list`、`tools_search`、`tools_call` 为保留名。同名工具的输入 Schema 冲突或与路由字段冲突时，使用 `tools_search` 和 `tools_call` 按设备访问。直接调用合并工具时，平台取出顶层 `device`，其余参数交给原工具。
+
+三种模式调用前均复核真实后端、工具权限和参数。`tools_call` 本身可见不授予对任意工具的调用权。实现见 [catalog.go](../../internal/hosted/catalog.go) 和 [edge.go](../../internal/hosted/edge.go)。
+
+### 租户、会话与计量
+
+1. 概览的 `mcp_url` 为 `O/t/<tenant>/mcp`。平台按路径选择已存在的租户，未知租户返回 `404 unknown_tenant`。每个租户使用独立 OAuth 服务、MCP HTTP 会话空间、设备目录和中继管理器。登录时必须再次核对邮箱所属租户。
+2. MCP 会话空闲超时 15 分钟。SDK 身份绑定租户、`client_id`、授权族和排序后的有效 scope。刷新保留授权族，收窄 scope 后须重新建立会话。工具目录按授权过滤，调用时复核设备 ID、信任代际、登记、scope、参数和准入。显示别名只用于展示和匹配工具权限，目标连接始终按本租户的设备 ID 选择。
+3. `devices` 只含本租户已登记且有对应信任的设备。`name` 为租户内别名，`online` 包含 `online` 与 `unstable`，`bound_at` 为登记时间。在线时 `last_seen` 为当前时间，离线时使用进程最近观察值，未知为 `null`。
+4. `usage.period` 按 UTC 月 `YYYY-MM`。free 默认 2 台设备、每月 10000 次请求，pro 为 20 台、1000000 次。`tools/call` 先按租户扣请求预算，准入失败返回工具错误 `quota_unavailable`。`rx_bytes` 和 `tx_bytes` 累计参数与结果的字节数，`checkout_enabled`、`portal_enabled` 表示相应操作是否可用。读取计量失败时可能返回全零用量结构，禁止将零上限解释成无限制。
+5. 平台可在绑定、中继、工具调用进行额外准入。计量事件仅含租户、设备、追踪 ID、工具组、长度、耗时和失败标志等元数据。设备侧继续执行 `agent.authz`、路径、命令、沙箱与配额规则，见 [CTR-AUTHZ-01](oauth-authz.md#ctr-authz-01)。
+
+[托管 Schema](schemas/hosted.schema.json) 覆盖账号、概览、OAuth 发现元数据、撤销和通用成功响应。租户与 URL 一致性、会话有效性和用量归属由运行时验证。实现入口见 [main.go](../../cmd/xmesh-server/main.go)、[server.go](../../internal/hosted/server.go)、[edge.go](../../internal/hosted/edge.go) 与 [http.go](../../internal/hostaccount/http.go)。

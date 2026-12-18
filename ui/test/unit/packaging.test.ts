@@ -11,6 +11,7 @@ const UI = path.resolve(__dirname, "..", "..", "..");
 
 interface BuilderConfig {
   appId: string;
+  protocols: { name: string; schemes: string[] }[];
   asar: boolean;
   files: string[];
   electronFuses: Record<string, boolean>;
@@ -38,6 +39,17 @@ async function loadConfig(env: Record<string, string | undefined>): Promise<{ de
 test("package.json names the repository, or electron-builder fails after packaging when the git root is not ui/", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(UI, "package.json"), "utf8")) as { repository?: unknown };
   assert.equal(typeof pkg.repository === "string" && pkg.repository.startsWith("https://github.com/"), true);
+});
+
+test("desktop installers associate xmesh with the shell and uninstall only their own Windows handler", async () => {
+  const { default: cfg } = await loadConfig({});
+  assert.deepEqual(cfg.protocols.flatMap(protocol => protocol.schemes), ["xmesh"]);
+  const nsis = fs.readFileSync(path.join(UI, "build/installer.nsh"), "utf8");
+  const handler = '"$INSTDIR\\${APP_EXECUTABLE_FILENAME}" -- "%1"';
+  assert.ok(nsis.includes('WriteRegStr HKCU "Software\\Classes\\xmesh" "URL Protocol" ""'));
+  assert.ok(nsis.includes(`WriteRegStr HKCU "Software\\Classes\\xmesh\\shell\\open\\command" "" '${handler}'`));
+  assert.ok(nsis.includes(`\${if} $0 == '${handler}'`));
+  assert.ok(nsis.includes('DeleteRegKey HKCU "Software\\Classes\\xmesh"'));
 });
 
 test("package config: release fuses come from scripts/fuses.config.mjs", async () => {

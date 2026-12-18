@@ -269,6 +269,9 @@ func (b *Bridge) notifyProgress(ctx context.Context, params *mcp.ProgressNotific
 
 func (b *Bridge) Call(ctx context.Context, name string, args any, progress Progress) (*mcp.CallToolResult, error) {
 	params := &mcp.CallToolParams{Name: name, Arguments: args}
+	if id, _ := ctx.Value(traceContextKey{}).(string); id != "" {
+		params.Meta = mcp.Meta{traceIDKey: id}
+	}
 	if progress.Send != nil && progress.Original != nil {
 		token := fmt.Sprintf("p-%d", b.sequence.Add(1))
 		route := &progressRoute{Progress: progress, ctx: ctx}

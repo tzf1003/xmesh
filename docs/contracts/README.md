@@ -6,6 +6,8 @@
 
 错误的公共形状在 [CTR-ERR-01](errors.md#ctr-err-01)。下文每个工具只列自己会返回的 `error` 码。
 
+[拆分 RFC](../design/21-split-bootstrap-saas-rfc.md) 的平台接入从 [CTR-HOSTED-01](hosted.md) 开始。控制台签发绑定链接，设备核对平台源和指纹，完成兑换后仅通过 WSS 反向接入。云端客户端从租户 `mcp_url` 发现 OAuth。原有本机 Gateway、离线配对、自托管 Ingress 的入口保持可用。
+
 ## 编号
 
 | 编号 | 文档 | 内容 |
@@ -46,7 +48,10 @@
 | [CTR-GW-04](gateway.md#ctr-gw-04) | Gateway | 发现 |
 | [CTR-GW-05](gateway.md#ctr-gw-05) | Gateway | 下线 |
 | [CTR-GW-08](gateway.md#ctr-gw-08) | Gateway | 工具表形态 `tool_surface`、`tools_call` |
-| [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) | OAuth | 端点与 PKCE |
+| [CTR-HOSTED-01](hosted.md#ctr-hosted-01) | 独立平台 | 本地模式、控制台、租户、三种工具目录、MCP 会话与用量 |
+| [CTR-BOOT-01](bootstrap.md#ctr-boot-01) | Bootstrap | 一次性链接、设备持有证明、原子登记与恢复 |
+| [CTR-RELAY-01](relay.md#ctr-relay-01) | Server Relay | 同源 TLS、设备 SNI、WSS、逻辑会话与撤销 |
+| [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) | OAuth | 自托管与租户发现、动态注册、授权同意、PKCE 与令牌 |
 | [CTR-OAUTH-02](oauth-authz.md#ctr-oauth-02) | OAuth | scope 语法 |
 | [CTR-AUTHZ-01](oauth-authz.md#ctr-authz-01) | 授权 | 双层判定 |
 | [CTR-AUD-01](audit.md#ctr-aud-01) | 审计 | 事件字段 |
@@ -81,8 +86,11 @@ Computer 的开发中契约见 [computer.md](computer.md)，验收进度见 [三
 | [schemas/lease.schema.json](schemas/lease.schema.json) | CTR-LEASE-01 |
 | [schemas/audit-event.schema.json](schemas/audit-event.schema.json) | CTR-AUD-01 |
 | [schemas/config.schema.json](schemas/config.schema.json) | CTR-CFG-01 |
+| [schemas/hosted.schema.json](schemas/hosted.schema.json) | CTR-HOSTED-01 |
+| [schemas/bootstrap.schema.json](schemas/bootstrap.schema.json) | CTR-BOOT-01 |
+| [schemas/relay.schema.json](schemas/relay.schema.json) | CTR-RELAY-01 |
 | [schemas/control-*.schema.json](schemas/) 与 [schemas/control-routes.json](schemas/control-routes.json) | CTR-CTL-01 至 CTR-CTL-15，列表见 [control.md](control.md) |
-| [schemas/examples/](schemas/examples/) | 错误与配置的正例、反例 |
+| [schemas/examples/](schemas/examples/) | 契约正例、`invalid/` 反例及[校验方式](schemas/README.md) |
 | [schemas/examples/control/](schemas/examples/control/) | 控制通道的正例，`invalid/` 下是反例，文件名 `<定义名>.<变体>.json` |
 
 模式使用 JSON Schema draft 2020-12。`$id` 使用 `urn:xmesh:schema:*`，不依赖尚未决定的公网域名。配置文件是 YAML，校验前先按 YAML 1.2 解析成 JSON 数据模型，再套 `config.schema.json`。

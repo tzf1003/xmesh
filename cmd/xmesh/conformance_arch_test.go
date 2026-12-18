@@ -50,11 +50,9 @@ func sourceFiles(t *testing.T, root string) []string {
 	return files
 }
 
-// The repository is one Go module that builds one binary named xmesh: a single
-// go.mod, a single main package (cmd/xmesh), and no cgo that would break
-// cross-compilation.
+// The desktop kernel and the hosted server share a single Go module.
 // conformance: CON-ARCH-02
-func Test_CONARCH02_SingleModuleSingleBinary(t *testing.T) {
+func Test_CONARCH02_ClientAndServer(t *testing.T) {
 	root := repositoryRoot(t)
 
 	var modules []string
@@ -104,22 +102,44 @@ func Test_CONARCH02_SingleModuleSingleBinary(t *testing.T) {
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
-	if len(dirs) != 1 || dirs[0] != "cmd/xmesh" {
-		t.Fatalf("the only package main directory must be cmd/xmesh, found %v", dirs)
+	if len(dirs) != 2 || dirs[0] != "cmd/xmesh" || dirs[1] != "cmd/xmesh-server" {
+		t.Fatalf("expected client and server package main directories, found %v", dirs)
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "cmd"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "xmesh" {
+	if len(entries) != 2 || entries[0].Name() != "xmesh" || entries[1].Name() != "xmesh-server" {
 		names := []string{}
 		for _, entry := range entries {
 			names = append(names, entry.Name())
 		}
-		t.Fatalf("cmd/ must contain only xmesh, found %v", names)
+		t.Fatalf("cmd/ must contain the client and hosted server, found %v", names)
 	}
 	if len(cgo) != 0 {
 		t.Fatalf("non-test sources must not import \"C\" (cgo breaks single-source cross-compilation): %v", cgo)
+	}
+}
+
+// Verify the full dependency graph, including transitive platform imports.
+// conformance: CON-ARCH-02
+func Test_CONARCH02_HostedServerDependencies(t *testing.T) {
+	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-deps", "./cmd/xmesh-server")
+	cmd.Dir = repositoryRoot(t)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list server dependencies: %v\n%s", err, output)
+	}
+	for dep := range strings.FieldsSeq(string(output)) {
+		name, local := strings.CutPrefix(dep, "github.com/tzf1003/xmesh/internal/")
+		if !local {
+			continue
+		}
+		root, _, _ := strings.Cut(name, "/")
+		switch root {
+		case "app", "exec", "winbox", "winjob", "pty", "computer", "sandbox", "role", "fs", "backend", "desktopbroker", "delegate":
+			t.Errorf("hosted build imports a client execution package: %s", dep)
+		}
 	}
 }
 
@@ -154,6 +174,13 @@ func Test_CONARCH02_CrossCompile(t *testing.T) {
 			cmd.Env = append(os.Environ(), "GOOS="+target.goos, "GOARCH="+target.goarch, "CGO_ENABLED=0")
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("go build for %s/%s failed: %v\n%s", target.goos, target.goarch, err, output)
+			}
+			if target.goos == "linux" {
+				server := exec.Command(goTool, "build", "-trimpath", "-o", out+"-server", "./cmd/xmesh-server")
+				server.Dir, server.Env = root, cmd.Env
+				if output, err := server.CombinedOutput(); err != nil {
+					t.Fatalf("build server for %s: %v\n%s", target.goarch, err, output)
+				}
 			}
 			if _, err := os.Stat(out); err != nil {
 				t.Fatal("binary not produced:", err)

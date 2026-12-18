@@ -44,6 +44,7 @@ const bundledComputer = (to) => computer ? [{ from: computer, to }] : [];
 export default {
   appId: "app.xmesh.ui",
   productName: "xmesh",
+  protocols: [{ name: "xmesh device binding", schemes: ["xmesh"] }],
   copyright: "xmesh authors",
   artifactName: "xmesh-ui-${version}-${os}-${arch}.${ext}",
   directories: { output: "release", buildResources: "build" },

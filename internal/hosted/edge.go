@@ -1,0 +1,159 @@
+package hosted
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tzf1003/xmesh/internal/devicelink"
+	"github.com/tzf1003/xmesh/internal/mcpmux"
+	"github.com/tzf1003/xmesh/internal/oauth"
+)
+
+// Every tenant owns a separate HTTP session namespace. The SDK also checks
+// the OAuth grant and effective scopes when an existing MCP session is used.
+func (t *tenant) mcpHandler() http.Handler {
+	stream := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		token, ok := oauth.FromContext(r.Context())
+		if !ok {
+			return nil
+		}
+		return t.newView(token)
+	}, &mcp.StreamableHTTPOptions{SessionTimeout: 15 * time.Minute, MaxRequestBodyBytes: 16 << 20})
+	verified := auth.RequireBearerToken(func(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
+		tok, ok := oauth.FromContext(ctx)
+		if !ok || tok.Family == "" {
+			return nil, auth.ErrInvalidToken
+		}
+		scopes := slices.Clone(tok.Scopes)
+		slices.Sort(scopes)
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{t.id, tok.ClientID, tok.Family, strings.Join(scopes, " ")}, "\x00"))))
+		return &auth.TokenInfo{UserID: key, Scopes: scopes, Expiration: tok.Expires}, nil
+	}, nil)(stream)
+	return http.NewCrossOriginProtection().Handler(verified)
+}
+
+type downstream struct {
+	generation uint64
+	bridge     *mcpmux.Bridge
+	session    *devicelink.Session
+}
+type view struct {
+	tenant    *tenant
+	token     oauth.Token
+	server    *mcp.Server
+	once      sync.Once
+	mu        sync.Mutex
+	closed    bool
+	peers     map[string]downstream
+	jobs      map[string]*refreshJob
+	refreshMu sync.Mutex
+	exposed   map[string][32]byte
+	catalog   []target
+}
+
+func (t *tenant) newView(tok oauth.Token) *mcp.Server {
+	v := &view{tenant: t, token: tok, peers: make(map[string]downstream), jobs: map[string]*refreshJob{}, exposed: make(map[string][32]byte)}
+	v.server = mcp.NewServer(&mcp.Implementation{Name: "xmesh-server", Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}}})
+	if oauth.Allows(tok.Scopes, "", "devices_list", "") {
+		v.server.AddTool(&mcp.Tool{Name: "devices_list", Description: "List the devices bound to this workspace and their connection status.", InputSchema: map[string]any{"type": "object", "additionalProperties": false}}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return result(map[string]any{"devices": t.devices()}, false), nil
+		})
+	}
+	v.addSelectors()
+	v.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, r mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" || method == "tools/call" {
+				upstream := r.GetSession().(*mcp.ServerSession)
+				v.once.Do(func() { go func() { _ = upstream.Wait(); v.close() }() })
+				v.mu.Lock()
+				ready := len(v.catalog) > 0
+				v.mu.Unlock()
+				if method == "tools/list" || (!ready && r.(*mcp.CallToolRequest).Params.Name != "devices_list") {
+					v.refresh(ctx, upstream)
+				}
+				if method == "tools/call" {
+					if e := t.billing.Admit(t.id); e != nil {
+						return result(map[string]string{"error": "quota_unavailable"}, true), nil
+					}
+					start := time.Now()
+					ev := &UsageEvent{TenantContext: TenantContext{TenantID: t.id, TraceID: newTraceID()}, ToolGroup: "gateway"}
+					reply, e := next(context.WithValue(ctx, usageKey{}, ev), method, r)
+					ev.Failed = e != nil
+					if reply, ok := reply.(*mcp.CallToolResult); ok && reply != nil {
+						if reply.Meta == nil {
+							reply.Meta = mcp.Meta{}
+						}
+						reply.Meta["xmesh/trace_id"] = ev.TraceID
+						ev.Failed = ev.Failed || reply.IsError
+					}
+					size := int64(len(r.(*mcp.CallToolRequest).Params.Arguments))
+					encoded, _ := json.Marshal(reply)
+					ev.RxBytes, ev.TxBytes, ev.Duration = size, int64(len(encoded)), time.Since(start)
+					if t.usage != nil {
+						t.usage(*ev)
+					}
+					if err := t.billing.Record(t.id, ev.RxBytes, ev.TxBytes); err != nil {
+						slog.Warn("usage write failed")
+					}
+					return reply, e
+				}
+			}
+			return next(ctx, method, r)
+		}
+	})
+	return v.server
+}
+func result(x any, bad bool) *mcp.CallToolResult {
+	b, _ := json.Marshal(x)
+	return &mcp.CallToolResult{IsError: bad, StructuredContent: x, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+}
+func (v *view) forward(d deviceView, peer downstream, tool, backend string) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		denied := func() (*mcp.CallToolResult, error) {
+			return result(map[string]string{"error": "policy_denied"}, true), nil
+		}
+		t := v.tenant
+		grant, ok := t.trust.Find(d.ID)
+		if !ok || grant.Generation != d.Generation || !t.reg.active(t.id, d.ID) || peer.session.Closed() {
+			return denied()
+		}
+		args := map[string]json.RawMessage{}
+		if len(req.Params.Arguments) > 0 && json.Unmarshal(req.Params.Arguments, &args) != nil {
+			return denied()
+		}
+		target := backend
+		if strings.HasPrefix(tool, "backend_") || strings.HasPrefix(tool, "backend.") {
+			if target == "" {
+				_ = json.Unmarshal(args["name"], &target)
+			}
+		}
+		if !allowed(v.token.Scopes, d.Name, tool, backend) || (backend == "" && !oauth.Allows(v.token.Scopes, d.Name, tool, target)) || !oauth.AllowsArguments(v.token.Scopes, d.Name, tool, args) {
+			return denied()
+		}
+		ev := ctx.Value(usageKey{}).(*UsageEvent)
+		ev.DeviceID, ev.ToolGroup = d.ID, toolGroup(tool, backend)
+		if !t.admit(ctx, ev.TenantContext, "call") || !t.inPlan(d.ID) {
+			return denied()
+		}
+		ctx = mcpmux.WithTraceID(ctx, ev.TraceID)
+		out, e := peer.bridge.Call(ctx, tool, args, mcpmux.Progress{Original: req.Params.GetProgressToken(), Send: req.Session.NotifyProgress})
+		if e != nil {
+			if errors.Is(e, context.Canceled) {
+				return nil, context.Canceled
+			}
+			return result(map[string]string{"error": "device_unavailable"}, true), nil
+		}
+		return out, nil
+	}
+}

@@ -493,3 +493,17 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 ## 2026-12-18 agent-desktop 窗口标识与 ref 验收（#288）
 
 `computer_snapshot` 接受 Linux AT-SPI 的窗口标识，例如 `w-1.9-org-a11y-atspi-accessible-4`。`TestSnapshotWindowIDs` 验证标识传递和格式边界。`computer.yml` 在托管的 Linux X11 和 Windows 桌面上通过 `TestAgentDesktopFixtureRef` 调用 Go 适配器的 `Snapshot` 和 `RefAct`，以独立测试窗口的点击计数检验结果。每次执行结果见对应作业的 `report.json` 中的 `xmesh_ref`。
+
+## 2026-12-18 独立平台与 P0 契约
+
+[架构约束](constraints/architecture.md#con-arch-02)允许一个 Go 模块提供 `xmesh` 和 `xmesh-server` 两个入口。节点保留 Agent、本机 Gateway、设备配对和单主体 Ingress。平台按账号隔离租户目录、身份、OAuth、会话与用量。设备执行和资源仲裁仍在 Agent。
+
+| 范围 | 实现边界与验证入口 |
+| --- | --- |
+| [本地模式和工具目录](contracts/hosted.md) | `xmesh-server --local` 使用回环 HTTPS 与持久化证书。有效绑定的节点可主动连接平台。`--surface` 默认 `full`，支持按设备前缀、`unified` 合并工具、`compact` 通用调用三种方式 |
+| [Bootstrap](contracts/bootstrap.md) | 短期链接、SPKI 确认、设备签名、原子登记、同设备 60 秒恢复、收据发布与解绑。`TestRegistryRejectsDamagedEnrollmentsOnRestart` 检查损坏登记拒绝加载 |
+| [Server Relay](contracts/relay.md) | 浏览器与设备共用 TLS 入口。设备通过 SNI `device.xmesh.invalid` 请求 mTLS，实际拨号和 Host 保持平台地址。中继仅支持 WSS，子协议 `xmesh-link-v2`。设备直连路径与 `mesh.mode: relay` 配置拒绝规则保持原样 |
+| [OAuth](contracts/oauth-authz.md) | 每租户一个发行者与 MCP 资源。缺省 `devices:read sys:* fs:read:*`，登录页展示资源、权限和回调，要求主动同意。托管页面仅允许本次已注册的单一合法 HTTPS 回调源，自托管的 HTTPS 回调 CSP 保持原策略 |
+| [Schema](contracts/schemas/README.md) | 三份 Draft 2020-12 模式和正反例。`Test_CTRBOOT01_ExampleProof` 离线验证公开示例签名，`TestHostedWireSchemas` 对照本机临时平台的账号、绑定、概览与 WSS 握手 |
+
+本机已验证双入口与服务端依赖约束、原配置拒绝、绑定 CLI、账号与登记隔离、节点两种网络环境的托管接入、在途会话断线恢复，以及 OAuth 租户隔离和同源双标签页同意。HTTPS 外部回调和三种工具目录的验收点见[符合性矩阵](conformance.md#独立平台-p0-契约与接入验收)，进程级验证入口为 `scripts/accept_hosted.py`。

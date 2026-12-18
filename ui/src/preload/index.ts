@@ -14,6 +14,7 @@ const invoke = (channel: string, ...args: unknown[]): Promise<never> =>
   ipcRenderer.invoke(channel, ...args) as Promise<never>;
 
 const api: PanelApi = {
+  binding: action => invoke("xmesh:binding", action),
   navigationReady: dirty => invoke("xmesh:panel-ready", dirty),
   onNavigate: listener => {
     if (typeof listener !== "function") throw new TypeError("listener must be a function");

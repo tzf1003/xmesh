@@ -11,6 +11,9 @@ type WorkspaceTooLargeError struct {
 	Limit int
 }
 
+// WorkspaceLimit lets the error envelope read the limit without linking in a sandbox runner.
+func (e *WorkspaceTooLargeError) WorkspaceLimit() int { return int(e.Limit) }
+
 func (e *WorkspaceTooLargeError) Error() string {
 	return fmt.Sprintf("sandbox workspace holds more than %d objects", e.Limit)
 }

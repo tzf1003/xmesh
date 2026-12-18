@@ -24,6 +24,12 @@ class CIChanges(unittest.TestCase):
                 selected = select([path])
                 self.assertTrue(selected["go"] and selected["headscale"])
 
+    def test_hosted_binary_and_console(self):
+        for path in ['cmd/xmesh-server/main.go', 'internal/hosted/refresh.go', 'scripts/accept_hosted.py']:
+            self.assertEqual({s for s, enabled in select([path]).items() if enabled}, {'go'})
+        for path in ['internal/hostportal/static/portal.js', 'scripts/accept_hosted_browser.cjs']:
+            self.assertEqual({s for s, enabled in select([path]).items() if enabled}, {'go', 'ui'})
+
     def test_renderer_and_styles_run_ui(self):
         for path in ["ui/src/renderer/pages/Settings.tsx", "ui/src/renderer/styles.css"]:
             with self.subTest(path=path):

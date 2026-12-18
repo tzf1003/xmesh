@@ -1,4 +1,4 @@
-// Package oauth implements single-subject OAuth and tool scope filtering.
+// Package oauth implements OAuth and tool scope filtering for one XMesh issuer per server.
 package oauth
 
 import (

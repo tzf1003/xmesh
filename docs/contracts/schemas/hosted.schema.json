@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xmesh:schema:hosted:1",
+  "title": "CTR-HOSTED-01 控制台账号、设备和用量",
+  "oneOf": [
+    {"$ref": "#/$defs/Credentials"},
+    {"$ref": "#/$defs/Account"},
+    {"$ref": "#/$defs/Overview"},
+    {"$ref": "#/$defs/ProtectedResource"},
+    {"$ref": "#/$defs/AuthorizationServer"},
+    {"$ref": "#/$defs/Revoke"},
+    {"$ref": "#/$defs/OK"}
+  ],
+  "$defs": {
+    "Tenant": {"type": "string", "pattern": "^t-[0-9a-f]{12,64}$"},
+    "DeviceID": {"type": "string", "pattern": "^dev-[0-9a-f]{64}$"},
+    "Email": {"type": "string", "format": "email", "maxLength": 254},
+    "Count": {"type": "integer", "minimum": 0},
+    "Issuer": {"type": "string", "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?/t/t-[0-9a-f]{12,64}$"},
+    "MCP": {"type": "string", "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?/t/t-[0-9a-f]{12,64}/mcp$"},
+    "Endpoint": {"type": "string", "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?/t/t-[0-9a-f]{12,64}/oauth/(authorize|token|register)$"},
+    "Scopes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^\\S+$"}},
+    "ProtectedResource": {
+      "type": "object",
+      "required": ["resource", "authorization_servers", "bearer_methods_supported", "scopes_supported"],
+      "properties": {
+        "resource": {"$ref": "#/$defs/MCP"},
+        "authorization_servers": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/Issuer"}},
+        "bearer_methods_supported": {"const": ["header"]},
+        "scopes_supported": {"$ref": "#/$defs/Scopes"}
+      }
+    },
+    "AuthorizationServer": {
+      "type": "object",
+      "required": [
+        "issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint",
+        "code_challenge_methods_supported", "grant_types_supported", "response_types_supported",
+        "token_endpoint_auth_methods_supported", "scopes_supported", "authorization_response_iss_parameter_supported"
+      ],
+      "properties": {
+        "issuer": {"$ref": "#/$defs/Issuer"},
+        "authorization_endpoint": {"$ref": "#/$defs/Endpoint", "pattern": "/authorize$"},
+        "token_endpoint": {"$ref": "#/$defs/Endpoint", "pattern": "/token$"},
+        "registration_endpoint": {"$ref": "#/$defs/Endpoint", "pattern": "/register$"},
+        "code_challenge_methods_supported": {"const": ["S256"]},
+        "grant_types_supported": {"const": ["authorization_code", "refresh_token"]},
+        "response_types_supported": {"const": ["code"]},
+        "token_endpoint_auth_methods_supported": {"const": ["none", "client_secret_basic"]},
+        "scopes_supported": {"$ref": "#/$defs/Scopes"},
+        "authorization_response_iss_parameter_supported": {"const": true}
+      }
+    },
+    "Credentials": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email", "password"],
+      "properties": {
+        "email": {"$ref": "#/$defs/Email"},
+        "password": {"type": "string", "minLength": 8, "maxLength": 1024, "pattern": "\\S", "writeOnly": true},
+        "signup_code": {"type": "string", "writeOnly": true}
+      }
+    },
+    "Account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant_id", "email"],
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/Tenant"},
+        "email": {"$ref": "#/$defs/Email"}
+      }
+    },
+    "Device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "name", "online", "bound_at", "last_seen"],
+      "properties": {
+        "device_id": {"$ref": "#/$defs/DeviceID"},
+        "name": {"type": "string", "minLength": 1},
+        "online": {"type": "boolean"},
+        "bound_at": {"type": "string", "format": "date-time"},
+        "last_seen": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "Usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan", "period", "device_limit", "request_limit", "requests", "rx_bytes", "tx_bytes", "checkout_enabled", "portal_enabled"],
+      "properties": {
+        "plan": {"enum": ["free", "pro", ""]},
+        "period": {"type": "string", "pattern": "^(?:[0-9]{4}-(?:0[1-9]|1[0-2]))?$"},
+        "device_limit": {"$ref": "#/$defs/Count"},
+        "request_limit": {"$ref": "#/$defs/Count"},
+        "requests": {"$ref": "#/$defs/Count"},
+        "rx_bytes": {"$ref": "#/$defs/Count"},
+        "tx_bytes": {"$ref": "#/$defs/Count"},
+        "checkout_enabled": {"type": "boolean"},
+        "portal_enabled": {"type": "boolean"}
+      },
+      "if": {"properties": {"plan": {"const": ""}}},
+      "then": {
+        "description": "读取计量失败时的零值快照",
+        "properties": {
+          "period": {"const": ""}, "device_limit": {"const": 0}, "request_limit": {"const": 0},
+          "requests": {"const": 0}, "rx_bytes": {"const": 0}, "tx_bytes": {"const": 0},
+          "checkout_enabled": {"const": false}, "portal_enabled": {"const": false}
+        }
+      },
+      "else": {"properties": {"period": {"minLength": 7}}}
+    },
+    "Overview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant_id", "email", "mcp_url", "devices", "usage"],
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/Tenant"},
+        "email": {"$ref": "#/$defs/Email"},
+        "mcp_url": {"$ref": "#/$defs/MCP"},
+        "devices": {"type": "array", "items": {"$ref": "#/$defs/Device"}},
+        "usage": {"$ref": "#/$defs/Usage"}
+      }
+    },
+    "Revoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id"],
+      "properties": {"device_id": {"$ref": "#/$defs/DeviceID"}}
+    },
+    "OK": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok"],
+      "properties": {"ok": {"const": true}}
+    }
+  }
+}

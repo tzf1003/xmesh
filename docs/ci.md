@@ -5,6 +5,7 @@
 | 改动或事件 | 验证范围 |
 | --- | --- |
 | 普通文档 | 契约、文档链接、符合性矩阵、生成类型和 CI 脚本 |
+| 托管平台 | `cmd/xmesh-server` 和托管包运行 Go 验证。Linux 另起独立服务和双客户端执行 `scripts/accept_hosted.py` |
 | Go 内核 | 三平台 race/vet/进程冒烟和原生用户服务；网络、Windows 原生、Unix L2 按受影响包追加 |
 | UI renderer、样式 | 三平台单测与类型检查、Windows/macOS Electron 端到端 |
 | UI MCP、主进程或桥接层 | 追加 UI MCP 浏览器与内核集成；主进程及桌面接入相关改动追加原生桌面验收 |

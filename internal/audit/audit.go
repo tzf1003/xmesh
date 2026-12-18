@@ -178,6 +178,7 @@ func (l *Logger) recordSessionOrigin(x *Execution, origin, oauthSession, caller,
 	record := map[string]any{"time": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "event": event, "caller": caller, "device": device, "tool": tool, "args_digest": Digest(args, resolved), "status": status, "error": code, "duration_ms": max(int64(0), duration.Milliseconds()), "output_sha256": hash(b)}
 	if x != nil {
 		row := x.snapshot()
+		x.addTrace(record)
 		record["execution_id"], record["started_at"], record["layer"] = row.ID, row.StartedAt, row.Layer
 		if row.RunID != "" {
 			record["run_id"], record["task_status"] = row.RunID, row.TaskStatus

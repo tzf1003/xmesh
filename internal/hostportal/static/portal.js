@@ -1,0 +1,381 @@
+import { clearBinding, prepareBinding } from './bind.js';
+
+const $ = id => document.getElementById(id);
+const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false });
+const timestamp = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', hour12: false });
+const count = new Intl.NumberFormat('zh-CN');
+let signup = false;
+let account;
+let selectedID;
+let toastTimer;
+let passwordTimer;
+
+// Do not echo untrusted error bodies (which can contain request data or URLs).
+const messages = new Map(Object.entries({
+  invalid_credentials: '邮箱或密码不正确，请重新输入。',
+  invalid_email_or_password: '请检查邮箱格式，密码至少需要 8 个字符。',
+  invalid_signup_code: '请填写有效的注册码。',
+  email_in_use: '该邮箱已注册，请直接登录。',
+  rate_limited: '请求过于频繁，请稍后重试。',
+  invalid_origin: '请求来源校验失败，请使用控制台的 HTTPS 地址。',
+  tenant_unavailable: '当前工作区暂时不可用，请稍后重试。',
+  storage_unavailable: '数据服务暂时不可用，请稍后重试。',
+  device_limit: '已达到设备上限，请先撤销闲置设备或升级套餐。',
+  pending_link_limit: '待使用的绑定链接过多，请等待旧链接到期。',
+  unknown_device: '设备已移除，请关闭窗口并刷新状态。',
+  trust_unavailable: '设备权限同步失败，请刷新状态并联系管理员。',
+  billing_unavailable: '计费服务暂时不可用，请稍后重试。',
+  billing_failed: '无法创建计费会话，请稍后重试。',
+  billing_disabled: '管理员尚未启用在线计费。',
+}));
+
+class APIError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function message(error) {
+  return error instanceof APIError ? error.message : '处理响应时出错，请刷新后重试。';
+}
+
+async function api(path, body) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const init = {
+      signal: controller.signal, mode: 'same-origin', credentials: 'same-origin',
+      redirect: 'error', cache: 'no-store', headers: { Accept: 'application/json' },
+    };
+    if (body !== undefined) {
+      init.method = 'POST';
+      init.headers['Content-Type'] = 'application/json';
+      // Preserve the Origin required by the server's POST check.
+      init.referrerPolicy = 'strict-origin';
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(`/v1/${path}`, init);
+    const raw = await response.text();
+    let data;
+    try {
+      if (raw) data = JSON.parse(raw);
+    } catch {
+      // Report the HTTP status even if a proxy returned a non-JSON error page.
+    }
+    if (!response.ok || data?.error) {
+      const fallback = response.status >= 500 ? 'API 服务暂时不可用' : '请求失败';
+      throw new APIError(messages.get(data?.error) || `${fallback}（HTTP ${response.status}），请稍后重试。`, response.status);
+    }
+    if (!raw && (path === 'logout' || path === 'revoke')) return;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new APIError('API 返回的内容无效，请检查服务状态。');
+    return data;
+  } catch (error) {
+    if (error instanceof APIError) throw error;
+    throw new APIError(controller.signal.aborted ? 'API 响应超时，请检查网络后重试。' : '无法连接 API，请检查网络或服务状态。');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function notice(id, text = '') {
+  $(id).textContent = text;
+  $(id).hidden = !text;
+}
+
+function toast(text) {
+  clearTimeout(toastTimer);
+  notice('toast', text);
+  toastTimer = setTimeout(() => notice('toast'), 3000);
+}
+
+function show(page) {
+  for (const id of ['startup', 'auth', 'console']) $(id).hidden = id !== page;
+}
+
+function passwordVisible(visible) {
+  clearTimeout(passwordTimer);
+  if (visible) passwordTimer = setTimeout(() => passwordVisible(false), 10000);
+  $('password').type = visible ? 'text' : 'password';
+  $('toggle-password').setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+  $('toggle-password').querySelector('use').setAttribute('href', `/portal/icons.svg#${visible ? 'hidden' : 'eye'}`);
+}
+
+function setSignup(enabled) {
+  signup = enabled;
+  $('auth-title').textContent = signup ? '创建账号' : '登录控制台';
+  $('switch-hint').textContent = signup ? '已有账号？' : '还没有账号？';
+  $('switch').textContent = signup ? '直接登录' : '注册账号';
+  $('signin').querySelector('span').textContent = signup ? '注册并登录' : '登录';
+  $('password').autocomplete = signup ? 'new-password' : 'current-password';
+  $('password').placeholder = signup ? '至少 8 个字符' : '请输入密码';
+  $('code-field').hidden = !signup;
+  $('signup-code').disabled = !signup;
+  $('signup-code').value = $('password').value = '';
+  passwordVisible(false);
+  notice('auth-error');
+}
+
+function signOut(reason) {
+  account = selectedID = null;
+  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  clearBinding();
+  $('devices').replaceChildren();
+  $('overview').hidden = true;
+  $('add').disabled = true;
+  for (const id of ['device-stats', 'plan', 'period', 'device-count', 'request-count', 'rx', 'tx']) $(id).textContent = '';
+  for (const bar of document.querySelectorAll('progress')) bar.removeAttribute('value');
+  for (const id of ['mcp-url', 'account-email', 'avatar', 'updated', 'revoke-name', 'revoke-id', 'toast', 'console-error', 'billing-error']) notice(id);
+  $('credentials').reset();
+  setSignup(false);
+  notice('auth-error', reason);
+  $('auth-host').textContent = location.host;
+  show('auth');
+}
+
+// Serialize mutations and refreshes so that a late overview cannot overwrite
+// a successful revocation or the next account's state.
+let busy = false;
+async function perform(button, errorTarget, operation) {
+  if (busy) return;
+  busy = true;
+  notice(errorTarget);
+  button.setAttribute('aria-busy', 'true');
+  button.disabled = true;
+  try {
+    await operation();
+  } catch (error) {
+    if (account && error.status === 401) signOut('登录已过期，请重新登录。');
+    else notice(errorTarget, message(error));
+  } finally {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+    busy = false;
+  }
+}
+
+function text(value) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function requireAccount(data) {
+  if (!text(data.email) || !text(data.tenant_id)) throw new APIError('API 未返回有效账号信息，请重试。');
+}
+
+async function signedIn(data) {
+  requireAccount(data);
+  account = { email: data.email, tenant_id: data.tenant_id };
+  $('credentials').reset();
+  passwordVisible(false);
+  notice('account-email', data.email);
+  notice('avatar', Array.from(data.email)[0].toUpperCase());
+  show('console');
+  await refresh();
+}
+
+async function start() {
+  show('startup');
+  $('retry').hidden = true;
+  if (location.protocol !== 'https:') {
+    notice('startup-message', '请使用 HTTPS 地址访问 xmesh 控制台。');
+    return;
+  }
+  notice('startup-message', '正在连接控制台…');
+  busy = true;
+  try {
+    await signedIn(await api('me'));
+  } catch (error) {
+    if (error.status === 401) signOut();
+    else {
+      notice('startup-message', message(error));
+      $('retry').hidden = false;
+    }
+  } finally {
+    busy = false;
+  }
+}
+
+$('retry').addEventListener('click', start);
+$('switch').addEventListener('click', () => { if (!busy) setSignup(!signup); });
+$('toggle-password').addEventListener('click', () => passwordVisible($('password').type === 'password'));
+$('credentials').addEventListener('submit', event => {
+  event.preventDefault();
+  perform($('signin'), 'auth-error', async () => {
+    const body = { email: $('email').value.trim(), password: $('password').value };
+    if (signup && $('signup-code').value) body.signup_code = $('signup-code').value;
+    passwordVisible(false);
+    const result = await api(signup ? 'signup' : 'login', body);
+    await signedIn(result);
+  });
+});
+$('logout').addEventListener('click', event => perform(event.currentTarget, 'console-error', async () => {
+  await api('logout', {});
+  signOut();
+}));
+
+function renderTime(element, raw) {
+  if (!text(raw) || raw.startsWith('0001-') || !Number.isFinite(Date.parse(raw))) {
+    element.textContent = '暂无记录';
+    return;
+  }
+  const date = new Date(raw);
+  element.dateTime = raw;
+  element.textContent = timestamp.format(date);
+  element.title = date.toLocaleString('zh-CN', { hour12: false });
+}
+
+function deviceRow(device) {
+  const row = $('device-row').content.firstElementChild.cloneNode(true);
+  const name = device.name || device.device_id;
+  row.classList.toggle('online', device.online);
+  row.querySelector('h3').textContent = name;
+  const code = row.querySelector('code');
+  const id = device.device_id;
+  code.title = id;
+  code.textContent = id.length > 26 ? `${id.slice(0, 13)}…${id.slice(-8)}` : id;
+  row.querySelector('.status').textContent = device.online ? '在线' : '离线';
+  const times = row.querySelectorAll('time');
+  renderTime(times[0], device.last_seen);
+  renderTime(times[1], device.bound_at);
+  const button = row.querySelector('button');
+  button.setAttribute('aria-label', `撤销 ${name} 的绑定`);
+  button.addEventListener('click', () => {
+    if (busy) return;
+    selectedID = device.device_id;
+    notice('revoke-name', name);
+    notice('revoke-id', selectedID);
+    notice('revoke-error');
+    $('revoke').showModal();
+  });
+  return row;
+}
+
+function bytes(value) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ${units[i]}`;
+}
+
+function meter(type, value, max) {
+  $(`${type}-count`).textContent = `${count.format(value)} / ${count.format(max)}`;
+  const bar = $(`${type}-meter`);
+  bar.max = Math.max(1, max);
+  bar.value = Math.min(value, max);
+  bar.classList.toggle('full', value >= max);
+}
+
+function render(data) {
+  requireAccount(data);
+  if (data.tenant_id !== account.tenant_id || data.email !== account.email) {
+    signOut('账号已切换，请重新登录。');
+    return;
+  }
+  const { usage, devices } = data;
+  const validUsage = usage && text(usage.plan) && text(usage.period) &&
+    ['requests', 'device_limit', 'request_limit', 'rx_bytes', 'tx_bytes'].every(k => Number.isFinite(usage[k]) && usage[k] >= 0);
+  if (!validUsage || !Array.isArray(devices) || devices.some(d => !d || !text(d.device_id) || typeof d.online !== 'boolean')) {
+    throw new APIError('设备或用量数据不完整，请稍后刷新。');
+  }
+  const rows = devices.map(deviceRow);
+  const online = devices.filter(d => d.online).length;
+  $('devices').replaceChildren(...rows);
+  $('empty').hidden = devices.length > 0;
+  $('device-stats').textContent = `${online} 台在线 · 共 ${devices.length} 台`;
+  $('plan').textContent = usage.plan;
+  $('period').textContent = usage.period;
+  meter('device', devices.length, usage.device_limit);
+  meter('request', usage.requests, usage.request_limit);
+  $('rx').textContent = bytes(usage.rx_bytes);
+  $('tx').textContent = bytes(usage.tx_bytes);
+  $('checkout').disabled = usage.checkout_enabled !== true;
+  $('portal').disabled = usage.portal_enabled !== true;
+  $('billing-hint').hidden = !$('checkout').disabled || !$('portal').disabled;
+  notice('billing-error');
+  const validMCP = data.mcp_url === `${location.origin}/t/${account.tenant_id}/mcp`;
+  notice('mcp-url', validMCP ? data.mcp_url : '专属地址暂不可用，请检查服务配置。');
+  $('copy-mcp').disabled = !validMCP;
+  const full = devices.length >= usage.device_limit;
+  $('add').disabled = $('first-device').disabled = full;
+  $('limit-hint').hidden = !full;
+  $('add').title = full ? '已达设备上限，请撤销闲置设备或升级套餐' : '';
+  $('overview').hidden = false;
+  notice('updated', `更新于 ${clock.format(new Date())}`);
+}
+
+async function refresh() {
+  $('refresh').disabled = true;
+  $('refresh').setAttribute('aria-busy', 'true');
+  notice('console-error');
+  if ($('overview').hidden) notice('updated', '正在读取设备状态…');
+  try {
+    render(await api('overview'));
+  } catch (error) {
+    if (error.status === 401) return signOut('登录已过期，请重新登录。');
+    const empty = $('overview').hidden;
+    if (empty) notice('updated', '加载失败');
+    notice('console-error', `${message(error)}${empty ? '' : ' 当前显示上次更新的数据。'} 请点击「刷新状态」重试。`);
+  } finally {
+    $('refresh').disabled = false;
+    $('refresh').removeAttribute('aria-busy');
+  }
+}
+
+$('refresh').addEventListener('click', event => perform(event.currentTarget, 'console-error', refresh));
+$('guide').addEventListener('click', () => $('oauth').showModal());
+$('copy-mcp').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('mcp-url').textContent);
+    toast('已复制 MCP 地址');
+  } catch {
+    toast('复制失败，请选中地址手动复制。');
+  }
+});
+
+for (const id of ['add', 'first-device', 'renew']) {
+  $(id).addEventListener('click', event => perform(event.currentTarget, id === 'renew' ? 'bind-status' : 'console-error', async () => {
+    const result = await api('bootstrap', {});
+    if (id === 'renew' && !$('binding').open) return;
+    if (!prepareBinding(result.url, result.expires_at)) throw new APIError('绑定链接无效，请检查服务地址与签发配置。');
+    if (!$('binding').open) $('binding').showModal();
+  }));
+}
+
+for (const button of document.querySelectorAll('dialog .close')) {
+  button.addEventListener('click', () => button.closest('dialog').close());
+}
+$('check-bind').addEventListener('click', () => perform($('refresh'), 'console-error', refresh));
+$('revoke').addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+$('confirm-revoke').addEventListener('click', event => perform(event.currentTarget, 'revoke-error', async () => {
+  const cancel = $('revoke').querySelector('.close');
+  cancel.disabled = true;
+  try {
+    await api('revoke', { device_id: selectedID });
+    $('revoke').close();
+    toast('已撤销设备绑定');
+    await refresh();
+  } finally {
+    cancel.disabled = false;
+  }
+}));
+
+for (const action of ['checkout', 'portal']) {
+  $(action).addEventListener('click', event => perform(event.currentTarget, 'billing-error', async () => {
+    const result = await api(`billing/${action}`, {});
+    let target;
+    try {
+      target = new URL(result.url);
+    } catch {
+      throw new APIError('计费服务未返回有效地址。');
+    }
+    if (target.protocol !== 'https:' || target.username || target.password) throw new APIError('计费地址未通过 HTTPS 校验。');
+    location.assign(target.href);
+  }));
+}
+
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) passwordVisible(false); });
+start();

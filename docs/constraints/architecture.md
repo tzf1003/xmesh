@@ -2,7 +2,7 @@
 
 ## CON-ARCH-01
 
-对云端客户端，xmesh 只提供 MCP Streamable HTTP 传输，以及 OAuth 2.1 保护的资源。禁止为云端另定义 RPC、WebSocket 私有协议或自定义鉴权头。
+对云端工具客户端，xmesh 只提供 MCP Streamable HTTP 传输，以及 OAuth 2.1 保护的资源。禁止为云端另定义 RPC、WebSocket 私有协议或自定义鉴权头。平台的控制台、设备绑定和 WSS 中继各有独立的认证边界，均不得充当绕过 OAuth 的工具入口。
 
 tailnet 内节点之间也使用 MCP。`api/xmesh/v1` 若存在，只用于 MCP 工具表达不了的节点控制，并且只监听 tailnet，不对入口公开。
 
@@ -10,13 +10,22 @@ tailnet 内节点之间也使用 MCP。`api/xmesh/v1` 若存在，只用于 MCP 
 
 ## CON-ARCH-02
 
-Go 内核是一个 module，发布物名为 `xmesh`，Windows、macOS、Linux 由同一份源码交叉编译。Agent、Gateway、Ingress 不得拆成必须同时部署的多个服务。可选的 computer 能力允许平台原生 `xmesh-computer` 执行器，由图形用户会话中的 `xmesh computer host` 监督；它们只负责本机桌面接入，不成为第二个 mesh 节点或资源权威。见 [Computer](../contracts/computer.md)。
+仓库只有根目录一个 `go.mod`，Go 产品命令入口限定为 `cmd/xmesh` 和 `cmd/xmesh-server`。共用设备身份、链路及协议代码，非测试源码保持无 cgo 依赖。
 
-验收：`serve` 在三个 GOOS 上都能至少启动 Agent 的本机监听（阶段 1 可以先不做 tsnet）。
+| 命令 | 职责 | 交叉编译目标 |
+| --- | --- | --- |
+| `xmesh` | Agent、可选 Gateway、设备互联、本机控制通道、绑定和兼容自托管 Ingress | Windows、macOS、Linux，各 amd64 与 arm64 |
+| `xmesh-server` | 账号、租户目录、绑定、OAuth、云端 MCP 和设备中继 | Linux amd64 与 arm64 |
+
+服务端的传递依赖禁止引入节点运行时、设备执行器、后端、沙箱和桌面组件。可选的 computer 能力允许平台原生 `xmesh-computer` 执行器，由图形用户会话中的 `xmesh computer host` 监督；它们只负责本机桌面接入，不成为第二个 mesh 节点或资源权威。见 [Computer](../contracts/computer.md)。
+
+验收覆盖两个 main 目录、服务端依赖图和交叉构建，见[架构测试](../../cmd/xmesh/conformance_arch_test.go)。客户端在三个 GOOS 上均可独立启动本机 Agent。
 
 ## CON-ARCH-03
 
 每个节点实例的常驻内核是一个 `xmesh` 进程。启用哪些角色由 `node.roles` 决定，而不是由不同的二进制决定。同一进程可以同时是 agent、gateway 和 ingress。启用 computer 时，可由独立的图形用户会话 host 和原生执行器提供受保护的本机桌面通道；控制租约仍只由该节点 Agent 仲裁。
+
+本机工作、`xmesh pair`、已有设备网络与自托管入口都可独立运行。平台使用自己的进程、私有状态目录和锁，可与客户端同机。有效绑定让 Agent 主动回连，解绑或平台离线不得停止节点、改写本机策略或清空原配对。两个命令的本地模式见 [CTR-HOSTED-01](../contracts/hosted.md#ctr-hosted-01)。
 
 验收：配置 `roles: [agent, gateway]` 时，tailnet（或阶段 1 的本地）MCP 与 `127.0.0.1:8080/mcp` 同时可用，且工具状态一致。
 
@@ -40,7 +49,9 @@ Agent 不创建、不删除、不枚举「当前工作区」，也不操作 git 
 
 ## CON-ARCH-07
 
-入口的授权服务器只有一个登录主体。禁止租户 id、组织切换、多用户目录。Codex 与 Claude 是两个 OAuth client，不是两个用户系统。
+自托管 `ingress` 的授权服务器只有一个登录主体，不提供租户切换或账号目录。Codex 与 Claude 分别注册为 OAuth client。
+
+独立平台一账号一租户。会话决定控制台租户，OAuth 实例验证登录账号归属，绑定令牌决定新设备的租户。每个租户有独立的 OAuth 状态目录、平台设备身份、信任、链路与工具目录。URL 中的租户 ID 仅用于选路。跨租户复用客户端、授权码、令牌、会话或设备信任必须失败。
 
 tailnet 内的身份是节点与 MCP 会话，不是这个登录主体的子用户。
 

@@ -1,0 +1,77 @@
+# xmesh 托管平台部署与验收
+
+`xmesh-server` 在一个 HTTPS 端口上提供账号控制台、OAuth 授权、租户 MCP 和设备中继。客户端 `xmesh` 保留本地 Agent、可选 Gateway、离线配对和原有网络路径。两端应使用含 `bind` 与 `xmesh-server` 的同一版构建。可以先用隔离验收验证整条链路。
+
+## 在开发机验证
+
+在仓库根目录执行下列命令，需要 `go.mod` 指定的 Go 版本和 Python 3.11 或更新版本。验收适用于 macOS、Linux。
+
+```sh
+rtk go build -o ./bin/xmesh ./cmd/xmesh
+rtk go build -o ./bin/xmesh-server ./cmd/xmesh-server
+rtk python3 scripts/accept_hosted.py --server ./bin/xmesh-server --binary ./bin/xmesh
+```
+
+如已安装桌面开发依赖和 Google Chrome，可继续执行 `rtk node scripts/accept_hosted_browser.cjs`。脚本使用独立浏览器上下文完成注册、同意、PKCE 换票、读取和撤销，输出截图及 `browser.json` 到 `bin/hosted-proof/`。可用 `SERVER_BIN`、`CLIENT_BIN`、`PROOF_DIR` 更换路径。
+
+验收器在临时目录启动一个服务端和两个同名节点，使用随机账号、环回端口和专用工作区。它会注册、绑定、授权、读回文件、重启、检查隔离与撤销。最后阶段仅在临时配置中授予第一台设备写文件、执行固定输出及交互终端的权限，并验证另一台设备保留只读权限。结束时进程退出，临时目录清理。最后一行的 `result` 应为 `PASS`。
+
+## 打开控制台
+
+```sh
+rtk ./bin/xmesh-server --local --listen 127.0.0.1:9443 --state-dir "$HOME/.xmesh-server-preview"
+```
+
+访问 `https://127.0.0.1:9443/`。本机预览使用专属自签名证书，浏览器会提示信任状态。确认地址是自己刚启动的环回服务。`loopback.pem` 同时包含私钥，请保留在状态目录中。预览端点只供本机使用，远程云客户端需要能访问的受信任域名。
+
+1. 注册账号。管理员设置 `XMESH_SIGNUP_CODE` 后，新用户需输入相同邀请码。每个账号拥有独立租户。
+2. 在目标设备上用 `xmesh setup` 或桌面向导完成本机设置并启动服务。首次接入建议选只读和一个专用工作目录。确认 `xmesh bind --help` 可用。
+3. 在控制台选择「添加设备」，点击「打开 xmesh」。也可以在桌面端的「设备 → 服务器绑定」使用剪贴板中的链接，或选 HTTPS 备用链接在同源页面打开应用。请核对域名、完整 SPKI SHA-256 指纹、工作区和授权后再确认。使用后清空剪贴板。绑定链接属于一次性秘密，10 分钟有效。
+4. 控制台刷新显示设备在线后，复制专属 MCP 地址 `https://域名/t/租户标识/mcp`。在支持 Streamable HTTP 的客户端选择 OAuth，通过浏览器登录并核对客户端名、回调和权限，再授予访问权。调用 `devices_list` 检查别名。授权或设备更新后重新读取 `tools/list`。
+5. 控制台「撤销」取消该设备在租户下的登记并关闭旧连接。客户端 `xmesh unbind` 只清除本机绑定，平台保留离线记录，需在控制台撤销以释放名额。重新绑定前先核对并移除旧授权。
+
+### 命令行绑定
+
+交互式 `xmesh bind <链接>` 会显示确认信息，但链接可能进入 shell 历史和进程参数。自动化时建议由已核对域名及公钥的调用方通过标准输入传入，使用 `xmesh bind --stdin --yes --state-dir <当前节点状态目录> --name <设备名>`。仅在已经完成上述人工确认时使用 `--yes`。状态目录必须与常驻节点一致，每个节点当前使用一个托管平台。
+
+如果兑换成功而本机发布绑定文件中断，可用 `xmesh bind --resume --state-dir <同一目录>` 完成原子替换。响应途中中断时，同一设备和名称在首次兑换后 60 秒内可重试原链接。超时后请检查控制台的登记情况，必要时撤销旧记录并生成新链接。原来的 `xmesh pair` 和 `xmesh cloudflare invite` 可继续使用，迁移时可先验证新链路，再按需要停用旧入口。
+
+## 部署在独立主机
+
+为服务准备独立系统账户、持久化的私有状态目录（Unix `0700`）、域名和含中间证书的 TLS 证书链。下例以支持监听 443 的服务账户运行。公网注册前建议先配置 `XMESH_SIGNUP_CODE`，通过部署系统的密钥管理注入。默认允许自助注册。
+
+```sh
+rtk ./xmesh-server --listen :443 --issuer https://mesh.example.com \
+  --cert /etc/xmesh-server/fullchain.pem --key /etc/xmesh-server/key.pem \
+  --state-dir /var/lib/xmesh-server --surface unified
+```
+
+- `--issuer` 使用与浏览器地址一致的小写 HTTPS 源，标准端口省略 `:443`，保留其他端口。请将域名直接指向服务，或将 TCP 443 四层透传至监听端口。浏览器按普通 HTTPS 握手。设备连接同一个地址，使用 `device.xmesh.invalid` 作为 SNI 提示并完成双向 TLS 1.3，实际 HTTP Host 保持平台域名。网关需把两种握手送到同一实例。终止 TLS 的普通 HTTP 反代会丢失设备证书。WebSocket 需要 HTTP/1.1 Upgrade，公网仅需开放服务端端口。
+- `GET /healthz` 返回 `{"ok":true}` 表示 HTTPS 可用。DNS、证书链、出站代理、跨网回连和外部 MCP 客户端需在目标网络复验。保持系统时钟同步，设备签名时间窗口为 60 秒。续签应复用已固定的公钥，换密钥时需重新核验并绑定。
+- 本版使用单进程、单主机、本地事务文件。请将整个状态目录置于支持文件锁与原子重命名的本地卷。定期停机备份整个目录和 TLS 密钥，恢复时同时保留服务域名、密钥和最新撤销状态。严禁多实例共写或回滚到已撤销授权仍有效的旧快照。
+
+## 授权和数据范围
+
+`--scopes` 指定 OAuth 动态注册上限，默认为 `devices:read sys:* fs:read:*`。客户端和用户可缩减授权。设备端独立执行 `agent.authz`、`agent.cwd_policy` 及 `agent.policy`。`tag:*` 同样匹配 `tag:ingress`，请审核所有匹配的规则。平台有能力查看转发中的参数和结果，务必只信任自己认可的运营方。设备侧可从以下只读授权起步，合并到节点已有配置并移除冲突的宽泛授权。
+
+```yaml
+agent:
+  authz:
+    tag:ingress:
+      tools: [sys_info, fs_read, fs_list, fs_stat]
+      backends: []
+```
+
+| `--surface` | 调用方式 |
+| --- | --- |
+| `full`（默认） | 按设备列出，如 `workstation__fs_read` |
+| `unified` | 相同输入结构的工具合并，调用 `fs_read` 时传 `device` 和 `path`。有参数冲突时使用 `tools_search` 和 `tools_call` |
+| `compact` | 控制工具按权限列出。用 `tools_search` 查询设备和工具名，再用 `tools_call` 传 `device`、`tool`、`arguments` |
+
+设备传输使用固定公钥的 WSS 和 `xmesh-link-v2`。120 秒内的短暂中断可恢复存活的逻辑会话。进程重启需要客户端重新初始化 MCP 会话，请先确认有副作用的调用状态再决定是否重试。Edge 终止 MCP，内层端到端加密字段处于保留状态。平台持久化账号、设备公钥、授权状态、订阅和计数，工具参数和结果仅在转发时处理。服务端返回随机的 `_meta["xmesh/trace_id"]`，可与设备本地审计的 `trace_id` 对账。
+
+## 配额与支付
+
+用量按 UTC 自然月累计。Free 默认 2 台设备和每月 10,000 次工具调用，Pro 默认 20 台和 1,000,000 次。一次 `tools/call` 准入计一次，包含返回工具错误的调用。字节量表示参数及结果 JSON 大小。降级时保留设备登记，优先允许最早绑定的设备，用户可撤销多余设备。
+
+默认只启用 Free。使用 Stripe 时，通过密钥管理同时注入 `XMESH_STRIPE_SECRET_KEY`、`XMESH_STRIPE_PRICE_ID`、`XMESH_STRIPE_WEBHOOK_SECRET`，为 `https://域名/v1/billing/webhook` 配置 Checkout 和订阅事件，启用 Customer Portal。详细事件、取消和重试规则随服务端包的 `billing.md` 提供，仓库原文在 `internal/hostbilling/README.md`。正式启用前请在自己的 Stripe 测试账户完成购买、续费、取消和退款核对，测试与生产环境分开保存状态。

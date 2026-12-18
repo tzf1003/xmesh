@@ -122,7 +122,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           XMESH_TEST_BROWSER: google-chrome
-        run: go test -race ./internal/oauth -run '^Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin$' -count=1 -timeout=300s -v
+        run: go test -race ./internal/oauth -run '^(Test_CTROAUTH01_BrowserFollowsCallbackAfterLogin|TestHostedBrowserConsent)$' -count=1 -timeout=300s -v
       - run: go vet ./...
       - name: 1 GiB file transfer roundtrip
         if: needs.contracts.outputs.extended == 'true'
@@ -147,6 +147,12 @@ jobs:
           fi
           echo "SMOKE_BIN=$RUNNER_TEMP/xmesh-smoke$ext" >> "$GITHUB_ENV"
           echo "XMESH_TEST_ONBOARDING_BINARY=$RUNNER_TEMP/xmesh-smoke$ext" >> "$GITHUB_ENV"
+      - name: Hosted console, two outbound clients and tenant-scoped MCP
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/xmesh-server" ./cmd/xmesh-server
+          python scripts/accept_hosted.py --server "$RUNNER_TEMP/xmesh-server" --binary "$SMOKE_BIN"
       - name: Smoke test, local Agent and Gateway (L1)
         shell: bash
         run: python scripts/smoke_local.py --binary "$SMOKE_BIN"

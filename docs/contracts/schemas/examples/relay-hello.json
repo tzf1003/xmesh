@@ -1,0 +1,10 @@
+{
+  "type": "hello",
+  "device_id": "dev-0573da2563786f51fd3f050c282a486f83ff428a59bf799893b7bd36b3ec65e2",
+  "boot_id": "test-boot",
+  "connection_id": "test-connection",
+  "caps": [
+    "path-quality-v1",
+    "dual-slot-v1"
+  ]
+}

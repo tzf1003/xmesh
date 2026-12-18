@@ -4,6 +4,8 @@
 
 设备运行配置使用 `schema_version: 2`；旧配置可由 `xmesh migrate` 转换，转换后重新配对。配置文件是 YAML 1.2，路径由 `--config` 指定，默认 `xmesh.yaml`。解析后的数据必须满足 [schemas/config.schema.json](schemas/config.schema.json)。校验失败时进程拒绝启动，错误信息指出 JSON Pointer 路径，例如 `/agent/backends/ida/policy`。
 
+平台使用独立 [xmesh-server 参数和状态目录](hosted.md#本机与平台)。`xmesh bind` 发布的 `hosted/binding.json` 随节点状态目录生效，不向 `xmesh.yaml` 写入令牌、租户、平台证书或新网络模式。`mesh.mode: relay` 仍是无效配置。自托管 `ingress.oauth` 的 issuer 保持无路径 HTTPS 源，托管租户前缀由平台装配。
+
 ### 角色联动
 
 | 条件 | 要求 |
@@ -27,7 +29,7 @@
 | `ingress.listen = public:443` | 必须有 `domain` 和 `tls`，且 `ingress.oauth.issuer` 的主机等于 `domain`。`tls: file` 时还必须有 `cert_file` 与 `key_file`。`tls: autocert` 只在这种监听下使用 |
 | `ingress.listen = tunnel` | 与 funnel 一样禁止 `domain` 和 `tls`。这是 [入口方式](../design/03-mesh.md) 里的反向隧道，证书由 Cloudflare Tunnel 或 frp 终止处提供。可选 `ingress.tunnel_listen` 指定隧道到达入口的本机地址，必须是 `127.0.0.1:端口`，只在 `tunnel` 下允许；命令行 `--tunnel-listen` 优先，两者都没有时为 `127.0.0.1:8443`。入口角色热应用，改端口后入口重新监听 |
 | `ingress.oauth.dynamic_client_scopes` | 可选 scope 数组，语法与 `clients.*.scopes` 相同。动态注册客户端的 scope 上限，缺省 `["devices:read"]`，空数组表示只能完成 OAuth，见 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) |
-| `ingress.oauth.refresh_token_ttl` | 可选 Go 时长，刷新令牌的有效期，范围 `1h` 到 `8760h`（365 天），缺省 `720h`（30 天）。刷新令牌每次使用都会旋转并重新计时，客户端只要在这段时间内回来一次就不必重新授权；访问令牌固定 1 小时。令牌保存在入口进程内存，入口重启后须重新授权，见 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) |
+| `ingress.oauth.refresh_token_ttl` | 可选 Go 时长，刷新令牌的有效期，范围 `1h` 到 `8760h`（365 天），缺省 `720h`（30 天）。刷新令牌每次使用都会旋转并重新计时，客户端只要在这段时间内回来一次就不必重新授权；访问令牌固定 1 小时。入口在状态目录的 `oauth/` 中按令牌摘要持久化授权，重启时恢复已保存且仍有效的记录，见 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) |
 | `gateway.tool_surface` | `unified`（缺省，2026-11-01 起）、`full`、`compact`。工具列表形态；旧配置不写此键的节点升级后得到 `unified`，要保持逐设备完整列表就写 `full`，见 [CTR-GW-08](gateway.md#ctr-gw-08) |
 | `gateway.listed_groups` | 工具组名数组，缺省 `[fs, exec, pty, sys]`。`unified` 下常驻列表的组；组名是规范化工具名第一个 `_`（或兼容写法第一个 `.`）之前的部分，用户后端的组名是后端名，`favorite: true` 的后端才可加入候选 |
 | `gateway.pinned_tools` | 工具名数组，缺省空。`compact` 下与 Gateway 自有工具一起列出的工具 |
@@ -70,7 +72,7 @@
 | `gateway.access`、`gateway.hosts` | 每个请求读取，立即生效；见 [CTR-GW-07](gateway.md#ctr-gw-07) |
 | `gateway.listen` | 热加载。运行中的 Gateway 先绑定新地址，成功后再放弃旧地址，Agent、PTY 与 exec 会话不受影响；新地址被占用时 Gateway 留在旧地址上，在 `apply_errors` 与状态警告里报告。同一个端口只是放宽绑定范围（例如 `127.0.0.1:8080` 改为 `:8080`）而系统不允许两个监听并存时，先关旧监听再绑新的，新的失败就恢复旧的 |
 | `node.roles` 中的 `gateway` | 热加载。加入时创建 Gateway（令牌不存在才创建，见 [CTR-GW-07](gateway.md#ctr-gw-07)）并开始监听，去掉时停止监听并关闭它的 MCP 会话；Agent、网络和其他角色不受影响。启动失败（例如端口被占用）时节点照常运行，在 `apply_errors` 与状态警告里报告 |
-| `node.roles` 中的 `ingress` 与 `ingress` 段 | 热加载。加入时检查 `tag:ingress`、登录口令文件并开始监听，去掉时停止监听并关闭它的 MCP 会话；`ingress` 段有任何改动时入口先停再按新配置启动，因为新的监听可能要用同一个端口。已通过入口登录的客户端需要重新授权（OAuth 令牌只在入口进程内存里，见 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01)）。新配置在启动前就能判定不可用（例如读不到证书）时，入口保持原样；启动时才失败则恢复原来的配置，两种情况都在 `apply_errors` 与状态警告里报告。Agent、网络和其他角色不受影响 |
+| `node.roles` 中的 `ingress` 与 `ingress` 段 | 热加载。加入时检查 `tag:ingress`、登录口令文件并开始监听，去掉时停止监听并关闭它的 MCP 会话；`ingress` 段有任何改动时入口先停再按新配置启动，因为新的监听可能要用同一个端口。重建入口时 MCP 会话需重连，已保存的有效授权按 [CTR-OAUTH-01](oauth-authz.md#ctr-oauth-01) 恢复。新配置在启动前就能判定不可用（例如读不到证书）时，入口保持原样；启动时才失败则恢复原来的配置，两种情况都在 `apply_errors` 与状态警告里报告。Agent、网络和其他角色不受影响 |
 | `ci` 段 | 热加载。新增、删除绑定，改并发数、标签、暂停：内核只动变化的绑定，其他绑定的运行器不受影响；改账号只影响之后的注册与注销。段里没有密钥（[CTR-CTL-15](control.md#ctr-ctl-15)） |
 | `node.name`、`node.roles` 里 `agent` 的增减、`audit`、`agent.policy.windows_appcontainer` | 需要重启（`config.RestartPaths`）。文件保存后 `restart_required` 为真，`restart_paths` 列出这些段；运行中的进程继续使用启动时的值，直到下一次启动 |
 
@@ -86,7 +88,7 @@
 
 #### 为什么这几段需要重启
 
-`node.name` 是启动时的节点名称；`node.roles` 里的 `agent` 持有 PTY、exec、租约与沙箱运行器；`audit` 在启动时创建审计目录与保留期的清理任务。这些启动资源的重建会影响正在服务的会话。版本 2 的网络组件独立重启，逻辑会话由设备链路服务保留。因此这些段只置 `restart_required`，由运维或 UI 在合适的时机重启。`agent.policy.windows_appcontainer` 的运行器在启动时安装并做启动恢复，同样只在启动时生效。Gateway 与入口只是进来的路径，不保存会话状态（[INV-03](../constraints/invariants.md#inv-03)），所以可以在进程内启停和换地址；入口只丢掉自己进程里的 OAuth 令牌。
+`node.name` 是启动时的节点名称；`node.roles` 里的 `agent` 持有 PTY、exec、租约与沙箱运行器；`audit` 在启动时创建审计目录与保留期的清理任务。这些启动资源的重建会影响正在服务的会话。版本 2 的网络组件独立重启，逻辑会话由设备链路服务保留。因此这些段只置 `restart_required`，由运维或 UI 在合适的时机重启。`agent.policy.windows_appcontainer` 的运行器在启动时安装并做启动恢复，同样只在启动时生效。Gateway 与入口不持有设备执行状态（[INV-03](../constraints/invariants.md#inv-03)），可以在进程内启停和换地址。入口重建会丢弃尚未兑换的授权码、CSRF 和内存限速计数。
 
 #### 字段速查
 

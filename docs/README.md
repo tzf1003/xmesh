@@ -4,6 +4,8 @@
 
 日期：2026-12-14。原文里用嵌入图表达的三张图，在本库中改写成图示：架构见 [整体架构](design/02-architecture.md)，PTY 状态机见 [并发](design/06-concurrency.md)，路线图见 [落地路线](design/10-roadmap.md)。这些图是 Mermaid 源码，GitHub 会渲染；其他 Markdown 阅读器可能只显示代码块。
 
+需要部署、绑定或验证双租户调用时，请先读[托管平台部署与验收](hosted.md)。
+
 ## 规范用语
 
 | 用语 | 含义 |

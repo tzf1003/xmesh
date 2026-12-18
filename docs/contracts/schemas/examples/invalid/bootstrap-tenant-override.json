@@ -1,0 +1,13 @@
+{
+  "token": "xmb1_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "device": {
+    "version": 2,
+    "device_id": "dev-0573da2563786f51fd3f050c282a486f83ff428a59bf799893b7bd36b3ec65e2",
+    "name": "lab-01",
+    "public_key": "MCowBQYDK2VwAyEAqh8VPw/2Q8uI2aA/70JEKky4AOgeU/Vis6JDmJAzmRY="
+  },
+  "nonce": "000102030405060708090a0b0c0d0e0f1011121314151617",
+  "ts": 1767225600,
+  "proof": "u27wp0C4/a0Hrio4kTvVn076w1y8zX/gjC9HFWPEMzIIRNwgY+tW4YM8WR+1eLJAO+Ef5HQu9a+UmdEMdFJBAg==",
+  "tenant_id": "t-0123456789abcdef0123456789abcdef"
+}

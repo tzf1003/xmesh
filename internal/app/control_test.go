@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,11 @@ func startNode(t *testing.T) *node {
 
 func startNodeWith(t *testing.T, opts Options, mutate func(doc map[string]any, root string)) *node {
 	t.Helper()
+	return startNodeWithContext(t, context.Background(), opts, mutate)
+}
+
+func startNodeWithContext(t *testing.T, parent context.Context, opts Options, mutate func(doc map[string]any, root string)) *node {
+	t.Helper()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	n := &node{t: t, stateDir: filepath.Join(root, "state"), gateway: address(t), agent: address(t)}
 	doc := map[string]any{"node": map[string]any{"name": "app-ctl-node", "roles": []string{"agent", "gateway"}}, "mesh": map[string]any{"mode": "lan", "lan": map[string]bool{"mdns": true}}, "gateway": map[string]any{"listen": n.gateway}, "agent": map[string]any{"default_cwd": root, "cwd_policy": map[string]any{"allow": []string{root}}, "authz": map[string]any{"tag:peer": map[string]any{"tools": []string{"*"}, "backends": []string{"*"}}}}}
@@ -59,7 +65,7 @@ func startNodeWith(t *testing.T, opts Options, mutate func(doc map[string]any, r
 	if opts.StateDir == "" {
 		opts.StateDir = n.stateDir
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, store, opts) }()
 	var once sync.Once
@@ -519,7 +525,15 @@ func TestV2TailnetAuthKeyWarningUsesNestedConfig(t *testing.T) {
 }
 
 func Test_ControlLANPairingEndToEnd(t *testing.T) {
-	n := startNodeWith(t, Options{Local: false}, func(doc map[string]any, _ string) {
+	// Reserve the port through startup. The device network owns a separate
+	// listener from the local Agent controlled by Options.Listen.
+	lan, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lan.Close() })
+	ctx := connectivity.WithLoopbackLANForTest(t.Context(), lan)
+	n := startNodeWithContext(t, ctx, Options{Local: false}, func(doc map[string]any, _ string) {
 		doc["schema_version"] = 2
 		doc["mesh"] = map[string]any{"lan": map[string]any{"enabled": true, "mdns": false}}
 	})
@@ -638,18 +652,41 @@ func Test_ControlLANPairingEndToEnd(t *testing.T) {
 	do("POST", "/v2/pair/connect", v2.PairConnectRequest{Path: "lan", Address: srv.URL, Fingerprint: peerFP, Password: "not the right password"}, 422, "", nil)
 	var connected v2.PairConnectResponse
 	do("POST", "/v2/pair/connect", v2.PairConnectRequest{Path: "lan", Address: srv.URL, Fingerprint: peerFP, Password: "correct horse battery"}, 200, "PairConnectResponse", &connected)
-	if connected.DeviceID != peerNode.Identity().ID || connected.Name != "lan-live-peer" || connected.Path != "lan" {
+	if connected.DeviceID != peerNode.Identity().ID || connected.Name != "lan-live-peer" || connected.Path != "lan" || connected.Address != srv.URL || connected.Fingerprint != peerFP {
 		t.Fatalf("connected = %+v", connected)
 	}
 	n.get("/v2/peers", "PeersResponse", &peers)
 	foundLive := false
 	for _, p := range peers.Peers {
-		if p.DeviceID == peerNode.Identity().ID && p.Online {
-			foundLive = true
+		if p.DeviceID != peerNode.Identity().ID || !p.Online || p.TrustState != "paired" {
+			continue
+		}
+		for _, path := range p.Paths {
+			if path.Kind == "lan" && path.Address == srv.URL && path.Reachable && path.VerifiedAt != nil {
+				foundLive = true
+			}
 		}
 	}
 	if !foundLive {
-		t.Fatalf("password-paired peer not online in /v2/peers: %+v", peers.Peers)
+		t.Fatalf("missing verified online LAN path in /v2/peers: %+v", peers.Peers)
+	}
+
+	// Check the reverse direction over the injected listener with the keys
+	// that the password exchange just authorized on both nodes.
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: peerNode.Trust().TLS(peerNode.Identity(), exported.Pair.DeviceID, false),
+	}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get("https://" + lan.Addr().String() + "/mesh/v2/identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var remote struct {
+		Identity device.Document `json:"identity"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&remote) != nil || remote.Identity.DeviceID != exported.Pair.DeviceID {
+		t.Fatalf("paired LAN identity: status=%d device=%q", resp.StatusCode, remote.Identity.DeviceID)
 	}
 }
 

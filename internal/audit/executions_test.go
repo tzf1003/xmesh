@@ -59,6 +59,9 @@ func TestExecutionMetadataAndAuditCorrelation(t *testing.T) {
 	if len(rows) != 1 || rows[0]["execution_id"] != x.row.ID || rows[0]["layer"] != "gateway" || rows[0]["started_at"] == nil || rows[0]["event"] != "authz_deny" {
 		t.Fatal("audit correlation missing", rows)
 	}
+	if _, present := rows[0]["trace_id"]; present {
+		t.Fatal("local call acquired a trace ID")
+	}
 	for _, value := range []any{queued, running, rows} {
 		raw, _ := json.Marshal(value)
 		for _, secret := range []string{"PRIVATE_SCRIPT_BODY", "PRIVATE_ENV_VALUE", "PRIVATE_ERROR_BODY"} {
@@ -66,6 +69,21 @@ func TestExecutionMetadataAndAuditCorrelation(t *testing.T) {
 				t.Fatal("body appeared in execution metadata")
 			}
 		}
+	}
+}
+
+func TestTraceIDSchema(t *testing.T) {
+	l, dir := executionLogger(t)
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, invalid := range []any{nil, 123, "", id[:31], id + "0", strings.ToUpper(id), "g" + id[1:], id + "\n"} {
+		row := readExample(t, "audit-event.json")
+		row["trace_id"] = invalid
+		if err := l.Write(row); err == nil {
+			t.Fatal("invalid trace passed schema validation")
+		}
+	}
+	if strings.Contains(rawFiles(t, dir), `"trace_id"`) {
+		t.Fatal("rejected trace reached the audit log")
 	}
 }
 
@@ -100,6 +118,8 @@ func TestExecutionLimitPreservesActiveEntries(t *testing.T) {
 func TestExecutionAcceptedTaskCompletesThroughPoll(t *testing.T) {
 	l, dir := executionLogger(t)
 	x := l.BeginExecution(context.Background(), "node/session", "client", "target", "ui.run", "agent")
+	const traceID = "0123456789abcdef0123456789abcdef"
+	x.SetTraceID(traceID)
 	SetResultPoll(x.Context(context.Background()), func(ctx context.Context, runID string) (any, error) {
 		if runID != "r_task" {
 			t.Errorf("wrong run: %q", runID)
@@ -120,6 +140,9 @@ func TestExecutionAcceptedTaskCompletesThroughPoll(t *testing.T) {
 	rows := records(t, dir)
 	if len(rows) != 2 || rows[1]["event"] != "task_complete" || rows[1]["task_status"] != "passed" || rows[1]["execution_id"] != rows[0]["execution_id"] {
 		t.Fatal("task history missing", rows)
+	}
+	if rows[0]["trace_id"] != traceID || rows[1]["trace_id"] != traceID {
+		t.Fatal("async task lost its ingress trace")
 	}
 	raw, _ := json.Marshal(rows)
 	if strings.Contains(string(raw), "PRIVATE_") {
@@ -151,6 +174,8 @@ func TestExecutionAuthorizationLossStopsWorkerAndReleasesCapacity(t *testing.T) 
 		l.BeginExecution(context.Background(), "other/session", "", "target", "fs.read", "agent")
 	}
 	x := l.BeginExecution(context.Background(), "gone/session", "client", "target", "ui.run", "agent")
+	const traceID = "abcdabcdabcdabcdabcdabcdabcdabcd"
+	x.SetTraceID(traceID)
 	ctx := x.Context(context.Background())
 	var authorized atomic.Bool
 	authorized.Store(true)
@@ -191,6 +216,9 @@ func TestExecutionAuthorizationLossStopsWorkerAndReleasesCapacity(t *testing.T) 
 	rows := records(t, dir)
 	if len(rows) != 2 || rows[0]["task_status"] != "accepted" || rows[1]["event"] != "task_untracked" || rows[1]["task_status"] != "unknown" || rows[1]["error"] != "authorization_lost" || rows[1]["execution_id"] != rows[0]["execution_id"] {
 		t.Fatal("unknown task tracking outcome missing from history", rows)
+	}
+	if rows[0]["trace_id"] != traceID || rows[1]["trace_id"] != traceID {
+		t.Fatal("untracked task lost its ingress trace")
 	}
 }
 

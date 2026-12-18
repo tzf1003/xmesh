@@ -59,6 +59,10 @@
       Abort
     ${endIf}
   ${endIf}
+  ; Register before the first launch. The URL is one positional argument after the switch terminator.
+  WriteRegStr HKCU "Software\Classes\xmesh" "" "URL:xmesh device binding"
+  WriteRegStr HKCU "Software\Classes\xmesh" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\xmesh\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" -- "%1"'
 !macroend
 
 ; Task cleanup completes before electron-builder deletes application files. Upgrades preserve
@@ -77,6 +81,10 @@
       MessageBox MB_OK|MB_ICONSTOP "Restore resources\bin\xmesh.exe by installing xmesh into this folder, then run uninstall again to clean up its login tasks." /SD IDOK
       SetErrorLevel 2
       Abort
+    ${endIf}
+    ReadRegStr $0 HKCU "Software\Classes\xmesh\shell\open\command" ""
+    ${if} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" -- "%1"'
+      DeleteRegKey HKCU "Software\Classes\xmesh"
     ${endIf}
   ${EndIf}
 !macroend

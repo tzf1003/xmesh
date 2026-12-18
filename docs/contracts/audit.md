@@ -37,6 +37,7 @@ MCP 接收层为每次调用写入执行编号、开始时间与层级，`pty_re
 | `actor` | 可选，`mcp`（缺省）或 `control`。`control` 表示本机控制通道（[CTR-CTL-02](control.md#ctr-ctl-02)），此时 `event` 为 `control_call`，`caller` 形如 `control:uid-1000`，`tool` 是路由编号，见 [RUL-17](rulings.md#rul-17) |
 | `caller` | `caller_id`。Gateway 与入口写入本节点的网络身份加到目标 Agent 的下游会话，与该 Agent 自己审计里的 `caller` 一致；Gateway 自己的工具（`devices_list` 等）和还没有下游会话的调用，填本节点身份加上游 MCP 会话 |
 | `oauth_client` | 预注册名或动态 `client_id`，由入口及接受该身份的 Agent 记录 |
+| `trace_id` | 托管 Edge 为单次工具调用生成的随机标识，32 位小写十六进制。Agent 对已认证的 `tag:ingress` 调用校验格式后记录，用于与回复 `_meta["xmesh/trace_id"]` 对账。该字段不参与授权。 |
 | `oauth_session` | 仅入口层。该请求所属 OAuth 授权的摘要（授权标识的 SHA-256 前 8 字节，十六进制），用于关联同一授权的调用，不是可用凭据 |
 | `device` | 目标节点名；Gateway 自己的工具填本节点名 |
 | `tool` | 对外工具名 |

@@ -4,8 +4,8 @@
 
 一次工具调用在产生副作用之前要经过两层允许：
 
-1. 入口或 Gateway：入口上是 OAuth scope；Gateway 上是 PAT，每个请求都要（[CTR-GW-07](../contracts/gateway.md#ctr-gw-07)）。
-2. Agent：`WhoIs` 得到的 tag 命中 `agent.authz`，且工具名与后端名都在允许列表内。
+1. 自托管入口和独立平台逐请求验证 OAuth，按 scope 过滤目录并复核调用。平台还须验证租户、会话、设备登记、信任代际与准入。本机 Gateway 逐请求验证 PAT（[CTR-GW-07](../contracts/gateway.md#ctr-gw-07)）。
+2. Agent 核验传输身份和本地授予的 tag，要求 `agent.authz` 允许相应工具和后端，再执行本地策略与配额。绑定不得扩大本机文件或执行权限。
 
 本机 Gateway 把请求转到本机 Agent 时，第二层仍然执行。禁止因为「来自 localhost」跳过 Agent 授权。localhost 在 `lan`/`tailnet` 建成之前的阶段 1，使用显式的开发 tag `tag:peer`，并且该例外只允许绑定在 `127.0.0.1`。
 
@@ -15,13 +15,15 @@
 
 公网入口没有「关闭认证」的配置。每个已注册 client 的 scope 列表是它的全部权限，空 scope 表示只能完成 OAuth，不能调用工具。
 
-动态注册不需要管理员点击，所以它不能默认拿到全部权限：动态注册客户端的 scope 上限是 `ingress.oauth.dynamic_client_scopes`，缺省只有 `devices:read`。更多权限须由运维显式写进该上限，或预注册客户端。
+自托管动态客户端上限取 `ingress.oauth.dynamic_client_scopes`，缺省只有 `devices:read`。托管平台上限取 `--scopes`，缺省 `devices:read sys:* fs:read:*`，覆盖设备目录、系统信息和文件读取。托管注册省略 `scope` 使用动态上限，授权省略 `scope` 使用该客户端的允许项。授权页必须展示实际范围、资源和回调源，用户须主动勾选同意。请求只能收窄权限。
 
 Gateway 用 PAT 代替 OAuth，与 `mesh.mode` 无关，不论绑定在哪个地址；入口不接受 PAT。PAT 绑定的 scope 语法与 OAuth scope 相同。
 
 ## CON-SEC-03
 
-Agent 从 `LocalClient().WhoIs(remoteAddr)` 取对端节点与 tag。取不到身份时拒绝，错误码 `unauthenticated`。禁止信任客户端在工具参数里自报的 tag 或节点名。
+版本 2 设备链路以已认证的公钥身份和本地信任记录授予的 tag 为准。原 Tailnet HTTP 路径通过 `LocalClient().WhoIs(remoteAddr)` 确认对端。网络标签不能替代版本 2 配对。取不到身份时拒绝，错误码 `unauthenticated`。禁止信任客户端在工具参数里自报的 tag 或节点名。
+
+托管 Agent 只接收绑定记录中指定的租户平台身份，要求唯一 tag 为 `tag:ingress` 且逻辑会话携带非空 OAuth client。平台接收设备时还须核对本租户的有效登记。SNI、Host、租户路径和设备别名均不能单独授予身份。
 
 `agent.authz` 的键是 tag，可含 `*`（按 `path.Match`，如 `tag:*`）。没有任何键匹配的 tag 默认拒绝；多个键同时匹配时允许列表取并集。`backends` 与 `tools` 都是允许列表，`*` 只在该字段显式写出时才表示全部。
 
@@ -63,15 +65,17 @@ Windows 保留 `PSModulePath` 中经过拒绝规则的模块搜索目录；缺�
 
 ## CON-SEC-09
 
-只要角色包含 `ingress`，下列端点必须可用，且 MCP 端点在没有合法 access token 时返回 401 与资源元数据提示：
+自托管 `ingress` 和独立平台的每个租户都须在各自 issuer 下提供以下端点。MCP 缺少有效 access token 时返回 401，挑战中的资源元数据 URL 必须属于同一 issuer。
 
 - `/.well-known/oauth-protected-resource`
 - `/.well-known/oauth-authorization-server`
 - `POST /oauth/register`
-- `GET /oauth/authorize`
+- `GET /oauth/authorize` 与 `POST /oauth/authorize`
 - `POST /oauth/token`
 
 授权码流程必须要求 PKCE（`S256`）。禁止接受没有 `code_challenge` 的授权请求。动态客户端注册必须实现，否则 claude.ai 与 Codex 无法完成连接器安装。
+
+托管登录要求目标租户的账号与 `consent=yes`。一次性 CSRF 绑定实例、Cookie 和授权原始查询串，Cookie Path 精确到本租户的授权端点。回调携带 `iss`。授权、换码和刷新显式提供的 `resource` 只能是当前租户的唯一 MCP URL。详见 [CTR-OAUTH-01](../contracts/oauth-authz.md#ctr-oauth-01)。
 
 ## CON-SEC-10
 
@@ -97,7 +101,7 @@ Windows 保留 `PSModulePath` 中经过拒绝规则的模块搜索目录；缺�
 
 入口必须按 [CTR-OAUTH-01](../contracts/oauth-authz.md#ctr-oauth-01) 的限速表限制 `POST /oauth/register`、登录口令校验和 `GET /oauth/authorize`。超限返回 HTTP 429，并带 `Retry-After`。
 
-授权服务器只有一个口令，动态注册又不需要管理员点击。没有这道限速时，公网入口就是口令爆破面。计数放在入口进程内存里，重启后清零；它用来拖慢爆破，不是跨节点的配额。
+OAuth 计数放在实例内存中，重启后清零。独立平台各租户分别按连接对端 IP 计数，账号服务另按邮箱限制失败尝试。设备兑换入口按来源 IP 每分钟最多 30 次，见 [CTR-BOOT-01](../contracts/bootstrap.md#ctr-boot-01)。
 
 计数的来源 IP 在 `tunnel` 下取代理追加的 `X-Forwarded-For` 最后一项，在 `public:443` 和 `funnel` 下取连接对端，见 [CTR-OAUTH-01](../contracts/oauth-authz.md#ctr-oauth-01)。客户端自填的转发头不得用来换取新的计数桶。
 

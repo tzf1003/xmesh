@@ -57,6 +57,8 @@ test("each method calls its own channel with only the caller's argument", async 
   const { exposed, invoked } = loadPreload();
   const api = exposed[0]!.api;
   await api.getSnapshot!();
+  await api.binding!("paste", "ignored");
+  await api.binding!("unbind");
   await api.kernel!({ op: "reinstall", node: "n1" });
   await api.drain!();
   await api.resume!();
@@ -71,6 +73,8 @@ test("each method calls its own channel with only the caller's argument", async 
   await api.openExternal!("docs");
   assert.deepEqual(invoked, [
     { channel: CHANNELS.getSnapshot, args: [] },
+    { channel: CHANNELS.binding, args: ["paste"] },
+    { channel: CHANNELS.binding, args: ["unbind"] },
     { channel: CHANNELS.kernel, args: [{ op: "reinstall", node: "n1" }] },
     { channel: CHANNELS.drain, args: [] },
     { channel: CHANNELS.resume, args: [] },

@@ -1,0 +1,14 @@
+{
+  "resource": "https://mesh.example:9443/t/t-0123456789abcdef0123456789abcdef/mcp",
+  "authorization_servers": [
+    "https://mesh.example:9443/t/t-0123456789abcdef0123456789abcdef"
+  ],
+  "bearer_methods_supported": [
+    "header"
+  ],
+  "scopes_supported": [
+    "devices:read",
+    "sys:*",
+    "fs:read:*"
+  ]
+}

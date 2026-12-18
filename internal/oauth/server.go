@@ -25,6 +25,7 @@ import (
 )
 
 var errScope = errors.New("scope 无效")
+var hostedPrefixPattern = regexp.MustCompile(`^/t/t-[0-9a-f]+$`)
 
 type Client struct {
 	ID         string   `json:"client_id"`
@@ -48,10 +49,13 @@ type Token struct {
 type loginLimit struct {
 	Failures    int
 	LockedUntil time.Time
+	checking    bool
 }
 type Server struct {
 	mu              sync.Mutex
 	issuer          string
+	hostedPrefix    string
+	hostedLogin     func(email, password string) bool
 	passwordHash    [32]byte
 	clients         map[string]Client
 	codes           map[string]grant
@@ -69,10 +73,16 @@ type Server struct {
 	proxied         bool
 }
 type Options struct {
-	Issuer, Password, StateDir string
-	Clients                    map[string][]string
-	// DynamicScopes caps what a dynamically registered client may hold. Nil means
-	// devices:read only; an empty slice means no tool scope at all.
+	Issuer   string // HTTPS origin, including any non-default port.
+	Password string // Single-subject login only.
+	StateDir string // Private to this issuer. Leave empty for in-memory state.
+	// HostedPrefix and HostedLogin must be set together. Each /t/t-<lowercase hex>
+	// instance needs a callback that checks membership in that specific tenant.
+	HostedPrefix string
+	HostedLogin  func(email, password string) bool
+	Clients      map[string][]string
+	// DynamicScopes caps dynamic clients. Nil defaults to devices:read, plus
+	// sys:* and fs:read:* for hosted instances. An empty slice grants no tool scope.
 	DynamicScopes []string
 	// RefreshTTL is how long a refresh token lasts after it is issued; every use rotates it, so a
 	// client that returns within the period keeps its authorization. Zero means DefaultRefreshTTL.
@@ -87,8 +97,7 @@ type Options struct {
 // DefaultRefreshTTL is how long a refresh token lasts when the operator has not set ingress.oauth.refresh_token_ttl.
 const DefaultRefreshTTL = 30 * 24 * time.Hour
 
-// DefaultDynamicScopes is what an open registration may receive when the
-// operator has not widened it.
+// DefaultDynamicScopes is the self-hosted dynamic registration default.
 var DefaultDynamicScopes = []string{"devices:read"}
 
 func New(o Options) (*Server, error) {
@@ -96,12 +105,32 @@ func New(o Options) (*Server, error) {
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("OAuth issuer 必须是 HTTPS 源")
 	}
-	if o.Password == "" {
+	hosted := o.HostedLogin != nil
+	if hosted != (o.HostedPrefix != "") {
+		return nil, fmt.Errorf("OAuth HostedPrefix 和 HostedLogin 必须同时配置")
+	}
+	if hosted {
+		if !hostedPrefixPattern.MatchString(o.HostedPrefix) {
+			return nil, fmt.Errorf("OAuth HostedPrefix 必须为 /t/t- 加小写十六进制租户 ID")
+		}
+		// Even an empty query or fragment would swallow the appended prefix.
+		if u.Hostname() == "" || strings.ContainsAny(o.Issuer, "?#") || strings.HasSuffix(u.Host, ":") {
+			return nil, fmt.Errorf("OAuth issuer 必须是 HTTPS 源")
+		}
+		if p := u.Port(); p != "" {
+			if port, err := strconv.ParseUint(p, 10, 16); err != nil || port == 0 {
+				return nil, fmt.Errorf("OAuth issuer 端口无效")
+			}
+		}
+	} else if o.Password == "" {
 		return nil, fmt.Errorf("入口需要单主体登录口令文件")
 	}
 	dynamic := o.DynamicScopes
 	if dynamic == nil {
 		dynamic = DefaultDynamicScopes
+		if hosted {
+			dynamic = []string{"devices:read", "sys:*", "fs:read:*"}
+		}
 	}
 	dynamic, e = Expand(dynamic)
 	if e != nil {
@@ -111,7 +140,21 @@ func New(o Options) (*Server, error) {
 	if refreshTTL <= 0 {
 		refreshTTL = DefaultRefreshTTL
 	}
-	s := &Server{issuer: o.Issuer, issuerHost: hostKey(u.Host), proxied: o.Proxied, dynamicScopes: dynamic, refreshTTL: refreshTTL, passwordHash: sha256.Sum256([]byte(o.Password)), clients: map[string]Client{}, codes: map[string]grant{}, access: map[string]Token{}, refresh: map[string]Token{}, csrf: map[string]time.Time{}, windows: map[string][]time.Time{}, login: map[string]loginLimit{}, now: time.Now, maxScopes: []string{"devices:read", "exec:*", "pty:*", "fs:read:*", "fs:write:*", "sys:*", "backend:*:*", "computer:observe:*", "computer:control:*", "computer:clipboard-read:*", "computer:clipboard-write:*"}}
+	s := &Server{
+		issuer: o.Issuer + o.HostedPrefix, issuerHost: hostKey(u.Host), proxied: o.Proxied,
+		hostedPrefix: o.HostedPrefix, hostedLogin: o.HostedLogin,
+		dynamicScopes: dynamic, refreshTTL: refreshTTL, now: time.Now,
+		clients: map[string]Client{}, codes: map[string]grant{},
+		access: map[string]Token{}, refresh: map[string]Token{},
+		csrf: map[string]time.Time{}, windows: map[string][]time.Time{}, login: map[string]loginLimit{},
+	}
+	if hosted {
+		// Public discovery advertises the scopes available to a new client.
+		s.maxScopes = dynamic
+	} else {
+		s.passwordHash = sha256.Sum256([]byte(o.Password))
+		s.maxScopes = []string{"devices:read", "exec:*", "pty:*", "fs:read:*", "fs:write:*", "sys:*", "backend:*:*", "computer:observe:*", "computer:control:*", "computer:clipboard-read:*", "computer:clipboard-write:*"}
+	}
 	if o.StateDir != "" {
 		if e = os.MkdirAll(o.StateDir, 0700); e != nil {
 			return nil, e
@@ -243,6 +286,9 @@ func (s *Server) limited(w http.ResponseWriter, r *http.Request, action string, 
 	s.windows[key] = append(kept, now)
 	return false
 }
+
+// Handler expects paths relative to the issuer. The outer router selects the
+// hosted instance and strips HostedPrefix before dispatching the request.
 func (s *Server) Handler(mcp http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -257,13 +303,32 @@ func (s *Server) Handler(mcp http.Handler) http.Handler {
 				oauthError(w, 405, "invalid_request")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"resource": s.issuer + "/mcp", "authorization_servers": []string{s.issuer}, "bearer_methods_supported": []string{"header"}, "scopes_supported": s.maxScopes})
+			writeJSON(w, 200, map[string]any{
+				"resource":                 s.resourceURL(),
+				"authorization_servers":    []string{s.issuer},
+				"bearer_methods_supported": []string{"header"},
+				"scopes_supported":         s.maxScopes,
+			})
 		case "/.well-known/oauth-authorization-server":
 			if r.Method != "GET" {
 				oauthError(w, 405, "invalid_request")
 				return
 			}
-			writeJSON(w, 200, map[string]any{"issuer": s.issuer, "authorization_endpoint": s.issuer + "/oauth/authorize", "token_endpoint": s.issuer + "/oauth/token", "registration_endpoint": s.issuer + "/oauth/register", "code_challenge_methods_supported": []string{"S256"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "response_types_supported": []string{"code"}, "token_endpoint_auth_methods_supported": []string{"none", "client_secret_basic"}, "scopes_supported": s.maxScopes})
+			metadata := map[string]any{
+				"issuer":                                s.issuer,
+				"authorization_endpoint":                s.issuer + "/oauth/authorize",
+				"token_endpoint":                        s.issuer + "/oauth/token",
+				"registration_endpoint":                 s.issuer + "/oauth/register",
+				"code_challenge_methods_supported":      []string{"S256"},
+				"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+				"response_types_supported":              []string{"code"},
+				"token_endpoint_auth_methods_supported": []string{"none", "client_secret_basic"},
+				"scopes_supported":                      s.maxScopes,
+			}
+			if s.hostedLogin != nil {
+				metadata["authorization_response_iss_parameter_supported"] = true
+			}
+			writeJSON(w, 200, metadata)
 		case "/oauth/register":
 			s.register(w, r)
 		case "/oauth/authorize":
@@ -302,9 +367,46 @@ func redirectValid(raw string) bool {
 	return u.Scheme == "https" || loopbackOrigin(raw) != ""
 }
 
+// Hosted consent explicitly identifies the registered HTTPS callback. Chrome
+// checks the 302 destination against form-action too. Only a canonical hostname
+// and numeric port can enter the policy, never path, query or client metadata.
+var callbackLabel = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+func httpsCallback(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || len(u.Hostname()) > 253 || strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	for label := range strings.SplitSeq(u.Hostname(), ".") {
+		if !callbackLabel.MatchString(label) {
+			return ""
+		}
+	}
+	origin := "https://" + strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return ""
+		}
+		if n != 443 {
+			origin += ":" + strconv.FormatUint(n, 10)
+		}
+	}
+	return origin
+}
+func (s *Server) validRedirect(raw string) bool {
+	return redirectValid(raw) && (s.hostedLogin == nil || loopbackOrigin(raw) != "" || httpsCallback(raw) != "")
+}
+func (s *Server) consentCSP(redirect string) string {
+	if origin := httpsCallback(redirect); s.hostedLogin != nil && origin != "" {
+		return "default-src 'none'; style-src " + loginStyleSource + "; form-action 'self' " + origin + "; frame-ancestors 'none'"
+	}
+	return loginCSP(redirect)
+}
+
 // loginStyle is the login page's only stylesheet. It lets a long callback origin
 // wrap instead of pushing the page wider than the screen.
-const loginStyle = "code{overflow-wrap:anywhere}"
+const loginStyle = `*{box-sizing:border-box}body{background:#f3f7fb;color:#152c46;font:15px/1.55 system-ui,sans-serif;margin:0;padding:clamp(14px,6vh,80px) 14px}main{max-width:510px;margin:auto;background:white;border:1px solid #dce5ef;border-radius:20px;padding:clamp(20px,5vw,36px);box-shadow:0 12px 36px #112c480a;overflow-wrap:anywhere}main:before{content:"xmesh   /   OAuth 2.1";font-weight:700;letter-spacing:.04em;color:#007f70}h1{font-size:25px;letter-spacing:-.03em;margin:14px 0 24px}p{margin:14px 0}code{overflow-wrap:anywhere;display:block;color:#143950;padding:9px 12px;border-radius:8px;background:#f1f6fa;font-size:13px}form{padding-top:14px;margin-top:22px;border-top:1px solid #dce5ef}input,button{accent-color:#008474;font:inherit}input:not([type=checkbox]),button{display:block;width:100%;border:1px solid #cbd8e5;border-radius:9px;padding:10px 13px;margin:6px 0 14px}input:focus-visible,button:focus-visible{outline:3px solid #52d9c7}button{background:#007f70;color:white;border:0;font-weight:600;cursor:pointer;margin:20px 0 0}button:hover{background:#00675d}`
 
 // loginStyleSource is the CSP source for loginStyle. An inline <style> is allowed
 // only by its hash, so the policy admits this one stylesheet and no other style.
@@ -445,8 +547,10 @@ func writeAtomic(path string, b []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-// Issuer is the origin this server issues tokens for.
+// Issuer returns the public issuer URL, including HostedPrefix when configured.
 func (s *Server) Issuer() string { return s.issuer }
+
+func (s *Server) resourceURL() string { return s.issuer + "/mcp" }
 
 // Clients lists the registered clients by id. The secret hash is not included.
 func (s *Server) Clients() []Client {
@@ -495,8 +599,11 @@ func (s *Server) RevokeClient(id string) (bool, error) {
 	return true, nil
 }
 
-// SetPassword replaces the login password. Tokens already issued stay valid.
+// SetPassword replaces the single-subject password. Hosted login is managed by HostedLogin.
 func (s *Server) SetPassword(password string) {
+	if s.hostedLogin != nil {
+		return
+	}
 	s.mu.Lock()
 	s.passwordHash = sha256.Sum256([]byte(password))
 	s.mu.Unlock()
@@ -514,10 +621,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name      string   `json:"client_name"`
-		Redirects []string `json:"redirect_uris"`
-		Grants    []string `json:"grant_types"`
-		Method    string   `json:"token_endpoint_auth_method"`
+		Name      string          `json:"client_name"`
+		Redirects []string        `json:"redirect_uris"`
+		Grants    []string        `json:"grant_types"`
+		Method    string          `json:"token_endpoint_auth_method"`
+		Scope     json.RawMessage `json:"scope"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || req.Name == "" || len(req.Name) > 200 || len(req.Redirects) == 0 || len(req.Redirects) > 20 {
@@ -525,7 +633,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, u := range req.Redirects {
-		if !redirectValid(u) {
+		if !s.validRedirect(u) {
 			oauthError(w, 400, "invalid_redirect_uri")
 			return
 		}
@@ -543,7 +651,21 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_client_metadata")
 		return
 	}
-	c := Client{ID: random(), Name: req.Name, Redirects: req.Redirects, Method: req.Method, Scopes: append([]string{}, s.dynamicScopes...)}
+	scopes := append([]string{}, s.dynamicScopes...)
+	if s.hostedLogin != nil && req.Scope != nil {
+		var scope *string
+		if json.Unmarshal(req.Scope, &scope) != nil || scope == nil {
+			oauthError(w, 400, "invalid_client_metadata")
+			return
+		}
+		var err error
+		scopes, err = requestedScopes(*scope, s.dynamicScopes)
+		if err != nil {
+			oauthError(w, 400, "invalid_scope")
+			return
+		}
+	}
+	c := Client{ID: random(), Name: req.Name, Redirects: req.Redirects, Method: req.Method, Scopes: scopes}
 	secret := ""
 	if c.Method == "client_secret_basic" {
 		secret = random()
@@ -564,7 +686,45 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 
 var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var verifierPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
-var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>XmeSh 授权</title><style>` + loginStyle + `</style><body><main><h1>允许连接 XmeSh</h1><p>客户端：{{.Name}}</p><p>权限：{{.Scopes}}</p><p>授权码将发往：<code id="callback">{{.Callback}}</code></p><form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>登录口令 <input type="password" name="password" autocomplete="current-password" required></label><button type="submit">登录并授权</button></form></main></body></html>`))
+var loginPage = template.Must(template.New("login").Parse(`<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>XmeSh 授权</title><style>` + loginStyle + `</style>
+<body><main>
+<h1>允许连接 XmeSh</h1>
+<p>客户端：<bdi>{{.Name}}</bdi></p>
+{{if .Resource}}<p>MCP 资源：<code id="resource">{{.Resource}}</code></p>{{end}}
+<p>权限：<code id="scopes">{{.Scopes}}</code>{{if not .Scopes}}仅登录{{end}}</p>
+<p>授权码将发往：<code id="callback">{{.Callback}}</code></p>
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Resource}}
+<p><label>邮箱 <input type="email" name="email" autocomplete="username" required></label></p>
+<p><label>密码 <input type="password" name="password" autocomplete="current-password" required></label></p>
+<p><label><input type="checkbox" name="consent" value="yes" required> 我同意该客户端按上述权限访问此 MCP 资源</label></p>
+{{else}}
+<label>登录口令 <input type="password" name="password" autocomplete="current-password" required></label>
+{{end}}
+<button type="submit">登录并授权</button>
+</form></main></body></html>`))
+
+// The hosted issuer serves exactly one resource, including on refresh and when
+// the original authorization omitted the optional resource parameter.
+func (s *Server) validResource(v url.Values) bool {
+	if s.hostedLogin == nil {
+		return v.Get("resource") == "" || v.Get("resource") == s.resourceURL()
+	}
+	targets := v["resource"]
+	return len(targets) == 0 || (len(targets) == 1 && targets[0] == s.resourceURL())
+}
+
+func (c Client) allowsRedirect(redirect string) bool {
+	for _, uri := range c.Redirects {
+		if uri == redirect {
+			return true
+		}
+	}
+	return len(c.Redirects) == 0 // First consent binds a preconfigured client.
+}
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" && r.Method != "POST" {
@@ -584,30 +744,20 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect := q.Get("redirect_uri")
-	if !redirectValid(redirect) {
-		oauthError(w, 400, "invalid_redirect_uri")
-		return
-	}
-	registered := false
-	for _, uri := range c.Redirects {
-		if uri == redirect {
-			registered = true
-		}
-	}
-	if !registered && len(c.Redirects) > 0 {
+	if !s.validRedirect(redirect) || !c.allowsRedirect(redirect) {
 		oauthError(w, 400, "invalid_redirect_uri")
 		return
 	}
 	resource := q.Get("resource")
-	if resource != "" && resource != s.issuer+"/mcp" {
+	if !s.validResource(q) {
 		oauthError(w, 400, "invalid_target")
 		return
 	}
 	scopes := c.Scopes
 	if q.Has("scope") {
 		var e error
-		scopes, e = Expand(strings.Fields(q.Get("scope")))
-		if e != nil || !subset(scopes, c.Scopes) {
+		scopes, e = requestedScopes(q.Get("scope"), c.Scopes)
+		if e != nil {
 			oauthError(w, 400, "invalid_scope")
 			return
 		}
@@ -616,15 +766,23 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		csrf := random()
 		s.csrf[digest(csrf+"|"+r.URL.RawQuery)] = s.now().Add(5 * time.Minute)
-		http.SetCookie(w, &http.Cookie{Name: "xmesh_csrf", Value: csrf, Path: "/oauth/authorize", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 300})
+		action := s.hostedPrefix + "/oauth/authorize"
+		http.SetCookie(w, &http.Cookie{Name: "xmesh_csrf", Value: csrf, Path: action, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 300})
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", loginCSP(redirect))
+		w.Header().Set("Content-Security-Policy", s.consentCSP(redirect))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = loginPage.Execute(w, map[string]string{"Name": c.Name, "Scopes": strings.Join(scopes, " "), "Action": "/oauth/authorize?" + r.URL.RawQuery, "CSRF": csrf, "Callback": callbackOrigin(redirect)})
+		page := map[string]string{
+			"Name": c.Name, "Scopes": strings.Join(scopes, " "), "Callback": callbackOrigin(redirect),
+			"Action": action + "?" + r.URL.RawQuery, "CSRF": csrf,
+		}
+		if s.hostedLogin != nil {
+			page["Resource"] = s.resourceURL()
+		}
+		_ = loginPage.Execute(w, page)
 		return
 	}
 	limit := s.login[host]
-	if limit.LockedUntil.After(s.now()) {
+	if limit.checking || limit.LockedUntil.After(s.now()) {
 		w.Header().Set("Retry-After", fmt.Sprint(max(1, int(limit.LockedUntil.Sub(s.now()).Seconds()))))
 		oauthError(w, 429, "rate_limited")
 		return
@@ -642,8 +800,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	password := sha256.Sum256([]byte(r.PostForm.Get("password")))
-	if subtle.ConstantTimeCompare(password[:], s.passwordHash[:]) != 1 {
+	if s.hostedLogin != nil && (len(r.PostForm["consent"]) != 1 || r.PostForm.Get("consent") != "yes") {
+		oauthError(w, 400, "invalid_request")
+		return
+	}
+	if !s.checkLogin(host, r.PostForm) {
 		limit.Failures++
 		if limit.Failures >= 5 {
 			limit.LockedUntil = s.now().Add(15 * time.Minute)
@@ -654,6 +815,15 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(s.login, host)
+	if s.hostedLogin != nil {
+		// While the callback ran, another request could have consumed the CSRF
+		// token, revoked the client, or bound its first redirect.
+		c, ok = s.clients[c.ID]
+		if !ok || !c.allowsRedirect(redirect) || !s.csrf[csrfKey].After(s.now()) {
+			oauthError(w, 400, "invalid_request")
+			return
+		}
+	}
 	delete(s.csrf, csrfKey)
 	// Configuration provides scopes before a CLI has chosen its loopback port.
 	// Bind the first redirect only after the subject's authenticated consent.
@@ -673,9 +843,45 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	values := target.Query()
 	values.Set("code", code)
 	values.Set("state", q.Get("state"))
+	if s.hostedLogin != nil {
+		values.Set("iss", s.issuer)
+	}
 	target.RawQuery = values.Encode()
 	http.Redirect(w, r, target.String(), 302)
 }
+
+// checkLogin enters and leaves with s.mu held. Reserve this IP's login slot
+// while the account service runs so other requests can still use their tokens.
+func (s *Server) checkLogin(host string, form url.Values) bool {
+	password := form.Get("password")
+	if s.hostedLogin == nil {
+		hash := sha256.Sum256([]byte(password))
+		return subtle.ConstantTimeCompare(hash[:], s.passwordHash[:]) == 1
+	}
+	email := strings.TrimSpace(form.Get("email"))
+	if email == "" || password == "" {
+		return false
+	}
+	limit := s.login[host]
+	limit.checking = true
+	s.login[host] = limit
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		limit.checking = false
+		s.login[host] = limit
+	}()
+	return s.hostedLogin(email, password)
+}
+
+func requestedScopes(raw string, allowed []string) ([]string, error) {
+	scopes, err := Expand(strings.Fields(raw))
+	if err != nil || !subset(scopes, allowed) {
+		return nil, errScope
+	}
+	return scopes, nil
+}
+
 func subset(requested, allowed []string) bool {
 	for _, scope := range requested {
 		found := false
@@ -732,6 +938,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 401, "invalid_client")
 		return
 	}
+	if s.hostedLogin != nil && !s.validResource(r.PostForm) {
+		oauthError(w, 400, "invalid_target")
+		return
+	}
 	var scopes []string
 	family := ""
 	switch r.PostForm.Get("grant_type") {
@@ -756,8 +966,8 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		family = g.Family
 		if r.PostForm.Has("scope") {
 			var e error
-			scopes, e = Expand(strings.Fields(r.PostForm.Get("scope")))
-			if e != nil || !subset(scopes, g.Scopes) {
+			scopes, e = requestedScopes(r.PostForm.Get("scope"), g.Scopes)
+			if e != nil {
 				oauthError(w, 400, "invalid_scope")
 				return
 			}

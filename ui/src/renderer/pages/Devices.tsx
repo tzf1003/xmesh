@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import type { PageContext } from "../app";
 import { Badge, Confirm, Dialog, Empty, NotSupported, PageHead } from "../components";
-import { getApi } from "../api";
+import { getApi, getWebSession } from "../api";
 import { useT } from "../i18n";
 import { useCopy } from "../design-copy";
 import { useResource } from "../hooks";
@@ -21,6 +21,39 @@ import { CloudflareTunnel } from "./pairing/CloudflareTunnel";
 import { PathPriority } from "./pairing/PathPriority";
 import { DirectPath } from "./pairing/DirectPath";
 
+function ServerBinding({ ctx }: { ctx: PageContext }): JSX.Element {
+  const copy = useCopy();
+  const [busy, setBusy] = useState(false);
+  const connection = ctx.snapshot.connection;
+  const running = connection.kind === "connected" && connection.status.lifecycle === "running";
+  const request = async (action: "paste" | "unbind"): Promise<void> => {
+    setBusy(true);
+    try {
+      const result = await getApi().binding(action);
+      if (!result.ok) ctx.toast(result.error.message, true);
+      else if (result.data) ctx.toast(result.data);
+    } catch {
+      ctx.toast(copy("无法连接桌面应用，请重试。", "Could not reach the desktop app. Try again."), true);
+    } finally { setBusy(false); }
+  };
+  return <section class="card row" data-testid="server-binding" aria-busy={busy}>
+    <div class="grow">
+      <h3>{copy("服务器绑定", "Server binding")}</h3>
+      <p class="hint" role="status">{busy ? copy("正在处理，请稍候…", "Working…") : running
+        ? copy("从控制台复制绑定链接，粘贴后核对服务器指纹和本机工作目录。", "Copy the binding link from the console, then paste it to review the fingerprint and local workspace.")
+        : copy("请先完成本机设置并启动节点。", "Finish local setup and start the node first.")}</p>
+    </div>
+    <div class="row">
+      <button type="button" class="btn" disabled={busy || !running} onClick={() => void request("paste")} data-testid="binding-paste">
+        <Icon name="link"/>{copy("粘贴绑定链接", "Paste binding link")}
+      </button>
+      <button type="button" class="btn danger" disabled={busy || !running} onClick={() => void request("unbind")} data-testid="binding-remove">
+        {copy("解除绑定", "Unbind")}
+      </button>
+    </div>
+  </section>;
+}
+
 export function Devices({ ctx }: { ctx: PageContext }): JSX.Element | null {
  const t=useT(),copy=useCopy();const connection=ctx.snapshot.connection;
  const [query,setQuery]=useState("");const [filter,setFilter]=useState("all");const [panel,setPanel]=useState<"add"|"password"|"manual"|"documents">();const [selected,setSelected]=useState<string>();const [discoveryRevision,setDiscoveryRevision]=useState(0);
@@ -34,6 +67,7 @@ export function Devices({ ctx }: { ctx: PageContext }): JSX.Element | null {
   <PageHead title={copy("设备管理","Devices")} sub={copy("连接你的设备，让工作自由流转。","Connect your devices and keep work moving.")}><button type="button" class="btn primary" disabled={!canPair} onClick={()=>setPanel("add")} data-testid="device-add"><Icon name="plus"/>{copy("添加设备","Add device")}</button></PageHead>
   {!ctx.can("peers")&&<NotSupported what={t("nav.devices")}/>}
   <section class="local-device" data-testid="device-local"><div class="local-device-identity"><span class="local-device-icon"><Icon name="device"/></span><div><span class="eyebrow">{copy("本机设备","This device")}</span><h2>{self?.display_name||self?.name||connection.status.hostname} <Badge kind="info">{t("devices.self")}</Badge></h2><p class="hint">{self?.os||connection.status.os} · {self?.version||connection.status.control.kernel_version}{self?.device_id&&<> · <span class="mono" title={self.device_id}>{self.device_id.slice(0,16)}…</span></>}</p></div></div><div class="local-device-state"><div><span>{copy("设备状态","Status")}</span><strong><i/>{t("devices.online")}</strong></div>{passwordAvailable&&<div><span>{t("pair.passwordTitle")}</span><button type="button" class="text-button" onClick={()=>setPanel("password")} data-testid="device-password"><Icon name="shield"/>{password.resource.state==="ready"?password.resource.data.set?copy("已设置","Set"):copy("未设置","Not set"):copy("查看","View")}<Icon name="chevron"/></button></div>}<button type="button" class="icon-btn" onClick={()=>ctx.openSettings("node")} aria-label={copy("本机设备设置","Device settings")} data-testid="device-settings"><Icon name="sliders"/></button></div></section>
+  {!getWebSession() && <ServerBinding ctx={ctx}/>}
   {canPair&&!local&&<Offers ctx={ctx}/>}
   {canPair&&!local&&<CloudflareTunnel ctx={ctx} defaultName={self?.name||connection.status.hostname}/>}
   {canPair&&!local&&<PathPriority ctx={ctx}/>}{canPair&&!local&&<DirectPath ctx={ctx}/>}

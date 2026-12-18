@@ -82,6 +82,15 @@ jobs:
           if [ "$GOOS" = linux ] && [ "$GOARCH" = amd64 ]; then
             test "$("dist/$name/xmesh" version)" = "xmesh ${GITHUB_REF_NAME}"
           fi
+          if [ "$GOOS" = linux ]; then
+            server="xmesh-server-${GITHUB_REF_NAME}-linux-${GOARCH}"
+            mkdir -p "dist/$server"
+            go build -trimpath -ldflags "-s -w -X main.buildVersion=${GITHUB_REF_NAME}" -o "dist/$server/xmesh-server" ./cmd/xmesh-server
+            cp docs/hosted.md "dist/$server/"
+            cp internal/hostbilling/README.md "dist/$server/billing.md"
+            tar -C dist -czf "dist/$server.tar.gz" "$server"
+            rm -rf "dist/$server"
+          fi
           cp README.md "dist/$name/" 2>/dev/null || true
           cp -R native/. "dist/$name/"
           if [ "$GOOS" = darwin ]; then chmod +x "dist/$name/xmesh-computer.app/Contents/MacOS/xmesh-computer"; fi

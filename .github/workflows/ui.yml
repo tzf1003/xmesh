@@ -35,6 +35,9 @@ jobs:
       - run: npm run check-types
       - run: npm run typecheck
       - run: npm test
+      - name: Hosted console browser flows
+        if: runner.os == 'Linux'
+        run: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" node --test ../internal/hostportal/portal.test.mjs
       # Linux 网页管理界面：服务端打包后不得引入 electron（build-web.mjs 会检查）。
       - name: Web management panel bundle
         if: ${{ matrix.os == 'ubuntu-latest' }}

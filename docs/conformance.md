@@ -17,7 +17,7 @@
 
 | 内容 | 位置 |
 | --- | --- |
-| CON-ARCH-02：六个发布目标交叉编译 | `Test_CONARCH02_*`，`XMESH_TEST_CROSSBUILD=1`，在 `go.yml` 的 ubuntu 扩展检查中运行（发布标签、手动或每周定时）；`release.yml` 打包时再构建一次 |
+| CON-ARCH-02 双入口和交叉编译 | `Test_CONARCH02_ClientAndServer` 检查模块和命令目录，`Test_CONARCH02_HostedServerDependencies` 检查服务端传递依赖。`XMESH_TEST_CROSSBUILD=1` 时 `Test_CONARCH02_CrossCompile` 构建节点六个目标及服务端 Linux amd64、arm64 |
 | 门 1、门 2 的进程级冒烟 | `scripts/smoke_local.py`（L1 与 `--pat`）、`scripts/smoke_backend.py`，在 `go.yml` 三个系统的矩阵里运行 |
 | 门 3 的 tailnet 互联（仅直连路径） | `headscale.yml`：一次性 Headscale、两个 tsnet 节点互调、`Test_TailnetPeerConnectivity` |
 | 门 4 的 OAuth 协议路径 | `headscale.yml` 里的 `scripts/oauth_client.py`：动态注册、PKCE、登录、`tools/list`、`exec_run`；证明协议，不证明 claude.ai 的展示 |
@@ -76,7 +76,7 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 | CON-ARCH-08 | 关掉入口后，两台设备仍能互调 |
 | CON-NET-01 CON-NET-02 CON-NET-03 CON-NET-04 CON-NET-05 CON-NET-06 CON-NET-07 CON-NET-09 | Agent 无公网监听；tsnet 无 TUN；两种控制面；DERP 兜底；tag 二次授权；lan 配对（文档或连接密码）后 mTLS |
 | CON-NET-08 | 配置 `relay` 时模式校验失败，进程不启动 |
-| CON-SEC-01 CON-SEC-03 | 缺 WhoIs 即拒绝；未配置的 tag 默认拒绝 |
+| CON-SEC-01 CON-SEC-03 | 缺可信设备身份即拒绝，未配置的 tag 默认拒绝。版本 2 设备链路以公钥信任为准 |
 | INV-09 | 节点断开后不再路由，不改派 |
 | CTR-GW-04 | 发现与 30 秒能力缓存；连接一断立即停路由；HTTP 层拒绝（503）同样断开设备连接（`Test_CTRGW04_TransportRejectionDropsDevice`） |
 | CTR-AUTHZ-01 | 入口 scope 通过后，Agent 仍可按 `tag:ingress` 拒绝后端 |
@@ -89,14 +89,29 @@ Windows Server 2025 的原生进程、ConPTY、文件及 HTTP MCP 测试已通�
 
 | 编号 | 观察点 |
 | --- | --- |
-| CON-ARCH-01 CON-ARCH-04 CON-ARCH-07 | 云端只有 MCP + OAuth；Gateway 重启不丢 Agent 上的租约；单主体登录 |
+| CON-ARCH-01 CON-ARCH-04 CON-ARCH-07 | 云端工具使用 MCP + OAuth，Gateway 重启不丢 Agent 上的租约，自托管入口单主体登录 |
 | CON-SEC-02 CON-SEC-09 CON-SEC-11 | 入口不能关认证；PKCE 与动态注册可用；注册和登录口令超限返回 429 |
 | INV-03 INV-08 | Gateway 无设备状态；云端工具名没有 `local__`（也不含 `local/`） |
 | CTR-GW-01 CTR-GW-02 CTR-GW-03 | 前缀、搜索、会话默认值只活在当前连接 |
 | CTR-OAUTH-01 CTR-OAUTH-02 | 发现文档、授权码（含登录页显示回调域名、放行本机回调后的浏览器跳转）、scope 展开与 `tools/list` 过滤 |
-| RUL-02 RUL-09 RUL-13 | 入网后本机环回用本节点 ID；入口会话带 oauth client 头；`fs:*` 展开；orphaned 接管要求同一个 oauth client；active 的 transfer 是 owner 自愿交接 |
+| RUL-02 RUL-09 RUL-13 | 入网后本机环回用本节点 ID，入口下游逻辑会话或兼容 HTTP 头携带 OAuth client，`fs:*` 展开，orphaned 接管要求同一个 OAuth client，active 的 transfer 是 owner 自愿交接 |
 
 claude.ai 自定义连接器与 Codex 都完成 OAuth。模型实际看到 `win-dev-01__exec_run`（或 `unified` 模式下的 `exec_run`）并成功调用一次。连接器只显示已连接、对话里没有工具，视为门 4 失败。
+
+## 独立平台 P0 契约与接入验收
+
+本节补充[拆分 RFC](design/21-split-bootstrap-saas-rfc.md) 的验证点。保持门 1 至门 4 原有本机、直连和自托管回归。`check_examples.py` 校验结构和相对链接，`go test ./docs/contracts/schemas` 将公开示例与协议实现、本机临时服务的实际响应对照。
+
+| 编号 | 观察点 |
+| --- | --- |
+| CON-ARCH-02 CON-ARCH-03 CON-NET-08 | 两个命令共享根模块，服务端依赖图隔离设备执行包。`Test_CONNET08_ServeRejectsRelayAndPublicGatewayBeforeListening` 保留配置拒绝。`TestHostedAgent` 覆盖 local 与 device-network 的回连、热加载、重连和解绑 |
+| CTR-HOSTED-01 | `TestHostedWireSchemas` 校验控制台注册、租户 MCP URL 和设备概览。`TestPrivateStateAndTenantIsolation`、`TestHTTPSConsoleLifecycle`、`TestMonthsPersistenceAndUsageContract` 核对租户、会话和 UTC 月计量。三种 `--surface` 的目录与调用见[工具目录与调用](contracts/hosted.md#工具目录与调用) |
+| CTR-BOOT-01 | `Test_CTRBOOT01_ExampleProof` 验证公开示例签名和身份。`TestHostedWireSchemas` 校验签发、设备证明和绑定响应。`TestBindProofCanonicalMessageAndClockSkew`、`TestRegistryConcurrentSingleUse`、`TestRegistryInviteAndRecoveryDeadlines`、`TestResumeInterruptedBinding`、`TestUnbindFencesInFlightRedemption` 覆盖时间窗、并发消费、收据和解绑 |
+| CTR-RELAY-01 | `TestHostedWireSchemas` 在同一 TLS 端口核对浏览器、设备 SNI、真实 Host、WSS 子协议和二进制 `hello` 身份。`TestRelayDialChecksOriginPinAndProtocol`、`TestWatchRejectsStaleAndRefusedBindings`、`TestServerRelayResumeInFlight` 校验指纹、重定向、拒绝后的重连与在途会话恢复 |
+| CON-ARCH-07 CON-SEC-01 CON-SEC-09 CON-SEC-11 CTR-OAUTH-01 CTR-OAUTH-02 | `TestHostedOptions`、`TestHostedDiscoveryAndDefaultConsent`、`TestHostedTenantIsolation`、`TestHostedScopeLimits`、`TestHostedLoginLimitPerTenant`、`TestHostedRevocationDuringLogin` 覆盖前缀、默认同意范围、PKCE、CSRF、资源、跨租户拒绝和登录期间撤销。`TestHostedHTTPSConsentCallback` 核对单一合法 HTTPS 回调源，`XMESH_TEST_BROWSER` 启用 `TestHostedBrowserConsent` 的双标签页回归 |
+| INV-03 INV-05 INV-09 | `TestRegistrySameKeyTenantIsolationAndRevocation` 核对同一设备公钥在不同租户下独立登记与撤销。设备执行状态仍由 Agent 持有，旧绑定不得改派或恢复已撤销的路由 |
+
+进程级验收另用 `scripts/accept_hosted.py`。两租户从控制台创建绑定，在本地节点建立出站连接，分别完成发现、动态注册、同意、换码及 MCP 调用。核对 `full` 的设备前缀、`unified` 的顶层 `device` 和 `compact` 的 `tools_call` 嵌套参数。检查跨租户 Bearer 被拒，平台重启后设备重新上线，撤销一方时其原有 MCP 会话不能继续转发，另一方仍可读。客户端字段见[登录页与自动化验收](contracts/oauth-authz.md#登录页与自动化验收)。
 
 ## 阶段 5 · 治理与硬化
 

@@ -5,6 +5,8 @@ import { clipboard, dialog, Notification, app, globalShortcut, net, powerMonitor
 import { resolveLocale, translator } from "../shared/i18n";
 import { type Snapshot } from "../shared/state";
 import { Actions } from "./actions";
+import { bindingTarget, DesktopBinding, runBindingCli, waitForBindingNode } from "./binding";
+import { listenForBindings } from "./binding-link";
 import { ShellController } from "./controller";
 import { DisplayStore } from "./display-store";
 import { GatewayCredentials } from "./gateway-token";
@@ -71,6 +73,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 async function start(): Promise<void> {
+  const activateBindings = listenForBindings(app, process.argv, process.platform);
   if (process.platform === "darwin") app.dock?.hide();
   app.setAppUserModelId("app.xmesh.ui");
   // The tray lives on after the panel closes.
@@ -101,7 +104,6 @@ async function start(): Promise<void> {
   };
   let trayWindow: TrayWindow | undefined;
   const navigation = new PanelNavigation(() => panel && !panel.window.isDestroyed() ? panel.window.webContents : undefined, showPanel);
-  app.on("second-instance", showPanel);
 
   const notified: string[] = [];
   const notifier = new Notifier({
@@ -225,7 +227,7 @@ async function start(): Promise<void> {
     ...(BACKGROUND_TEST && { requestTimeoutMs: 30_000 }),
   });
 
-  const answers: { confirm: boolean; cliFails: boolean; picked?: string; setupWaiting?: boolean; setupConflict?: boolean } = { confirm: true, cliFails: false };
+  const answers: { confirm: boolean; cliFails: boolean; picked?: string; bindingClipboard?: string; setupWaiting?: boolean; setupConflict?: boolean } = { confirm: true, cliFails: false };
   const notifyError = (message: string): void => notify([{ key: `error.${message}`, text: message }]);
   const platform = TEST_MODE
     ? recordingPlatform(showPanel, calls, answers)
@@ -234,6 +236,19 @@ async function start(): Promise<void> {
       if (!result.ok) throw new CliError(op, result.error.message);
     } : undefined);
   const actions = new Actions(controller, platform, t, new GatewayCredentials(controller));
+  const binding = new DesktopBinding({
+    t,
+    clipboard: async () => TEST_MODE ? answers.bindingClipboard ?? "" : clipboard.readText(),
+    confirm: platform.confirm,
+    target: async bind => {
+      await waitForBindingNode(controller);
+      return bindingTarget(controller, roots[0]!, bind);
+    },
+    run: TEST_MODE ? async command => {
+      calls.push({ op: command.op, arg: command.stateDir });
+      return !answers.cliFails;
+    } : runBindingCli,
+  });
   const serviceIdentity = (target: KernelTarget): string => target.serviceNode ?? target.instance?.manifest.node ?? kernelConfigNode(target);
   const kernelLifecycle = new KernelLifecycle({
     blocked: () => updater.state.phase === "downloading" || updater.state.phase === "installing",
@@ -358,6 +373,7 @@ async function start(): Promise<void> {
     if (key !== playgroundKey) { playgroundKey = key; transfers.reset(); void playground.close(); }
   });
   registerIpc({
+    binding: action => binding.request(action),
     navigationReady: dirty => navigation.ready(dirty),
     kernel: async (request) => {
       if (!TEST_MODE) return kernelLifecycle.request(request);
@@ -415,6 +431,26 @@ async function start(): Promise<void> {
   }
 
   controller.start();
+  // Installed bundles declare the scheme in Info.plist / NSIS. Recover a missing association on startup.
+  if (app.isPackaged && (process.platform === "win32" || process.platform === "darwin")) {
+    try {
+      if (!app.getApplicationNameForProtocol("xmesh://bind") && !app.setAsDefaultProtocolClient("xmesh")) notifyError(t("binding.registration"));
+    } catch { notifyError(t("binding.registration")); }
+  }
+  let showingBindingResult = false;
+  activateBindings(link => {
+    showPanel();
+    if (link === undefined || showingBindingResult) return;
+    void binding.request({ link }).then(async result => {
+      if (!result.ok && result.error.code === "busy") return;
+      const message = result.ok ? result.data : result.error.message;
+      if (!message) return;
+      if (TEST_MODE) { calls.push({ op: "binding-result", arg: message }); return; }
+      showingBindingResult = true;
+      try { await dialog.showMessageBox({ type: result.ok ? "info" : "warning", title: "xmesh", message }); }
+      finally { showingBindingResult = false; }
+    }).catch(() => notifyError(t("binding.unavailable")));
+  });
   void updater.finishPending().finally(() => updater.start());
 
   if (discoverConfigured(roots).length === 0 && discoverInstances(roots).length === 0) {

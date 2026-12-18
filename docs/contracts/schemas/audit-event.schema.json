@@ -45,6 +45,7 @@
     "caller": { "type": "string", "minLength": 1 },
     "oauth_client": { "type": "string" },
     "oauth_session": { "type": "string" },
+    "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "device": { "type": "string", "minLength": 1 },
     "tool": { "type": "string", "minLength": 1 },
     "args_digest": {

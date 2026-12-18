@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>xmesh · 云控制台</title>
+  <link rel="icon" href="/portal/mark.svg">
+  <link rel="stylesheet" href="/portal/portal.css">
+  <script type="module" src="/portal/portal.js"></script>
+</head>
+<body>
+  <main id="startup" class="center">
+    <div class="card start-card">
+      <div class="brand"><img src="/portal/mark.svg" alt="">xmesh</div>
+      <p role="status" id="startup-message">正在连接控制台…</p>
+      <button class="primary" id="retry" hidden>重新连接</button>
+      <noscript>请启用 JavaScript 后重新打开控制台。</noscript>
+    </div>
+  </main>
+
+  <main id="auth" class="auth" hidden>
+    <section class="intro">
+      <div class="brand"><img src="/portal/mark.svg" alt="">xmesh</div>
+      <div class="pitch">
+        <h2>让云端 AI 连接你的设备</h2>
+        <p>用一个 MCP 地址，访问多台开发设备上的工具与文件。</p>
+        <img class="illustration" alt="" src="/portal/mesh.svg">
+      </div>
+    </section>
+    <section class="auth-pane">
+      <form id="credentials" method="post">
+        <h1 id="auth-title">登录控制台</h1>
+        <p class="switch"><span id="switch-hint">还没有账号？</span><button type="button" class="link" id="switch">注册账号</button></p>
+        <label for="email">邮箱</label>
+        <input id="email" type="email" autocomplete="username" placeholder="请输入邮箱地址" required>
+        <label for="password">密码</label>
+        <div class="password">
+          <input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+          <button type="button" class="quiet" id="toggle-password" aria-label="显示密码"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#eye"/></svg></button>
+        </div>
+        <div id="code-field" hidden>
+          <label for="signup-code">注册码 <span>按需填写</span></label>
+          <input id="signup-code" type="password" autocomplete="off" placeholder="填写管理员提供的注册码" disabled>
+        </div>
+        <p id="auth-error" class="error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="signin"><span>登录</span><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
+        <p class="origin"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#shield"/></svg><span id="auth-host"></span></p>
+      </form>
+    </section>
+  </main>
+
+  <div id="console" hidden>
+    <header class="header">
+      <div class="wrap bar">
+        <div class="brand"><img src="/portal/mark.svg" alt="">xmesh<span>云控制台</span></div>
+        <div class="account"><span id="avatar" aria-hidden="true"></span><span id="account-email"></span></div>
+        <button class="quiet" id="logout" aria-label="退出登录"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#logout"/></svg><span>退出登录</span></button>
+      </div>
+    </header>
+    <main class="wrap workspace">
+      <div class="toolbar">
+        <div class="heading"><h1>设备总览</h1><span id="updated" role="status"></span></div>
+        <div class="actions">
+          <button id="refresh"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg>刷新状态</button>
+          <button id="add" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>添加设备</button>
+        </div>
+      </div>
+      <p class="error" id="console-error" role="alert" hidden></p>
+      <div id="overview" hidden>
+        <section class="endpoint" aria-labelledby="endpoint-title">
+          <h2 id="endpoint-title"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>专属 MCP 地址</h2>
+          <code id="mcp-url" dir="ltr"></code>
+          <div class="actions">
+            <button id="copy-mcp"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
+            <button id="guide" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>OAuth 连接指南<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
+          </div>
+        </section>
+        <div class="columns">
+          <section class="card devices" aria-labelledby="devices-title">
+            <div class="card-header">
+              <h2 id="devices-title">已绑定设备</h2>
+              <span id="device-stats"></span>
+            </div>
+            <div id="empty" hidden>
+              <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#empty"/></svg>
+              <h3>绑定第一台设备</h3>
+              <p>先完成 xmesh 本机设置并启动客户端，再生成一次性绑定链接。</p>
+              <button id="first-device"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>生成绑定链接</button>
+            </div>
+            <ul id="devices"></ul>
+            <template id="device-row">
+              <li>
+                <div class="device-name">
+                  <div class="device-icon"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg></div>
+                  <div class="identity"><h3 dir="auto"></h3><code></code></div>
+                </div>
+                <span class="status"></span>
+                <div class="dates"><div>最近在线 <time></time></div><div>绑定时间 <time></time></div></div>
+                <button class="quiet revoke">撤销</button>
+              </li>
+            </template>
+          </section>
+          <section class="card usage" aria-labelledby="usage-title">
+            <div class="card-header"><h2 id="usage-title">套餐与用量</h2><span id="plan"></span></div>
+            <p>计费周期 <span id="period"></span></p>
+            <label for="device-meter">设备数 <strong id="device-count"></strong></label>
+            <progress id="device-meter"></progress>
+            <p id="limit-hint" hidden>设备数已达上限，撤销闲置设备或升级套餐后可继续添加。</p>
+            <label for="request-meter">MCP 请求 <strong id="request-count"></strong></label>
+            <progress id="request-meter"></progress>
+            <div class="traffic">
+              <div><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#down"/></svg>接收流量<strong id="rx"></strong></div>
+              <div><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#up"/></svg>发送流量<strong id="tx"></strong></div>
+            </div>
+            <div class="actions billing">
+              <button class="primary" id="checkout" disabled>升级套餐<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#external"/></svg></button>
+              <button id="portal" disabled>管理订阅</button>
+            </div>
+            <p id="billing-hint" hidden>当前暂未开放在线计费</p>
+            <p id="billing-error" class="error" role="alert" hidden></p>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="oauth" aria-labelledby="oauth-title">
+    <div class="card-header"><h2 id="oauth-title">OAuth 连接指南</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
+    <ol class="steps">
+      <li>复制专属 MCP 地址。在 AI 客户端添加远程 MCP 服务器，传输方式选择 <b>Streamable HTTP</b>。</li>
+      <li>粘贴地址，选择 <b>OAuth 2.1</b>。在浏览器中登录当前账号，核对客户端和申请权限后授权。</li>
+      <li>回到 AI 客户端，调用 <code>devices_list</code> 查看已连接的设备。</li>
+    </ol>
+    <p class="note">动态注册的客户端默认权限为 <code>devices:read</code>、<code>sys:*</code>、<code>fs:read:*</code>。写入等权限由管理员另行配置，实际权限受设备本地 <code>tag:ingress</code> 策略限制。</p>
+  </dialog>
+
+  <dialog id="binding" aria-labelledby="binding-title">
+    <div class="card-header"><h2 id="binding-title">添加设备</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
+    <p>在目标设备上完成本机设置（setup）并启动 xmesh。打开绑定链接后，核对服务地址和权限，在客户端确认绑定。</p>
+    <div class="binding-meta">
+      <strong id="bind-host"></strong>
+      <div id="expires"></div>
+      <span id="remaining" role="timer"></span>
+    </div>
+    <div class="actions">
+      <button id="open-bind" class="primary" disabled>打开 xmesh<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#external"/></svg></button>
+      <button id="copy-bind" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制链接</button>
+    </div>
+    <button id="copy-web" class="link" disabled>复制 HTTPS 备用链接</button>
+    <button id="renew" class="primary" hidden>重新生成绑定链接</button>
+    <p id="bind-status" role="status"></p>
+    <p class="note">仅供自己的设备使用，链接兑换一次即失效。请勿分享或截图，用后清空剪贴板。设备权限以本地 <code>tag:ingress</code> 配置为上限。</p>
+    <button class="link close" id="check-bind">已在客户端确认，刷新状态<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
+  </dialog>
+
+  <dialog id="revoke" aria-labelledby="revoke-title">
+    <div class="card-header"><h2 id="revoke-title">确认撤销绑定？</h2></div>
+    <h3 id="revoke-name" dir="auto"></h3>
+    <code id="revoke-id"></code>
+    <p>撤销后，云端客户端将失去对这台设备的访问权限。再次使用时需重新绑定。</p>
+    <p id="revoke-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button class="close" autofocus>取消</button><button class="danger" id="confirm-revoke">确认撤销</button></div>
+  </dialog>
+  <div role="status" id="toast" hidden></div>
+</body>
+</html>

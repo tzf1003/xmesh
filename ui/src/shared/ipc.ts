@@ -50,6 +50,7 @@ import { isAuthKey } from "./setup";
 
 /** `ipcMain.handle` channels. The preload script hard-codes the same strings; a unit test checks they agree. */
 export const CHANNELS = {
+  binding: "xmesh:binding",
   kernel: "xmesh:kernel",
   getSnapshot: "xmesh:get-snapshot",
   navigationReady: "xmesh:panel-ready",
@@ -302,6 +303,8 @@ export interface SetupPreview {
 
 /** What `window.xmesh` looks like in the renderer. Method names are the whitelist. */
 export interface PanelApi {
+  /** The desktop reads the clipboard and reviews the selected node in a native dialog. Null means cancelled. */
+  binding(action: "paste" | "unbind"): Promise<DataResult<string | null>>;
   navigationReady(dirty: boolean): Promise<ActionResult>;
   onNavigate(listener: (target: import("./tray").PanelTarget) => void): () => void;
   kernel(request: KernelRequest): Promise<DataResult<KernelResult>>;
@@ -404,6 +407,7 @@ export interface PanelApi {
 }
 
 export const PANEL_API_METHODS = [
+  "binding",
   "navigationReady",
   "onNavigate",
   "kernel",

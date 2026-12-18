@@ -31,6 +31,7 @@ type Execution struct {
 	mu          sync.Mutex
 	log         *Logger
 	row         v2.ToolExecution
+	traceID     string
 	ctx         context.Context
 	poll        ResultPoll
 	pollAllowed func() bool
@@ -59,6 +60,21 @@ func (l *Logger) BeginExecution(lifecycle context.Context, caller, client, devic
 
 func (x *Execution) Context(ctx context.Context) context.Context {
 	return context.WithValue(ctx, executionContextKey{}, x)
+}
+
+// SetTraceID associates an ingress-validated ID with this call and its task history.
+func (x *Execution) SetTraceID(id string) {
+	x.mu.Lock()
+	x.traceID = id
+	x.mu.Unlock()
+}
+
+func (x *Execution) addTrace(record map[string]any) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.traceID != "" {
+		record["trace_id"] = x.traceID
+	}
 }
 
 // SetResultPoll binds result monitoring to the exact backend connection used
@@ -226,12 +242,13 @@ func (x *Execution) stopTracking(reason string) {
 	x.row.State, x.row.TaskStatus, x.row.UpdatedAt = "unknown", "unknown", v2.Now()
 	row := x.row
 	x.mu.Unlock()
-	_ = x.log.Write(taskRecord(row, "task_untracked", "error", reason))
+	_ = x.log.Write(x.taskRecord(row, "task_untracked", "error", reason))
 	x.remove()
 }
 
-func taskRecord(row v2.ToolExecution, event, status string, code any) map[string]any {
+func (x *Execution) taskRecord(row v2.ToolExecution, event, status string, code any) map[string]any {
 	record := map[string]any{"time": time.Now().UTC().Format(time.RFC3339Nano), "event": event, "caller": row.Caller, "device": row.Device, "tool": row.Tool, "status": status, "error": code, "duration_ms": max(int64(0), time.Since(row.StartedAt.Time).Milliseconds()), "execution_id": row.ID, "started_at": row.StartedAt, "layer": row.Layer, "run_id": row.RunID, "task_status": row.TaskStatus}
+	x.addTrace(record)
 	if row.OAuthClient != "" {
 		record["oauth_client"] = row.OAuthClient
 	}
@@ -281,7 +298,7 @@ func (x *Execution) monitor() {
 			if meta.Status != "passed" {
 				status, code = "error", meta.Status
 			}
-			if err := x.log.Write(taskRecord(row, "task_complete", status, code)); err != nil {
+			if err := x.log.Write(x.taskRecord(row, "task_complete", status, code)); err != nil {
 				x.markUnknown()
 				continue
 			}

@@ -59,6 +59,7 @@ const bad = (field: string): ActionResult => ({
 });
 
 export interface HandlerDeps {
+  binding?: import("../shared/ipc").PanelApi["binding"];
   kernel?: (request: KernelRequest) => Promise<DataResult<KernelResult>>;
   onboarding?: (request: OnboardingRequest) => Promise<DataResult<unknown>>;
   playground: PlaygroundService;
@@ -79,12 +80,17 @@ export interface HandlerDeps {
 export type Handler = (...args: unknown[]) => unknown;
 
 /** One handler per channel in CHANNELS; each validates its own arguments. */
-export function createHandlers({ kernel, onboarding, transfers, playground, controller, actions, service, previewSetup, setup, mesh, update, navigationReady }: HandlerDeps): Map<string, Handler> {
+export function createHandlers({ binding, kernel, onboarding, transfers, playground, controller, actions, service, previewSetup, setup, mesh, update, navigationReady }: HandlerDeps): Map<string, Handler> {
   const handlers = new Map<string, Handler>();
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => Promise<R> | R): void => {
     handlers.set(channel, (...args) => fn(...(args as A)));
   };
 
+  handle(CHANNELS.binding, (...args: unknown[]) => {
+    const [action] = args;
+    if (args.length !== 1 || (action !== "paste" && action !== "unbind")) return bad("binding action");
+    return binding?.(action) ?? { ok: false, error: { code: "unavailable", message: "Desktop binding unavailable" } };
+  });
   handle(CHANNELS.kernel, (request: unknown) => {
     const req = parseKernelRequest(request);
     return !req ? bad("kernel request") : kernel?.(req) ?? { ok: false, error: { code: "unavailable", message: "Kernel lifecycle unavailable" } };

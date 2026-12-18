@@ -902,8 +902,25 @@ func (n *Node) serve(ctx context.Context, kind device.PathKind, p *provider, lis
 	return err
 }
 
+type testLANListenerKey struct{}
+
+// WithLoopbackLANForTest gives one test node an already-bound loopback listener.
+// The LAN provider still serves its normal TLS, pairing and device handlers.
+func WithLoopbackLANForTest(ctx context.Context, listener net.Listener) context.Context {
+	return context.WithValue(ctx, testLANListenerKey{}, listener)
+}
+
 func (n *Node) runLAN(ctx context.Context, p *provider) error {
 	generation := p.generation
+	if listener, ok := ctx.Value(testLANListenerKey{}).(net.Listener); ok {
+		addr, ok := listener.Addr().(*net.TCPAddr)
+		if !ok || !addr.IP.IsLoopback() || p.cfg.LAN.MDNS {
+			return errors.New("test LAN listener requires loopback TCP and disabled mDNS")
+		}
+		return n.serve(ctx, device.LAN, p, listener, func(ctx context.Context) {
+			n.browseLAN(ctx, p, generation, net.Interface{}, addr.IP)
+		})
+	}
 	iface, ip, err := mesh.SelectLANInterface(p.cfg.LAN.Interface)
 	if err != nil {
 		return err

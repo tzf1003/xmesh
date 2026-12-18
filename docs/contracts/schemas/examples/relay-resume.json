@@ -1,0 +1,8 @@
+{
+  "type": "resume",
+  "session_id": "test-session",
+  "token": "test-only-recovery",
+  "oauth_client": "test-client",
+  "sequence": 2,
+  "ack": 1
+}

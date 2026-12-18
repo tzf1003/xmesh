@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>绑定设备 · xmesh</title>
+  <script type="module" src="/portal/bind.js"></script>
+  <link rel="icon" href="/portal/mark.svg">
+  <link rel="stylesheet" href="/portal/portal.css">
+</head>
+<body class="center handoff">
+  <main class="card">
+    <div class="brand"><img src="/portal/mark.svg" alt="">xmesh</div>
+    <h1>绑定这台设备</h1>
+    <noscript>请启用 JavaScript 后重新打开绑定链接。</noscript>
+    <div id="handoff" hidden>
+      <p>请先完成本机设置（setup）并启动 xmesh。打开客户端后，核对服务地址和权限，再确认绑定。</p>
+      <div class="binding-meta"><strong id="bind-host"></strong><span id="fingerprint"></span></div>
+      <button class="primary" id="open-bind">打开 xmesh<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#external"/></svg></button>
+      <p class="note">链接仅供本人使用，兑换一次即失效。实际权限以设备本地 <code>tag:ingress</code> 配置为上限。</p>
+    </div>
+    <p role="status" id="bind-status">正在检查链接…</p>
+    <a href="/" class="link">返回控制台<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></a>
+  </main>
+</body>
+</html>

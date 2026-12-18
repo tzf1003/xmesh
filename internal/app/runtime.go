@@ -13,6 +13,8 @@ import (
 	"github.com/tzf1003/xmesh/internal/connectivity"
 	"github.com/tzf1003/xmesh/internal/control"
 	"github.com/tzf1003/xmesh/internal/delegateguard"
+	"github.com/tzf1003/xmesh/internal/device"
+	"github.com/tzf1003/xmesh/internal/hostclient"
 	"github.com/tzf1003/xmesh/internal/identity"
 	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/mesh"
@@ -132,11 +134,15 @@ func Run(ctx context.Context, store *config.Store, o Options) (runErr error) {
 		}
 		defer a.Close()
 	}
-	if devices != nil && a != nil {
-		devices.SetAgent(func(ctx context.Context, p identity.Principal, transport mcp.Transport) error {
+	var accept hostclient.Accept
+	if a != nil {
+		accept = func(ctx context.Context, p identity.Principal, transport mcp.Transport) error {
 			_, err := a.ConnectDevice(ctx, p, transport)
 			return err
-		})
+		}
+		if devices != nil {
+			devices.SetAgent(accept)
+		}
 	}
 	servers := []*http.Server{}
 	listeners := []net.Listener{}
@@ -374,6 +380,13 @@ func Run(ctx context.Context, store *config.Store, o Options) (runErr error) {
 				ciMgr.SetDraining(false)
 			}
 		}})()
+	if accept != nil {
+		var id *device.Identity
+		if devices != nil {
+			id = devices.Identity()
+		}
+		defer hostclient.Start(ctx, o.StateDir, id, accept, log)()
+	}
 	select {
 	case <-ctx.Done():
 		return nil

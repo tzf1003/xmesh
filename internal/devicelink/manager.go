@@ -89,6 +89,9 @@ type frame struct {
 	Sequence     uint64 `json:"sequence,omitempty"`
 	Ack          uint64 `json:"ack,omitempty"`
 	Payload      []byte `json:"payload,omitempty"`
+	// Reserved for a future negotiated inner envelope. Reject it until both
+	// sides can authenticate and open that envelope.
+	E2EE json.RawMessage `json:"e2ee,omitempty"`
 	// Part and Parts split one large data packet into consecutive frames so a pong never
 	// waits behind a multi-megabyte write. Parts is zero for an unsplit packet.
 	Part  uint32 `json:"part,omitempty"`
@@ -172,6 +175,7 @@ type handoff struct {
 }
 
 type peerLink struct {
+	relay    *device.Path // outbound only, configured by the locally confirmed binding
 	mu       sync.Mutex
 	id, boot string
 	// epoch numbers commits; the end with the smaller device ID assigns it. lastEpoch is the newest
@@ -596,7 +600,7 @@ func (m *Manager) runPeer(p *peerLink) {
 				}
 			}
 		}
-		if wanted && !p.disconnected.IsZero() && time.Since(p.disconnected) >= m.opts.RecoveryWindow {
+		if !p.disconnected.IsZero() && time.Since(p.disconnected) >= m.opts.RecoveryWindow && (wanted || p.relay != nil || m.rank(device.ServerRelay) >= 0) {
 			for _, l := range p.sessions {
 				closeLogical(l, ErrResumeExpired)
 			}
@@ -610,6 +614,9 @@ func (m *Manager) runPeer(p *peerLink) {
 				}
 			}
 			m.activity(Activity{DeviceID: p.id, State: "offline", Epoch: p.epoch})
+			if m.rank(device.ServerRelay) >= 0 {
+				p.disconnected = time.Time{}
+			}
 			p.mu.Unlock()
 			continue
 		}
@@ -618,7 +625,7 @@ func (m *Manager) runPeer(p *peerLink) {
 		if wanted && len(p.cars) == 0 && p.disconnected.IsZero() {
 			p.disconnected = now
 		}
-		if wanted && !p.attempting {
+		if (wanted || (p.relay != nil && !p.revoked)) && !p.attempting {
 			if plan, ok := m.dialPlanLocked(p, now); ok {
 				p.attempting = true
 				p.workers.Go(func() { m.connect(p, plan); p.mu.Lock(); p.attempting = false; p.mu.Unlock() })
@@ -663,6 +670,14 @@ func (m *Manager) dialKind(ctx context.Context, p *peerLink, kind device.PathKin
 		return m.connectPaths(ctx, p, m.candidates(p.id), kind, cmp.Or(budget, 5*time.Second), plan)
 	case device.Direct:
 		return m.connectPaths(ctx, p, m.candidates(p.id), kind, cmp.Or(budget, 8*time.Second), plan)
+	case device.ServerRelay:
+		p.mu.Lock()
+		var paths []device.Path
+		if p.relay != nil && !p.revoked {
+			paths = append(paths, *p.relay)
+		}
+		p.mu.Unlock()
+		return m.connectPaths(ctx, p, paths, kind, cmp.Or(budget, 15*time.Second), plan)
 	case device.Cloudflare:
 		return m.connectPaths(ctx, p, m.candidates(p.id), kind, cmp.Or(budget, 15*time.Second), plan)
 	}
@@ -802,6 +817,9 @@ func readFrame(ctx context.Context, conn *websocket.Conn) (frame, error) {
 	}
 	var value frame
 	err = json.Unmarshal(raw, &value)
+	if len(value.E2EE) > 0 {
+		return frame{}, ErrSequence
+	}
 	return value, err
 }
 

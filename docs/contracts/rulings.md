@@ -12,7 +12,9 @@
 
 ## RUL-02
 
-`caller_id` 的规范形式是：
+版本 2 设备链路以 [CTR-ID-01](identity.md#ctr-id-01) 的 `device_id/logical_session_id` 为准。`oauth_client` 由入口写入已认证的下游逻辑会话。独立平台按租户隔离设备身份与会话，每个绑定快照只授予该平台 `tag:ingress`。缺少 OAuth client 的托管会话必须拒绝。见 [CTR-RELAY-01](relay.md#ctr-relay-01)。
+
+以下保留原 Tailnet HTTP 路径对 `caller_id` 的定义。
 
 ```text
 caller_id = node_id + "/" + mcp_session_id
@@ -122,13 +124,13 @@ argv 里出现恰好等于 `-EncodedCommand` 的参数时，直接 `policy_denie
 - 会话带有 `oauth_client`：新 owner 所在 MCP 会话必须记下同一个 `oauth_client`。经同一入口进来的 Codex 会话不能接管 Claude 会话留下的终端。两者的 `node_id` 都是入口节点，只比 `node_id` 不够。
 - 会话没有 `oauth_client`（本机环回或 tailnet 直连）：仍然只要求 `node_id` 相同。同一台设备上的另一个本机会话可以在断线后接回终端。
 
-`oauth_client` 来自 [RUL-02](#rul-02) 的请求头，在 `pty_open` 时复制到会话上，不从工具参数读取。这不是「单租户下可以放宽」的默认行为。
+`oauth_client` 来自 [RUL-02](#rul-02) 的已认证逻辑会话或兼容 HTTP 请求头，在 `pty_open` 时复制到会话上，不从工具参数读取。该限制同样适用于托管中继。
 
 `active` 会话的 `pty_transfer` 不套用上面的 `oauth_client` 限制。调用方必须是当前 owner，这一步是 owner 自愿把终端交给 `to_caller`，允许交给另一个 OAuth client 的会话。接收方仍须是 Agent 已经见过、并且仍然连接着的 `caller_id`，同时不能超过对方的 `max_per_caller`。限制只加在没有 owner 的 `orphaned` 接管上，避免另一个云端会话在无人同意时接走终端。
 
 ## RUL-14
 
-发布物有两个：`xmesh`（内核，纯 Go，单一二进制）和 `xmesh-ui`（可选，Electron 托盘加面板）。[CON-ARCH-02](../constraints/architecture.md#con-arch-02) 的「单一二进制」指内核；UI 是可选的第二发布物，不属于必须同时部署的服务，内核没有它必须完整可用（[CON-ARCH-10](../constraints/architecture.md#con-arch-10)）。
+同一个 Go 模块提供两个独立命令。`xmesh` 一个进程组合节点角色，保留本机 Gateway 和自托管 Ingress。`xmesh-server` 独立部署平台，执行依赖边界见 [CON-ARCH-02](../constraints/architecture.md#con-arch-02)。`xmesh-ui`（Electron 托盘加面板）仍可选，内核须能独立运行（[CON-ARCH-10](../constraints/architecture.md#con-arch-10)）。
 
 ## RUL-15
 

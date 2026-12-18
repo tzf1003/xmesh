@@ -1,0 +1,25 @@
+{
+  "tenant_id": "t-0123456789abcdef0123456789abcdef",
+  "email": "operator@example.test",
+  "mcp_url": "https://mesh.example:9443/t/t-0123456789abcdef0123456789abcdef/mcp",
+  "devices": [
+    {
+      "device_id": "dev-0573da2563786f51fd3f050c282a486f83ff428a59bf799893b7bd36b3ec65e2",
+      "name": "lab-01",
+      "online": false,
+      "bound_at": "2026-01-01T00:00:01Z",
+      "last_seen": null
+    }
+  ],
+  "usage": {
+    "plan": "free",
+    "period": "2026-01",
+    "device_limit": 2,
+    "request_limit": 10000,
+    "requests": 0,
+    "rx_bytes": 0,
+    "tx_bytes": 0,
+    "checkout_enabled": false,
+    "portal_enabled": false
+  }
+}

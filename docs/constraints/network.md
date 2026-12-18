@@ -6,11 +6,11 @@
 
 LAN 网卡默认仅接受私有 IPv4。显式配置 `mesh.lan.interface` 时，也允许使用系统 Tailscale 网卡的 `100.64.0.0/10` IPv4；该路径沿用 LAN 的设备信任与 mTLS，须关闭 mDNS 并按地址配对。
 
-需要公网 URL 时，只允许 Ingress 角色监听，见 [CON-NET-06](#con-net-06)。
+公网 MCP URL 由自托管 Ingress 或 `xmesh-server` 提供，见 [CON-NET-06](#con-net-06)。托管设备只需出站连接，不新增 Agent 入站监听。
 
 ## CON-NET-02
 
-设备须在可达的 LAN 或 Tailnet 路径上完成 xmesh 配对，才能调用远端 Agent。网络可达不授予应用权限。开发用本机验收监听 `127.0.0.1`，该监听不得成为默认对外地址。
+LAN、Tailnet、Direct 和 Cloudflare 的设备互联须有 xmesh 配对信任。独立平台通过[绑定](../contracts/bootstrap.md)建立单独的租户平台与设备信任。网络可达不授予应用权限。开发用本机验收监听 `127.0.0.1`，该监听不得成为默认对外地址。
 
 ## CON-NET-03
 
@@ -42,6 +42,8 @@ tsnet 的打洞失败时，流量必须能够经由 DERP（官方或 `derper`）
 | `public:443` | 在 VPS 上监听公网 443，证书按 `tls: autocert` 或显式证书文件 |
 | `tunnel` | 本进程仍只监听本机，由 Cloudflare Tunnel 或 frp 把该端口公布出去。文档把隧道标为额外依赖 |
 
+独立平台另用一个 TLS 1.3 入口，同源承载浏览器、OAuth、MCP、设备兑换和 WSS。普通浏览器不被要求出示客户端证书。设备通过 SNI `device.xmesh.invalid` 请求双向 TLS，DNS、代理 CONNECT、实际拨号和 HTTP Host 仍指向真实平台。设备固定服务端叶证书的 SPKI 并检查有效期，平台核验客户端证书与登记。具体握手见 [CTR-RELAY-01](../contracts/relay.md#ctr-relay-01)。
+
 ## CON-NET-07
 
 目标 Agent 在 xmesh 设备信任中授予入口 `tag:ingress`，并应用 `agent.authz` 中该角色的后端与工具允许列表，即使用户已经在入口完成 OAuth。入口被攻破时，没有在 authz 里放开的后端仍然不可达。
@@ -50,7 +52,11 @@ tsnet 的打洞失败时，流量必须能够经由 DERP（官方或 `derper`）
 
 ## CON-NET-08
 
-本期禁止实现 `mesh.mode: relay`，禁止依赖 go-libp2p。配置出现 `relay` 时进程拒绝启动并说明该模式未实现。
+只允许绑定后的设备主动向绑定源发起 `server_relay`，中继仅支持 WSS。平台用该连接把本租户的 OAuth MCP 会话转发给目标 Agent。设备必须核对本次绑定的平台身份，并以 `tag:ingress` 执行二次授权。
+
+绑定拥有独立的信任、目录与连接管理器，普通设备互联的 `smart` 选路保持原样。禁止将中继用作任意代理、无绑定的自动回退或普通 mesh 配置项。继续禁止依赖 go-libp2p。`mesh.mode: relay` 必须拒绝启动，保留[配置反例](../contracts/schemas/examples/invalid/config-relay.json)。
+
+验收覆盖仅回环的本机节点主动回连、对端公钥变更时拒绝、撤销后停止旧连接、离线配对和本机 Gateway 保持可用。
 
 ## CON-NET-09
 

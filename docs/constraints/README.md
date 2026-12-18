@@ -4,18 +4,20 @@
 
 级别只用「必须」「禁止」「应该」。条目里的「验收」是这条约束最少要有的观察，完整用例名见 [符合性矩阵](../conformance.md)。
 
+[拆分 RFC](../design/21-split-bootstrap-saas-rfc.md) 的 P0 保留本机节点、离线配对和自托管 Ingress。独立平台的适用范围见[架构](architecture.md#con-arch-02)、[出站中继](network.md#con-net-08)与[双层授权](security.md#con-sec-01)。平台接入顺序见[账号](../contracts/hosted.md)、[绑定](../contracts/bootstrap.md)、[中继](../contracts/relay.md)和[租户 OAuth](../contracts/oauth-authz.md#ctr-oauth-01)。
+
 ## 不变量
 
 | 编号 | 陈述 |
 | --- | --- |
 | [INV-01](invariants.md#inv-01) | 同一资源的有效 fencing token 至多一个持有者 |
 | [INV-02](invariants.md#inv-02) | PTY 会话数不超过设备上限，且不超过单调用方上限 |
-| [INV-03](invariants.md#inv-03) | Gateway 与入口不持久化设备资源状态 |
+| [INV-03](invariants.md#inv-03) | Gateway、自托管入口和独立平台均不持久化设备执行状态 |
 | [INV-04](invariants.md#inv-04) | `_lease_token` 不会出现在发往后端进程的请求里 |
 | [INV-05](invariants.md#inv-05) | 授权或策略拒绝的调用没有副作用 |
 | [INV-06](invariants.md#inv-06) | 文件写对读者要么完整可见，要么不可见 |
 | [INV-07](invariants.md#inv-07) | PTY cursor 单调；覆写只通过 `truncated` 表达 |
-| [INV-08](invariants.md#inv-08) | 云端工具名稳定为 `<节点>/<工具>`，不出现 `local/` |
+| [INV-08](invariants.md#inv-08) | 云端按设备暴露的工具名使用稳定设备前缀，不出现本机别名 |
 | [INV-09](invariants.md#inv-09) | 已下线设备的工具不会被继续路由 |
 | [INV-10](invariants.md#inv-10) | 审计日志不含文件内容与命令输出正文 |
 
@@ -24,12 +26,12 @@
 | 编号 | 级别 | 陈述 |
 | --- | --- | --- |
 | [CON-ARCH-01](architecture.md#con-arch-01) | 必须 | 对云端只暴露 Streamable HTTP MCP + OAuth 2.1 |
-| [CON-ARCH-02](architecture.md#con-arch-02) | 必须 | 单一 Go 模块、单一二进制，三平台交叉编译 |
-| [CON-ARCH-03](architecture.md#con-arch-03) | 必须 | 每台机器一个进程，角色由配置开关 |
+| [CON-ARCH-02](architecture.md#con-arch-02) | 必须 | 单一 Go 模块，`xmesh` 与 `xmesh-server` 两个命令入口，隔离执行依赖 |
+| [CON-ARCH-03](architecture.md#con-arch-03) | 必须 | 每个节点一个内核进程，本地角色可组合，平台独立部署 |
 | [CON-ARCH-04](architecture.md#con-arch-04) | 必须 | Agent 是本机资源状态的唯一权威 |
 | [CON-ARCH-05](architecture.md#con-arch-05) | 禁止 | 人工审批挂起；冲突必须是结构化错误 |
 | [CON-ARCH-06](architecture.md#con-arch-06) | 禁止 | Agent 管理工作区或 worktree |
-| [CON-ARCH-07](architecture.md#con-arch-07) | 必须 | 单租户，授权服务器不做用户目录 |
+| [CON-ARCH-07](architecture.md#con-arch-07) | 必须 | 自托管入口单主体，平台按租户隔离账号、OAuth、设备与路由 |
 | [CON-ARCH-08](architecture.md#con-arch-08) | 必须 | tailnet 内对等调用不经过入口节点 |
 | [CON-ARCH-09](architecture.md#con-arch-09) | 必须 | 本机控制通道只走 UDS 或命名管道，不走 TCP、Gateway、Ingress，也不是 MCP 工具 |
 | [CON-ARCH-10](architecture.md#con-arch-10) | 必须 | 内核不依赖 UI；UI 退出或崩溃不改变 PTY、租约、exec |
@@ -39,13 +41,13 @@
 | 编号 | 级别 | 陈述 |
 | --- | --- | --- |
 | [CON-NET-01](network.md#con-net-01) | 禁止 | Agent 监听公网地址 |
-| [CON-NET-02](network.md#con-net-02) | 必须 | 设备 MCP 只在 tailnet 或已配对的 lan 内可达 |
+| [CON-NET-02](network.md#con-net-02) | 必须 | 设备互联须配对，托管接入须绑定并验证双方公钥 |
 | [CON-NET-03](network.md#con-net-03) | 必须 | 用 tsnet 用户态加入，不依赖系统 Tailscale、root、TUN |
 | [CON-NET-04](network.md#con-net-04) | 必须 | 官方 Tailscale 与 Headscale 仅 `control_url` 不同 |
 | [CON-NET-05](network.md#con-net-05) | 必须 | UDP 打洞失败后退到 DERP |
-| [CON-NET-06](network.md#con-net-06) | 必须 | 入口是对等节点加上公网监听和 OAuth |
+| [CON-NET-06](network.md#con-net-06) | 必须 | 自托管 Ingress 与平台租户入口分别装配 OAuth 与设备链路 |
 | [CON-NET-07](network.md#con-net-07) | 必须 | 入口节点带 `tag:ingress`，目标按 tag 二次授权 |
-| [CON-NET-08](network.md#con-net-08) | 禁止 | 本期实现 `relay` 模式 |
+| [CON-NET-08](network.md#con-net-08) | 必须 | 仅绑定设备可主动建立 `server_relay` WSS，配置仍拒绝 `mesh.mode: relay` |
 | [CON-NET-09](network.md#con-net-09) | 必须 | `lan` 首次配对交换节点证书并使用 mTLS |
 
 ## 工具与路径
@@ -87,8 +89,8 @@
 | 编号 | 级别 | 陈述 |
 | --- | --- | --- |
 | [CON-SEC-01](security.md#con-sec-01) | 必须 | 双层授权都通过才执行 |
-| [CON-SEC-02](security.md#con-sec-02) | 必须 | 公网按 OAuth scope 过滤，tailnet 模式可按节点身份 |
-| [CON-SEC-03](security.md#con-sec-03) | 必须 | Agent 用 WhoIs 的节点与 tag 做授权 |
+| [CON-SEC-02](security.md#con-sec-02) | 必须 | 公网按 OAuth scope 过滤，本机 Gateway 按 PAT 过滤 |
+| [CON-SEC-03](security.md#con-sec-03) | 必须 | Agent 按已验证的设备身份与本地授予的 tag 授权 |
 | [CON-SEC-04](security.md#con-sec-04) | 禁止 | 把 Agent 凭证、SSH key、云凭证传入子进程 env |
 | [CON-SEC-05](security.md#con-sec-05) | 禁止 | 用 cwd 策略拦截 PTY 里面的 `cd` |
 | [CON-SEC-06](security.md#con-sec-06) | 必须 | 修改 `agent.policy` 无需重启 |

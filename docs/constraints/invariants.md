@@ -22,6 +22,8 @@
 
 Gateway 角色和 Ingress 角色重启后，不需要恢复 PTY、租约、幂等缓存、文件锁或 exec 输出分页。这些状态只存在于目标 Agent。
 
+`xmesh-server` 同样遵守此边界。账号、租户、设备登记、平台身份、OAuth 授权、准入和用量可以持久化。临时路由、MCP 会话和中继连接可以重建。平台不得代替 Agent 持有设备执行状态或仲裁资源所有权。
+
 Gateway 持有到对等节点的 MCP 连接、发现缓存、本连接上的 `session.set_defaults`，以及审计写入缓冲。入口另外持有 [CTR-GW-06](../contracts/gateway.md#ctr-gw-06) 的准入治理记录：设备 ID、Agent epoch 与待完成标志；实际 PTY 数量和归属均从 Agent 重新查询。发现缓存过期或连接断开后可以重建，丢失不改变设备上的资源归属。准入记录保存在入口状态目录，用于在入口重启后继续核对离线设备和结果未确认的调用。
 
 ## INV-04
@@ -53,7 +55,7 @@ token 只在 Agent 边界校验。关联：[CTR-BE-01](../contracts/backend-leas
 
 ## INV-08
 
-从入口节点看到的工具名匹配 `<节点名>/<工具名>`。`local/` 只出现在直连该节点 Gateway 的本机客户端视图里。入口在转发前把 `local/` 换成自己的 `node.name`。云端客户端的 `tools/list` 结果里禁止出现 `local/`。
+按设备发布的规范工具名为 `<设备名>__<工具名>`，旧调用兼容 `<节点名>/<工具名>`，见 [CTR-GW-01](../contracts/gateway.md#ctr-gw-01)。本机别名 `local__` 与旧 `local/` 只用于本机 Gateway。自托管入口对外使用自己的 `node.name`。独立平台只暴露本租户获准的设备与工具。
 
 ## INV-09
 
@@ -61,6 +63,10 @@ token 只在 Agent 边界校验。关联：[CTR-BE-01](../contracts/backend-leas
 
 发现缓存的 30 秒上限是能力标签的缓存，不是「节点已离线仍继续路由」的许可证。连接断开即摘除路由。
 
+平台按租户、设备 ID 与信任代际核对已有路由。中继在途请求仅可恢复到原逻辑会话。撤销登记后，旧会话不得因同名设备上线、其他租户有相同公钥或本租户重新登记而恢复授权。
+
 ## INV-10
+
+平台的设备绑定、认证、转发与计量同样遵守正文排除规则。完整绑定链接、令牌、Cookie、密码、签名私钥、会话恢复凭据不得出现在审计或计量事件中。
 
 审计记录可以包含工具名、路径的规范化形式、参数键名、长度、哈希和错误码。禁止包含：`fs.read` / `fs.write` / `fs.edit` 的文件正文、`exec` 的 stdout/stderr/stdin、`pty.write` 的 data、`pty.read` 返回的 data、环境变量的值。关联：[CTR-AUD-01](../contracts/audit.md)、[CON-SEC-07](security.md#con-sec-07)、[CON-SEC-08](security.md#con-sec-08)。
