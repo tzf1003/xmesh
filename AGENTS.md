@@ -17,7 +17,7 @@
 | `状态/阻塞` | 被外部条件挡住，必须在 issue 里写明在等什么 |
 | `状态/完成` | 已合并或已确认完成 |
 
-执行方（认领时打，只留一个）：`执行/claude`、`执行/antigravity`。
+执行方（认领时打，只留一个）：`执行/claude`、`执行/antigravity`、`执行/codex`。
 
 类型：`类型/bug`、`类型/功能`、`类型/文档`。
 
@@ -29,7 +29,7 @@
 
 1. 在 `状态/待办` 的 issue 里挑一张。没有合适的 issue 就先开一张，写清目标和完成标准。
 2. **先认领再动手**：给 issue 打上自己的 `执行/*` 标签，把 `状态/待办` 换成 `状态/进行中`，并留一条评论说明准备怎么做。看到已有 `执行/*` 标签的 issue，不要抢，要接手先在评论里和对方交接。
-3. 分支名用 `claude/<主题>` 或 `antigravity/<主题>`，按自己的执行方取前缀。
+3. 分支名用 `claude/<主题>`、`antigravity/<主题>` 或 `codex/<主题>`，按自己的执行方取前缀。
 4. 做完开 PR，PR 描述里写 `Closes #编号`，把 issue 换成 `状态/待评审`。
 5. 一个 PR 对应一张 issue。做着做着发现新的工作，另开 issue，不要塞进同一个 PR。
 6. 需要用户决定或操作时，换成 `状态/等用户`，在 issue 里把要用户做什么写在第一句。被外部条件挡住时用 `状态/阻塞`，并写明条件。
@@ -49,7 +49,7 @@
   2. 没有冗余或重复实现；
   3. 没有只为覆盖率写的机械测试；
   4. 复用了已有组件和工具。
-- **合并条件**：评审无阻塞，所有评审线程（含 Codex 的 P1/P2）都已解决，合并前跑过一次全量 CI（见第 8 节），并且 CI 的 `CI result` 全绿。缺一不可。不为了变绿而跳过、停用或隔离测试。
+- **合并条件**：评审无阻塞，所有评审线程（含 Codex 的 P1/P2）都已解决，当前提交按第 8 节完成所需范围的验证，且各次所需验证的 `CI result` 均通过。缺一不可。不为了变绿而跳过、停用或隔离测试。
 - **Codex 门禁**：合并前，除上一条外还须满足：等 Codex（`chatgpt-codex-connector[bot]`）对**当前 head SHA** 的审查结论。判定看它在 PR 上发的 Codex Review Summary 评论：隐藏标记 `codex-review-state` 中 `code_review.commit_sha` 等于当前 head SHA，且 `status` 为 `completed`。它留在 PR 上的、标 `P1`/`P2` 徽标的行内线程必须全部已解决（以 GitHub 上的 resolved 状态为准，不论留在哪个 SHA 上）。推送新提交后，旧 SHA 的结论作废。Codex 只在 PR 打开、转 Ready 或有人评论 `@codex review` 时触发，推送新提交不会自动重审，所以推送新 head 后，先评论 `@codex review` 触发对新 head 的评审，再开始计时。
   - **最多等 15 分钟**，从开始等待起算（推送新 head 后，即从评论 `@codex review` 起算）。超时仍无该 SHA 的完成结论，就按交叉评审的结论合并，并在 PR 上写明「Codex 超时未出结论」及 head SHA。超时只豁免「等结论」：合并前才出结论的，其未解决的 P1/P2 照常阻止合并。
   - Codex 回复无法运行（如缺运行环境、额度用尽）的，不再等，视同 Codex 门禁通过，并在 PR 上写明「Codex 无法运行」、该通知的时间及对应的 head SHA。凡晚于 PR 最近一次推送的无法运行通知均可放行，无论它出现在 PR 开启、草稿阶段、转 Ready 时，还是手动 `@codex review` 之后。早于最新推送的无法运行通知不放行；推送新提交后，须对新 head 重新等待 Codex 结论（先评论 `@codex review`，再最多等 15 分钟），或等到该 head 之后的无法运行通知。通知正文不含 SHA，故以时间先后判定其对应的 head，即通知时 PR 的最新推送。与超时一样，这只豁免「等结论」，已留在 PR 上的未解决 P1/P2 线程仍须全部解决。
@@ -76,7 +76,7 @@
 看板属于用户账号，其创建与自动化设置由账号所有者在看板上完成。长期步骤如下：
 
 1. 「Status」单选字段的选项为待办、进行中、待评审、等用户、阻塞、完成。
-2. *Auto-add to project* 的筛选条件以看板的 Settings → Workflows 为准。
+2. *Auto-add to project* 已开启，筛选条件以看板的 Settings → Workflows 为准。
 3. PR 未见被自动收录（已观察，原因未核实；未核对设置页筛选条件）。未出现在看板中的 issue 或 PR，需在看板的 *Add item* 里手动补入。
 4. 在看板的 Settings → Workflows 中开启 *Item closed* 与 *Pull request merged*，目标状态均为「完成」。
 5. 看板链接见本文件末尾。
@@ -84,7 +84,7 @@
 ## 8. 编码与验证的约定
 
 - 先读 `README.md`、`docs/README.md` 和相关契约再改代码；契约（`docs/contracts/`）、`docs/implementation-status.md`、`docs/conformance.md` 随行为变化一起更新。
-- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的主 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。另有带 `paths` 过滤的 `pull_request` 工作流（清单见 `.github/workflows/`），只在对应路径变化时对 PR 运行，同样不区分草稿。转 Ready 不触发新的运行：这些工作流和 `go.yml` 的 `pull_request` 触发都未声明 `types`，默认触发类型不含 `ready_for_review`。合并前再跑一次全量：本仓库没有 `ci:full` 之类的标签，全量用 `gh workflow run CI --ref <分支>` 手动触发 `go.yml`（`workflow_dispatch` 即全量），通过后才转 Ready 并合并。
+- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的主 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。另有带 `paths` 过滤的 `pull_request` 工作流（清单见 `.github/workflows/`），只在对应路径变化时对 PR 运行，同样不区分草稿。转 Ready 不触发新的运行：这些工作流和 `go.yml` 的 `pull_request` 触发都未声明 `types`，默认触发类型不含 `ready_for_review`。普通 PR 以按路径选择的验证为准。日常全量验证（`ci:full`）留给夜间运行和大型 PR。大型 PR 合并前对当前分支执行 `gh workflow run CI --ref <分支>`，确认对应提交的全量检查通过。`ci:full` 表示验证范围，实际触发方式和定时计划见 [CI 运行策略](docs/ci.md)。
 - **不写死会随改动变化的计数**：注册表条目总数、工具数量这类数字，由代码实时计算或用生成的快照，不在测试、文档里手写。几个 PR 并行时，手写计数一定互相冲突。
 - **删除要彻底**：删功能或接口时，同步删调用方、测试、测试数据、文档（含契约、`docs/implementation-status.md`、`docs/conformance.md`）和 CI 路径选择（`scripts/ci_changes.py`、`.github/workflows/`）里的对应条目。
 - **文档不堆积**：不新增与现有文档重复的文档。计划文档完成后要么更新成现状，要么删掉。
