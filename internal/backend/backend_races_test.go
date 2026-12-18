@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,12 +48,17 @@ func memoryBridge(t *testing.T, ctx context.Context, tools []string, listing cha
 			}
 		})
 	}
+	return connectMemory(t, ctx, server, nil)
+}
+
+func connectMemory(t *testing.T, ctx context.Context, server *mcp.Server, changed func()) *mcpmux.Bridge {
+	t.Helper()
 	serverSide, clientSide := mcp.NewInMemoryTransports()
 	session, e := server.Connect(ctx, serverSide, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
-	bridge, e := mcpmux.Connect(ctx, clientSide, mcpmux.Options{})
+	bridge, e := mcpmux.Connect(ctx, clientSide, mcpmux.Options{Changed: changed})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -71,6 +77,93 @@ func catalogueNames(tools []*mcp.Tool) []string {
 	return names
 }
 
+// conformance: CTR-MUX-04
+func Test_CTRMUX04_ChangeBeforeBridgeInstall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		a := &actor{name: "ida", gate: make(chan struct{}, 1), ready: make(chan struct{}), manager: &Manager{}}
+		a.manager.instances = map[string]*actor{"ida": a}
+		server := mcp.NewServer(&mcp.Implementation{Name: "catalogue", Version: "1"}, nil)
+		var lists int
+		release := make(chan struct{})
+		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				result, err := next(ctx, method, req)
+				if method == "tools/list" {
+					lists++
+					if lists == 1 {
+						<-release // The first snapshot is already fixed, but the actor cannot install it yet.
+					}
+				}
+				return result, err
+			}
+		})
+		var firstChanged, secondChanged func()
+		delivered := make(chan struct{})
+		first := connectMemory(t, ctx, server, func() {
+			firstChanged()
+			close(delivered)
+		})
+		second := connectMemory(t, ctx, server, nil)
+		reconnected := make(chan struct{})
+		go a.supervise(ctx, func(_ context.Context, onChange func()) (*mcpmux.Bridge, error) {
+			if firstChanged == nil {
+				firstChanged = onChange
+				return first, nil
+			}
+			secondChanged = onChange
+			close(reconnected)
+			return second, nil
+		})
+		synctest.Wait()
+		if lists != 1 || a.bridge != nil {
+			t.Fatal("expected the initial listing to be held before install")
+		}
+		server.AddTool(&mcp.Tool{Name: "added", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+		// Wait for the actual MCP notification and its callback before releasing the stale snapshot.
+		select {
+		case <-delivered:
+		case <-time.After(time.Second):
+			t.Fatal("tools/list_changed was not delivered during the initial listing")
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if got := catalogueNames(a.manager.Tools()); !reflect.DeepEqual(got, []string{"ida_added"}) {
+			t.Fatalf("catalogue after install = %v, want [ida_added] (tools/list calls = %d)", got, lists)
+		}
+
+		// A refresh queued behind a call must not stall disconnect handling.
+		a.gate <- struct{}{}
+		firstChanged()
+		synctest.Wait()
+		_ = first.Close()
+		select {
+		case <-reconnected:
+		case <-time.After(time.Second):
+			t.Fatal("the queued refresh blocked reconnection")
+		}
+		<-a.gate
+		synctest.Wait()
+		if a.bridge != second || lists != 3 {
+			t.Fatalf("expected one initial listing on reconnect, got %d total", lists)
+		}
+		firstChanged()
+		synctest.Wait()
+		if lists != 3 {
+			t.Fatal("a delayed callback from the first connection refreshed the replacement")
+		}
+		secondChanged()
+		synctest.Wait()
+		if lists != 4 {
+			t.Fatal("the replacement no longer processes changes")
+		}
+	})
+}
+
 // conformance: CTR-BE-02
 func Test_CTRBE02_StaleListingCannotReplaceRestartedCatalogue(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -85,7 +178,7 @@ func Test_CTRBE02_StaleListingCannotReplaceRestartedCatalogue(t *testing.T) {
 	a.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
-		a.refresh()
+		a.refresh(ctx, oldBridge)
 		close(done)
 	}()
 	select {
