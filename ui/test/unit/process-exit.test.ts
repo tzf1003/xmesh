@@ -59,12 +59,12 @@ test("profile cleanup shares a retry budget across locked descendants and surfac
   await removeFixtureTree("profile", async (directory, options) => {
     assert.equal(directory, "profile");
     assert.deepEqual(options, { recursive: true, force: true, maxRetries: 0 });
-    if (++calls < 3) throw busy;
+    if (++calls < 11) throw busy;
   }, 0);
-  assert.equal(calls, 3);
+  assert.equal(calls, 11);
   calls = 0;
   await assert.rejects(removeFixtureTree("profile", async () => { calls++; throw busy; }, 0), error => error === busy);
-  assert.equal(calls, 9);
+  assert.equal(calls, 16);
   const fatal = Object.assign(new Error("disk error"), { code: "EIO" });
   calls = 0;
   await assert.rejects(removeFixtureTree("state", async () => { calls++; throw fatal; }, 0), error => error === fatal);

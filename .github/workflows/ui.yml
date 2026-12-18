@@ -51,6 +51,13 @@ jobs:
           node scripts/build-policy-test-cli.mjs
           node scripts/flip-fuses.mjs --profile test
           npx --no-install playwright test
+      - name: Repeat Windows profile cleanup with fresh Electron instances
+        if: runner.os == 'Windows'
+        shell: bash
+        run: >-
+          npx --no-install playwright test panel-onboarding.spec.ts panel-topology.spec.ts
+          --grep 'purpose multi-device|route updates adapt device bands'
+          --repeat-each=3 --retries=0 --reporter=list
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

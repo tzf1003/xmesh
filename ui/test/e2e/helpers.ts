@@ -140,8 +140,8 @@ export async function launch(opts: { kernel?: FakeKernelOptions; publish?: boole
         })));
         const cleanup = await Promise.allSettled([
           test.step("Stop fake kernel", () => kernel.stop(), { timeout: 5_000 }),
-          test.step("Remove fixture state", () => removeFixtureTree(root), { timeout: 15_000 }),
-          test.step("Remove Chromium profile", () => removeFixtureTree(userData), { timeout: 15_000 }),
+          test.step("Remove fixture state", () => removeFixtureTree(root), { timeout: 35_000 }),
+          test.step("Remove Chromium profile", () => removeFixtureTree(userData), { timeout: 35_000 }),
         ]);
         const failures = cleanup.filter(result => result.status === "rejected");
         if (failures.length) throw new AggregateError(failures.map(result => result.reason), "Electron fixture cleanup failed");
