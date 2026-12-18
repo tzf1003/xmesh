@@ -18,13 +18,7 @@ func testOffer() device.Offer {
 func TestPairedDeviceDeliversOfferToInboxWithAuthenticatedSender(t *testing.T) {
 	a, _ := node(t, "laptop")
 	b, _ := node(t, "phone")
-	server := serveNode(t, b)
-	if err := b.pairing.SetPassword("correct horse battery"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.PairWith(t.Context(), device.LAN, server.URL, "correct horse battery", b.identity.ID); err != nil {
-		t.Fatal(err)
-	}
+	connectTrustedLAN(t, a, b)
 	offer := testOffer()
 	var delivery OfferDelivery
 	var err error
@@ -80,25 +74,19 @@ func TestSendOfferRefusesUnknownDeviceAndInvalidOffer(t *testing.T) {
 	}
 }
 
-// pairOneWay pairs b with a over a's server, so b can dial a but a has no path to b.
+// pairOneWay lets b dial a while a has no path to b.
 func pairOneWay(t *testing.T) (a, b *Node) {
 	t.Helper()
 	a, _ = node(t, "laptop")
 	b, _ = node(t, "phone")
-	server := serveNode(t, a)
-	if err := a.pairing.SetPassword("correct horse battery"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.PairWith(t.Context(), device.LAN, server.URL, "correct horse battery", a.identity.ID); err != nil {
-		t.Fatal(err)
-	}
+	connectTrustedLAN(t, b, a)
 	return a, b
 }
 
 func TestOfferQueuesForADeviceThatOnlyDialsOutAndItCollectsAndAcknowledgesIt(t *testing.T) {
 	a, b := pairOneWay(t)
 	offer := testOffer()
-	// a learned b only from b's incoming connection; it has no address to dial.
+	// Only b has an address to dial.
 	delivery, err := a.SendOffer(t.Context(), b.identity.ID, offer)
 	if err != nil || delivery != OfferQueued {
 		t.Fatalf("%v %v", delivery, err)
@@ -167,13 +155,7 @@ func TestUnpairedDeviceCannotCollectOrAcknowledgeOffers(t *testing.T) {
 func TestRefusedOfferIsNotQueued(t *testing.T) {
 	a, _ := node(t, "laptop")
 	b, _ := node(t, "phone")
-	server := serveNode(t, b)
-	if err := b.pairing.SetPassword("correct horse battery"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.PairWith(t.Context(), device.LAN, server.URL, "correct horse battery", b.identity.ID); err != nil {
-		t.Fatal(err)
-	}
+	connectTrustedLAN(t, a, b)
 	for range device.MaxOffersPerSender {
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			if d, err := a.SendOffer(t.Context(), b.identity.ID, testOffer()); err == nil && d == OfferDelivered {
