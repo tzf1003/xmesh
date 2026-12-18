@@ -292,7 +292,7 @@ func Test_CONSEC06_PolicyReloadRetainsProcessAndLease(t *testing.T) {
 		t.Fatal("existing process", e)
 	}
 	// A later process start uses the updated policy, including restart paths.
-	if bridge, e := original.connect(ctx); e == nil {
+	if bridge, e := original.connect(ctx, nil); e == nil {
 		_ = bridge.Close()
 		t.Fatal("new process bypassed updated policy")
 	} else if e.(*toolerr.Error).Code != "policy_denied" {
