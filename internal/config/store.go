@@ -102,8 +102,8 @@ type Store struct {
 	path    string
 	startup *Config
 	current *Config
-	// generation counts the files adopted so far. Each adopted configuration carries its value in
-	// Agent.Computer.Generation, so a computer snapshot read before a later adoption is recognizably older.
+	// generation counts successful adoptions after startup in this Store. The startup
+	// snapshot has Agent.Computer.Generation zero and the first adopted edit gets one.
 	generation uint64
 	// digest is the file the generation in effect corresponds to. While a restart is pending
 	// it stays at the last file that needed none, so Digest differs from the file on disk.

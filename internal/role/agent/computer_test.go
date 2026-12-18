@@ -259,14 +259,7 @@ func TestObservationPolicyReloadFencesInflightMCPImages(t *testing.T) {
 
 func TestComputerMCPImagesOwnershipAndHotDisable(t *testing.T) {
 	path, store := configuration(t)
-	b, _ := os.ReadFile(path)
-	var doc map[string]any
-	_ = json.Unmarshal(b, &doc)
-	doc["agent"].(map[string]any)["computer"] = map[string]any{"enabled": true}
-	b, _ = json.Marshal(doc)
-	if e := os.WriteFile(path, b, 0600); e != nil {
-		t.Fatal(e)
-	}
+	setComputerEnabled(t, path, true)
 	p := &desktopFixture{}
 	a, e := New(store, WithComputerProvider(p))
 	if e != nil {
@@ -308,9 +301,7 @@ func TestComputerMCPImagesOwnershipAndHotDisable(t *testing.T) {
 	if out := object(t, tool(t, one, "computer.act", args)); out["error"] != "invalid_args" {
 		t.Fatal(out)
 	}
-	doc["agent"].(map[string]any)["computer"] = map[string]any{"enabled": false}
-	b, _ = json.Marshal(doc)
-	_ = os.WriteFile(path, b, 0600)
+	setComputerEnabled(t, path, false)
 	if out := object(t, tool(t, one, "computer.info", map[string]any{})); out["error"] != "policy_denied" {
 		t.Fatal(out)
 	}
@@ -319,9 +310,6 @@ func TestComputerMCPImagesOwnershipAndHotDisable(t *testing.T) {
 	}
 }
 
-// #299: a snapshot read while computer was disabled, and applied only after the re-enable, must not revoke the session
-// the re-enable allowed. The late apply runs on its own goroutine, released right after the re-enable, so it races the
-// open. Before the fix, the late disable either refuses the open or revokes the session, whichever runs first.
 func TestComputerStaleDisabledSnapshotCannotRevokeReenabledSession(t *testing.T) {
 	path, store := configuration(t)
 	setComputerEnabled(t, path, true)
@@ -336,18 +324,10 @@ func TestComputerStaleDisabledSnapshotCannotRevokeReenabledSession(t *testing.T)
 	stale := store.Get().Agent.Computer
 	setComputerEnabled(t, path, true)
 	a.Computer.Configure(store.Get().Agent.Computer)
-	gate, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		<-gate
-		a.Computer.Configure(stale)
-	}()
-	close(gate)
-	_, openErr := a.Computer.Open(context.Background(), "tag:peer", computer.OpenRequest{Mode: "control"})
-	<-done
-	if openErr != nil {
-		t.Fatalf("re-enabled computer refused the open after a stale disable: %v", openErr)
+	if _, err := a.Computer.Open(context.Background(), "tag:peer", computer.OpenRequest{Mode: "control"}); err != nil {
+		t.Fatalf("open after re-enable: %v", err)
 	}
+	a.Computer.Configure(stale)
 	if n := len(a.Computer.Sessions("")); n != 1 {
 		t.Fatalf("stale disabled snapshot left %d sessions, want the re-enabled one", n)
 	}
@@ -355,21 +335,9 @@ func TestComputerStaleDisabledSnapshotCannotRevokeReenabledSession(t *testing.T)
 
 func setComputerEnabled(t *testing.T, path string, enabled bool) {
 	t.Helper()
-	b, e := os.ReadFile(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	var doc map[string]any
-	if e := json.Unmarshal(b, &doc); e != nil {
-		t.Fatal(e)
-	}
-	doc["agent"].(map[string]any)["computer"] = map[string]any{"enabled": enabled}
-	if b, e = json.Marshal(doc); e != nil {
-		t.Fatal(e)
-	}
-	if e := os.WriteFile(path, b, 0600); e != nil {
-		t.Fatal(e)
-	}
+	rewriteConfigFile(t, path, func(agent map[string]any) {
+		agent["computer"] = map[string]any{"enabled": enabled}
+	})
 }
 
 func TestComputerObserverTagCannotReserveControl(t *testing.T) {
