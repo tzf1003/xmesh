@@ -300,3 +300,23 @@ func TestRefActReportsUnsupportedEngineBeforeStaleRef(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestSnapshotWindowIDs(t *testing.T) {
+	m, d := refManager(t, true)
+	s := open(t, m, "viewer", "observe")
+	req := SnapshotRequest{SessionRequest: SessionRequest{SessionID: s.ID, Epoch: s.Epoch}}
+	for _, id := range []string{"w-328208", "w-1.9-org-a11y-atspi-accessible-4", "w-1.27-org-a11y-atspi-accessible-1"} {
+		req.WindowID = id
+		before := len(d.snaps)
+		if _, err := m.Snapshot(t.Context(), "viewer", req); err != nil || len(d.snaps) != before+1 || d.snaps[before].WindowID != id {
+			t.Fatalf("window %q: %v", id, err)
+		}
+	}
+	before := len(d.snaps)
+	for _, id := range []string{"--headed", "w-1x9-org-a11y-atspi-accessible-4", "w-1.9-org-a11y-atspi-accessible-4/5", "w-1.9-org-a11y-atspi-accessible-" + strings.Repeat("9", 21)} {
+		req.WindowID = id
+		if _, err := m.Snapshot(t.Context(), "viewer", req); code(err) != "invalid_args" || len(d.snaps) != before {
+			t.Fatalf("unexpected handling of invalid window %q: %v", id, err)
+		}
+	}
+}

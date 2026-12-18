@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -439,9 +440,34 @@ def stop(proc):
         pass
 
 
-def run_app(kind, needle, engine, args, workdir):
+def exercise_xmesh_ref(engine, window, state_path, report):
+    """A fresh fixture, one headless Go adapter action, and an independent application-side observation."""
+    if window.get("title") != report["window_title"] or not window.get("id"):
+        raise HarnessError("xmesh ref fixture window identity mismatch")
+    before = read_state(state_path).get("clicks")
+    if before != 0:
+        raise HarnessError(f"expected a fresh xmesh ref fixture, clicks={before}")
+    env = dict(engine.env, XMESH_TEST_AD_BINARY=str(Path(engine.path).resolve()),
+               XMESH_TEST_AD_WINDOW_ID=window["id"], XMESH_TEST_AD_TITLE=report["window_title"])
+    try:
+        result = subprocess.run(
+            ["go", "test", "./internal/computer", "-run", "^TestAgentDesktopFixtureRef$", "-count=1", "-v"],
+            cwd=REPO, env=env, timeout=300, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise HarnessError(f"xmesh ref test failed: {error}") from error
+    passed = result.returncode == 0 and wait_for(lambda: read_state(state_path).get("clicks") != before, 10)
+    after = read_state(state_path).get("clicks")
+    step = {"step": "xmesh Snapshot + RefAct", "ok": passed and after == 1, "mode": "semantic",
+            "window_id": window["id"], "exit_code": result.returncode, "clicks_before": before, "clicks_after": after}
+    report["steps"].append(step)
+    if not step["ok"]:
+        raise HarnessError(f"xmesh ref click failed: {step}")
+
+
+def run_app(kind, needle, engine, args, workdir, *, xmesh_ref=False):
     """Launch one fixture, run its steps, and return a report entry. The fixture is always stopped."""
-    artifacts = workdir / kind
+    artifacts = workdir / ("xmesh-ref" if xmesh_ref else kind)
     artifacts.mkdir(parents=True, exist_ok=True)
     report = {"app": kind, "window_title": needle, "steps": [], "ok": False}
     state_path = None
@@ -460,7 +486,10 @@ def run_app(kind, needle, engine, args, workdir):
     try:
         window = find_window(engine, needle, timeout=120, proc=None if kind == "notepad" else proc)
         report["window"] = {"title": window.get("title"), "bounds": window.get("bounds")}
-        exercise(engine, window, state_path, report, attempts=4 if kind == "notepad" else 2, artifacts=artifacts)
+        if xmesh_ref:
+            exercise_xmesh_ref(engine, window, state_path, report)
+        else:
+            exercise(engine, window, state_path, report, attempts=4 if kind == "notepad" else 2, artifacts=artifacts)
         report["ok"] = True
     except HarnessError as error:
         report["error"] = str(error)
@@ -511,6 +540,8 @@ def check_status(engine):
 
 
 def command_run(args):
+    if args.xmesh_ref and (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+        raise HarnessError("--xmesh-ref requires a GitHub-hosted runner")
     platform = sys.platform
     if platform not in PLATFORM_KEYS:
         raise HarnessError(f"unsupported platform {platform}")
@@ -542,6 +573,13 @@ def command_run(args):
         "ok": all(item["ok"] for item in apps),
         "apps": apps,
     }
+    if args.xmesh_ref:
+        kind = "gtk" if platform == "linux" else "winforms"
+        title = f"xmesh-ad-{kind}-{secrets.token_hex(8)}"
+        ref = run_app(kind, title, engine, args, workdir, xmesh_ref=True)
+        summary["xmesh_ref"] = ref
+        summary["ok"] = summary["ok"] and ref["ok"]
+        print("[xmesh_ref] " + ("PASS" if ref["ok"] else f"FAIL: {ref.get('error')}"))
     Path(args.report).write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"platform": key, "ok": summary["ok"]}))
     return 0 if summary["ok"] else 1
@@ -595,6 +633,7 @@ def build_parser():
     install.add_argument("--dest", required=True, help="directory for the verified binary and helpers")
     install.set_defaults(func=command_install)
     run = sub.add_parser("run", help="run the acceptance scenario on this platform")
+    run.add_argument("--xmesh-ref", action="store_true", help="also check the Go ref adapter on a GitHub-hosted runner")
     run.add_argument("--dest", required=True, help="directory the install command wrote to")
     run.add_argument("--electron", default="", help="Electron binary; defaults to ui/node_modules/electron/dist")
     run.add_argument("--gtk-python", default="/usr/bin/python3", help="interpreter with PyGObject and GTK 3")

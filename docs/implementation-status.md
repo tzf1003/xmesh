@@ -489,3 +489,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 - **实现**：授予后先读取运行中的连接（`Manager.Connection`，只读，不拉起后端），同步调用方目录后由 `Manager.Confirm` 确认同一连接仍在运行且租约未失效；连接缺失或已被替换时撤销授予并返回 `backend_unavailable`，租约 token 已失效时返回 `resource_busy`（`reason: token_stale`）。`actor.refresh` 写目录前校验 `a.bridge == b`。`mcpmux.ProtocolError` 只把 peer 的 JSON-RPC 应答视为应答（返回 `not_found`，保留后端与租约）；SDK 的传输拒绝哨兵（code -32005，message `rejected by transport`，覆盖 HTTP 429、500、502、503、504 的任何响应与连接失败）按传输失败处理：标记 `crashed`、撤销 exclusive 租约、返回 `backend_unavailable`；其余错误状态码（如 400、401、403、404）若响应体是 JSON-RPC 错误对象，与 peer 应答同样处理。
 - **契约**：后端拒绝调用时的 `not_found` 携带 `resource`、`tool`、`reason`，不带 `name`，见 [errors.md](contracts/errors.md) 与 `contracts/schemas/error.schema.json`。
 - **测试**：全部新增用例列在 [conformance.md](conformance.md) 的 CTR-BE-01/02 行中，网关的传输拒绝用例在 CTR-GW-04 行中；Agent 级回归 `Test_CTRBE02_AcquireFailsWhenGrantRevokedBeforeSync` 使用真实后端崩溃，不直接失效租约。
+
+## 2026-12-18 agent-desktop 窗口标识与 ref 验收（#288）
+
+`computer_snapshot` 接受 Linux AT-SPI 的窗口标识，例如 `w-1.9-org-a11y-atspi-accessible-4`。`TestSnapshotWindowIDs` 验证标识传递和格式边界。`computer.yml` 在托管的 Linux X11 和 Windows 桌面上通过 `TestAgentDesktopFixtureRef` 调用 Go 适配器的 `Snapshot` 和 `RefAct`，以独立测试窗口的点击计数检验结果。每次执行结果见对应作业的 `report.json` 中的 `xmesh_ref`。

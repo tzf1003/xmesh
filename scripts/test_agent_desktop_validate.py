@@ -185,6 +185,48 @@ class ClickRouteTest(unittest.TestCase):
         self.assertEqual(keys, ["click", "focus-window --headed"])
 
 
+class XmeshRefTest(unittest.TestCase):
+    TITLE = "xmesh-ad-gtk-0123456789abcdef"
+    WINDOW = {"id": "w-1.6-org-a11y-atspi-accessible-4", "title": TITLE}
+
+    def setUp(self):
+        self.engine = adv.Engine("/test/agent-desktop", {"DISPLAY": ":99"})
+        self.report = {"window_title": self.TITLE, "steps": []}
+
+    def test_non_hosted_runner_is_rejected_before_desktop_access(self):
+        with mock.patch.dict(adv.os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}):
+            with self.assertRaisesRegex(adv.HarnessError, "GitHub-hosted"):
+                adv.command_run(mock.Mock(xmesh_ref=True))
+
+    @mock.patch.object(adv.subprocess, "run")
+    @mock.patch.object(adv, "read_state", return_value={"clicks": 1})
+    def test_wrong_window_or_used_fixture_never_launches_go(self, read, run):
+        with self.assertRaisesRegex(adv.HarnessError, "identity"):
+            adv.exercise_xmesh_ref(self.engine, dict(self.WINDOW, title=self.TITLE + " copy"), None, self.report)
+        read.assert_not_called()
+        with self.assertRaisesRegex(adv.HarnessError, "fresh"):
+            adv.exercise_xmesh_ref(self.engine, self.WINDOW, None, self.report)
+        run.assert_not_called()
+
+    def test_go_result_and_one_observed_click_are_both_required(self):
+        for status, clicks in [(0, 1), (0, 0), (0, 2), (1, 1)]:
+            with self.subTest(status=status, clicks=clicks), \
+                    mock.patch.object(adv.subprocess, "run", return_value=mock.Mock(returncode=status)) as run, \
+                    mock.patch.object(adv, "wait_for", side_effect=lambda predicate, timeout: predicate()), \
+                    mock.patch.object(adv, "read_state", side_effect=[{"clicks": 0}, {"clicks": clicks}, {"clicks": clicks}]):
+                if status == 0 and clicks == 1:
+                    adv.exercise_xmesh_ref(self.engine, self.WINDOW, None, self.report)
+                else:
+                    with self.assertRaises(adv.HarnessError):
+                        adv.exercise_xmesh_ref(self.engine, self.WINDOW, None, self.report)
+                run.assert_called_once()
+                self.assertIn("-count=1", run.call_args.args[0])
+                env = run.call_args.kwargs["env"]
+                self.assertEqual((env["XMESH_TEST_AD_TITLE"], env["XMESH_TEST_AD_WINDOW_ID"]),
+                                 (self.TITLE, self.WINDOW["id"]))
+                self.assertEqual(self.report["steps"][-1]["ok"], status == 0 and clicks == 1)
+
+
 class HoverRouteTest(unittest.TestCase):
     WINDOW = {"id": "w-1"}
 
