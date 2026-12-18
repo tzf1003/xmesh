@@ -40,6 +40,22 @@ final class BackgroundFixture:NSObject,NSApplicationDelegate{
         window=NSWindow(contentRect:NSRect(x:screen.minX+80,y:screen.maxY-600,width:600,height:480),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         window.title="Xmesh background acceptance"
         let content=window.contentView!
+        // Match the Electron fixture's two markers in the unused right margin.
+        // Change their colors on request and let AppKit schedule normal drawing.
+        let signal=directory.appendingPathComponent("marker-next")
+        func marker(_ y:CGFloat,_ color:NSColor)->NSBox{
+            let box=NSBox(frame:NSRect(x:content.bounds.width-36,y:y-12,width:24,height:24))
+            box.boxType = .custom;box.borderWidth=0;box.fillColor=color
+            content.addSubview(box)
+            return box
+        }
+        let lower=marker(56,.cyan),upper=marker(96,.magenta)
+        Timer.scheduledTimer(withTimeInterval:0.03,repeats:true){timer in
+            if FileManager.default.fileExists(atPath:signal.path){
+                lower.fillColor = .magenta;upper.fillColor = .cyan
+                timer.invalidate()
+            }
+        }
         button=NSButton(title:"Background click",target:self,action:#selector(clicked))
         button.frame=NSRect(x:30,y:400,width:200,height:35)
         button.setAccessibilityIdentifier("xmesh-background-click")
