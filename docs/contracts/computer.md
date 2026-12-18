@@ -109,6 +109,8 @@ Host 可按设备在两种执行器之间切换，Go 管理层（会话、租约
 | `computer_ref_act` | session_id、desktop_epoch、lease_token、action_id、snapshot_id、ref、op | 对一个 ref 执行一个动作 |
 | `computer_ref_read` | session_id、desktop_epoch、snapshot_id、ref、op、property | 只读取一个 ref 的一个属性，不需要租约，不改变桌面。op 为 get 时返回 text、title、role、bounds 或 states；op 为 is 时返回 applicable 与 result |
 
+`window_id` 可直接使用 `computer_list_windows` 返回的窗口标识。支持 `w-` 加 1–32 位字母数字，以及 Linux AT-SPI 格式（例如 `w-1.9-org-a11y-atspi-accessible-4`）。
+
 op 取值：click、right_click、focus、set_value、type、clear、select、toggle、check、uncheck、expand、collapse、scroll、scroll_to。set_value / type / select 必须带 text（UTF-8 上限 64 KiB），其余不得带；scroll 可带 direction（默认 down）与 amount（1–50，默认 3）。
 
 ref_read 的 op 与 property：get 读取 text、title、role、bounds、states；is 读取 visible、enabled、checked、focused、expanded、selected 之一，并返回 applicable（该状态不适用于元素时为 false）与 result。没有 value 属性，任何元素的 value 都不返回。输入框（角色含 textfield、textarea、searchfield、combobox 等）与密码框的 text、title 不返回。ref 必须来自本会话取得的快照；输出上限 64 KiB，超出返回 too_large。

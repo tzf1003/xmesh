@@ -104,7 +104,8 @@ type RefProvider interface {
 var (
 	refPattern      = regexp.MustCompile(`^@([A-Za-z0-9]{1,32}):e[0-9]{1,7}$`)
 	snapshotPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
-	windowPattern   = regexp.MustCompile(`^w-[A-Za-z0-9]{1,32}$`)
+	// Linux AT-SPI IDs encode the D-Bus connection and accessibility object path.
+	windowPattern = regexp.MustCompile(`^w-([A-Za-z0-9]{1,32}|[0-9]{1,10}\.[0-9]{1,10}-org-a11y-atspi-accessible-[0-9]{1,20})$`)
 )
 
 var refOps = []string{"click", "right_click", "focus", "set_value", "type", "clear", "select", "toggle", "check", "uncheck", "expand", "collapse", "scroll", "scroll_to"}

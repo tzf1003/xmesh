@@ -145,6 +145,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -170,7 +173,7 @@ jobs:
           xvfb-run -a -s '-screen 0 1600x1000x24'
           dbus-run-session --
           scripts/agent_desktop_fixtures/linux-session.sh
-          python scripts/agent_desktop_validate.py run
+          python scripts/agent_desktop_validate.py run --xmesh-ref
           --dest "${{ runner.temp }}/agent-desktop"
           --workdir "${{ runner.temp }}/agent-desktop-run"
           --report "${{ runner.temp }}/agent-desktop-run/report.json"
@@ -179,7 +182,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python scripts/agent_desktop_validate.py run --dest "$env:RUNNER_TEMP\agent-desktop" --workdir "$env:RUNNER_TEMP\agent-desktop-run" --report "$env:RUNNER_TEMP\agent-desktop-run\report.json"
+          python scripts/agent_desktop_validate.py run --xmesh-ref --dest "$env:RUNNER_TEMP\agent-desktop" --workdir "$env:RUNNER_TEMP\agent-desktop-run" --report "$env:RUNNER_TEMP\agent-desktop-run\report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload the agent-desktop report and fixture logs
         if: always()
