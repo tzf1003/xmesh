@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
 
 /** Wait for the owned native process, independently of descendant stdio handles. */
@@ -39,4 +41,23 @@ export async function stopNativeTestProcess(
   void Promise.resolve().then(requestExit).catch(() => undefined);
   try { await exited; }
   finally { clearTimeout(gentle); clearTimeout(force); }
+}
+
+// Windows can retain Chromium file handles after native exit. Apply one retry
+// budget to the whole tree so nested directories cannot multiply the backoff.
+export async function removeFixtureTree(directory: string, remove = rm, retryDelay = 250): Promise<void> {
+  // Chromium journals can still be busy after 9 s on Windows runners. Cap
+  // total backoff at 30 s, leaving time for native exit and error reporting.
+  const started = performance.now();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await remove(directory, { recursive: true, force: true, maxRetries: 0 });
+      if (attempt > 0) console.info(`Fixture directory released after ${attempt} retries (${Math.round(performance.now() - started)} ms)`);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 15 || !code || !["EBUSY", "EMFILE", "ENFILE", "ENOTEMPTY", "EPERM"].includes(code)) throw error;
+      await delay((attempt + 1) * retryDelay);
+    }
+  }
 }
