@@ -55,6 +55,27 @@ func serveNode(t *testing.T, n *Node) *httptest.Server {
 	return s
 }
 
+// connectTrustedLAN sets up an already paired client and target. Only the client
+// learns a path, verified by the same mTLS probe used after password pairing.
+func connectTrustedLAN(t *testing.T, client, target *Node, extraClientTags ...string) {
+	t.Helper()
+	ctx := t.Context()
+	tags := []string{"tag:peer", "tag:device"}
+	if err := client.trust.Grant(ctx, target.identity.Document(target.name), tags, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := target.trust.Grant(ctx, client.identity.Document(client.name), append(tags, extraClientTags...), nil); err != nil {
+		t.Fatal(err)
+	}
+	server := serveNode(t, target)
+	generation, _ := client.directory.Provider(device.LAN)
+	client.probe(ctx, Candidate{DeviceID: target.identity.ID, Kind: device.LAN, Address: server.URL, Generation: generation})
+	peers, err := client.Peers(ctx)
+	if err != nil || len(peers) != 1 || peers[0].ID != target.identity.ID || !peers[0].Online {
+		t.Fatal("LAN identity probe failed", peers, err)
+	}
+}
+
 func TestUnifiedPairingConnectsToRealAgentAndKeepsCallerOnReconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -378,8 +399,6 @@ func TestSettleWaitsForDisabledPathAndReportsFunnelErrors(t *testing.T) {
 }
 
 func TestOAuthDeviceSessionUsesOnlyTargetIngressGrant(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
 	clientNode, _ := node(t, "ingress-client")
 	target, cfg := node(t, "target")
 	cfg.Agent.Authz = map[string]config.Grant{
@@ -397,16 +416,10 @@ func TestOAuthDeviceSessionUsesOnlyTargetIngressGrant(t *testing.T) {
 		_, err := ag.ConnectDevice(ctx, p, transport)
 		return err
 	})
-	server := serveNode(t, target)
-	if err := target.pairing.SetPassword("correct horse battery"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := clientNode.PairWith(ctx, device.LAN, server.URL, "correct horse battery", target.identity.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := target.trust.Grant(ctx, clientNode.identity.Document("ingress-client"), []string{"tag:peer", "tag:device", "tag:ingress"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	connectTrustedLAN(t, clientNode, target, "tag:ingress")
+	// Bound the session separately from setup and the link recovery window.
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
 	transport, err := clientNode.Transport(ctx, mesh.Peer{ID: target.identity.ID}, "oauth-client")
 	if err != nil {
 		t.Fatal(err)
@@ -417,8 +430,14 @@ func TestOAuthDeviceSessionUsesOnlyTargetIngressGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	p := <-principals
-	if p.OAuthClient != "oauth-client" || len(p.Tags) != 1 || p.Tags[0] != "tag:ingress" {
+	// The target publishes the principal before accepting the MCP session.
+	var p identity.Principal
+	select {
+	case p = <-principals:
+	default:
+		t.Fatal("missing target principal after MCP initialization")
+	}
+	if p.Node != clientNode.identity.ID || p.OAuthClient != "oauth-client" || len(p.Tags) != 1 || p.Tags[0] != "tag:ingress" {
 		t.Fatal(p)
 	}
 	caller := identity.Caller{ID: p.Node + "/" + session.ID(), Tags: p.Tags, OAuthClient: p.OAuthClient}
@@ -429,9 +448,13 @@ func TestOAuthDeviceSessionUsesOnlyTargetIngressGrant(t *testing.T) {
 	if err != nil || allowed.IsError {
 		t.Fatal("legitimate ingress tool failed", allowed, err)
 	}
-	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "exec.run", Arguments: map[string]any{"argv": []string{"must-not-run"}}})
-	if err == nil && !denied.IsError {
-		t.Fatal("peer-only tool reached delegated caller", denied)
+	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "exec.run", Arguments: map[string]any{"cmd": "must-not-run"}})
+	if err != nil {
+		t.Fatal("exec.run transport error", err)
+	}
+	body, _ := denied.StructuredContent.(map[string]any)
+	if !denied.IsError || body["error"] != "unauthorized" {
+		t.Fatal("expected ingress authorization denial for exec.run", denied)
 	}
 }
 

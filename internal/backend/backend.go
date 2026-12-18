@@ -171,7 +171,7 @@ func (m *Manager) spawnLocked(key, name, caller string, cfg config.Backend, c *c
 	a := &actor{name: name, caller: caller, cfg: cfg, env: m.envOf(name, cfg), root: c, gate: make(chan struct{}, 1), state: "stopped", cancel: cancel, ready: make(chan struct{}), manager: m, lastUse: time.Now()}
 	m.instances[key] = a
 	m.wg.Add(1)
-	go func() { defer m.wg.Done(); a.supervise(ctx) }()
+	go func() { defer m.wg.Done(); a.supervise(ctx, a.connect) }()
 	return a
 }
 func (m *Manager) WaitReady(ctx context.Context) {
@@ -200,7 +200,7 @@ func (a *actor) unavailable() error {
 	a.mu.Unlock()
 	return toolerr.New("backend_unavailable", "后端暂时不可用", "resource", "backend:"+a.name, "attempts", max(1, attempts))
 }
-func (a *actor) connect(ctx context.Context) (*mcpmux.Bridge, error) {
+func (a *actor) connect(ctx context.Context, changed func()) (*mcpmux.Bridge, error) {
 	a.mu.Lock()
 	root := a.root
 	a.mu.Unlock()
@@ -248,7 +248,7 @@ func (a *actor) connect(ctx context.Context) (*mcpmux.Bridge, error) {
 	} else {
 		transport = &mcp.StreamableClientTransport{Endpoint: a.cfg.URL, MaxRetries: -1}
 	}
-	return mcpmux.Connect(ctx, transport, mcpmux.Options{Changed: func() { go a.refresh() }, Reverse: func() *mcp.ServerSession {
+	return mcpmux.Connect(ctx, transport, mcpmux.Options{Changed: changed, Reverse: func() *mcp.ServerSession {
 		owner := a.caller
 		if a.cfg.Policy == "exclusive" {
 			owner = a.manager.leases.Owner("backend:" + a.name)
@@ -259,7 +259,7 @@ func (a *actor) connect(ctx context.Context) (*mcpmux.Bridge, error) {
 		return a.manager.upstream(owner)
 	}})
 }
-func (a *actor) supervise(ctx context.Context) {
+func (a *actor) supervise(ctx context.Context, connect func(context.Context, func()) (*mcpmux.Bridge, error)) {
 	first := true
 	defer func() {
 		if first {
@@ -271,7 +271,15 @@ func (a *actor) supervise(ctx context.Context) {
 		a.attempts = attempt
 		a.mu.Unlock()
 		connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		bridge, e := a.connect(connectCtx)
+		// Buffer changes even before the initial listing is installed. Each attempt owns its
+		// channel, so a late callback cannot refresh a replacement connection.
+		changes := make(chan struct{}, 1)
+		bridge, e := connect(connectCtx, func() {
+			select {
+			case changes <- struct{}{}:
+			default: // A pending refresh already covers this change.
+			}
+		})
 		var tools []*mcp.Tool
 		if e == nil {
 			tools, e = bridge.Tools(connectCtx)
@@ -305,15 +313,7 @@ func (a *actor) supervise(ctx context.Context) {
 		}
 		a.notify()
 		started := time.Now()
-		disconnected := make(chan struct{})
-		go func() { _ = bridge.Session.Wait(); close(disconnected) }()
-		select {
-		case <-ctx.Done():
-			_ = bridge.Close()
-			<-disconnected
-			return
-		case <-disconnected:
-		}
+		a.watchTools(ctx, bridge, changes)
 		if ctx.Err() != nil {
 			return
 		}
@@ -341,21 +341,41 @@ func delay(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
-func (a *actor) refresh() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+
+func (a *actor) watchTools(ctx context.Context, b *mcpmux.Bridge, changes <-chan struct{}) {
+	// Interrupt both gate waits and tools/list when this session disconnects.
+	connected, cancel := context.WithCancel(ctx)
 	defer cancel()
+	disconnected := make(chan struct{})
+	go func() {
+		_ = b.Session.Wait()
+		cancel()
+		close(disconnected)
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			_ = b.Close()
+			<-disconnected
+			return
+		case <-disconnected:
+			return
+		case <-changes:
+			a.refresh(connected, b)
+		}
+	}
+}
+
+func (a *actor) refresh(connected context.Context, b *mcpmux.Bridge) {
 	select {
 	case a.gate <- struct{}{}:
 		defer func() { <-a.gate }()
-	case <-ctx.Done():
+	case <-connected.Done():
 		return
 	}
-	a.mu.Lock()
-	b := a.bridge
-	a.mu.Unlock()
-	if b == nil {
-		return
-	}
+	// A long-running call may own the gate. Bound the listing itself, not its time in the queue.
+	ctx, cancel := context.WithTimeout(connected, 5*time.Second)
+	defer cancel()
 	tools, e := b.Tools(ctx)
 	if e != nil {
 		return

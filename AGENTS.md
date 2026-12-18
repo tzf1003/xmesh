@@ -17,7 +17,7 @@
 | `状态/阻塞` | 被外部条件挡住，必须在 issue 里写明在等什么 |
 | `状态/完成` | 已合并或已确认完成 |
 
-执行方（认领时打，只留一个）：`执行/claude`、`执行/antigravity`、`执行/codex`。
+执行方（认领时打，只留一个）：`执行/claude`、`执行/antigravity`。
 
 类型：`类型/bug`、`类型/功能`、`类型/文档`。
 
@@ -29,7 +29,7 @@
 
 1. 在 `状态/待办` 的 issue 里挑一张。没有合适的 issue 就先开一张，写清目标和完成标准。
 2. **先认领再动手**：给 issue 打上自己的 `执行/*` 标签，把 `状态/待办` 换成 `状态/进行中`，并留一条评论说明准备怎么做。看到已有 `执行/*` 标签的 issue，不要抢，要接手先在评论里和对方交接。
-3. 分支名用 `claude/<主题>`、`antigravity/<主题>` 或 `codex/<主题>`，按自己的执行方取前缀。
+3. 分支名用 `claude/<主题>` 或 `antigravity/<主题>`，按自己的执行方取前缀。
 4. 做完开 PR，PR 描述里写 `Closes #编号`，把 issue 换成 `状态/待评审`。
 5. 一个 PR 对应一张 issue。做着做着发现新的工作，另开 issue，不要塞进同一个 PR。
 6. 需要用户决定或操作时，换成 `状态/等用户`，在 issue 里把要用户做什么写在第一句。被外部条件挡住时用 `状态/阻塞`，并写明条件。
@@ -84,7 +84,7 @@
 ## 8. 编码与验证的约定
 
 - 先读 `README.md`、`docs/README.md` 和相关契约再改代码；契约（`docs/contracts/`）、`docs/implementation-status.md`、`docs/conformance.md` 随行为变化一起更新。
-- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的主 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。另有带 `paths` 过滤的 `pull_request` 工作流（清单见 `.github/workflows/`），只在对应路径变化时对 PR 运行，同样不区分草稿。转 Ready 不触发新的运行：这些工作流和 `go.yml` 的 `pull_request` 触发都未声明 `types`，默认触发类型不含 `ready_for_review`。普通 PR 以按路径选择的验证为准。日常全量验证（`ci:full`）留给夜间运行和大型 PR。大型 PR 合并前对当前分支执行 `gh workflow run CI --ref <分支>`，确认对应提交的全量检查通过。`ci:full` 表示验证范围，实际触发方式和定时计划见 [CI 运行策略](docs/ci.md)。
+- **测试分层**：本地只跑改动涉及的轻量测试，即被改动部分的 `go vet`、`go test`（涉及并发时加 `-race`）和对应脚本。PR 的主 CI 由 `.github/workflows/go.yml`（工作流名 **CI**）触发：`pull_request` 事件（开启、推送更新、重新开启）每次运行一次，新的更新取消旧运行；草稿与非草稿 PR 没有区别。`scripts/ci_changes.py` 按改动路径选择任务，契约任务始终执行，`CI result` 汇总结果，范围见 [docs/ci.md](docs/ci.md)。另有带 `paths` 过滤的 `pull_request` 工作流（清单见 `.github/workflows/`），只在对应路径变化时对 PR 运行，同样不区分草稿。转 Ready 不触发新的运行：这些工作流和 `go.yml` 的 `pull_request` 触发都未声明 `types`，默认触发类型不含 `ready_for_review`。普通 PR 以按路径选择的验证为准。日常全量验证（`ci:full`）留给夜间定时运行和大型 PR。当前定时任务每周一北京时间 03:23 运行。大型 PR 合并前对当前分支执行 `gh workflow run CI --ref <分支>`，确认对应提交的全量检查通过。`ci:full` 表示验证范围，实际触发方式和定时计划见 [CI 运行策略](docs/ci.md)。
 - **不写死会随改动变化的计数**：注册表条目总数、工具数量这类数字，由代码实时计算或用生成的快照，不在测试、文档里手写。几个 PR 并行时，手写计数一定互相冲突。
 - **删除要彻底**：删功能或接口时，同步删调用方、测试、测试数据、文档（含契约、`docs/implementation-status.md`、`docs/conformance.md`）和 CI 路径选择（`scripts/ci_changes.py`、`.github/workflows/`）里的对应条目。
 - **文档不堆积**：不新增与现有文档重复的文档。计划文档完成后要么更新成现状，要么删掉。
