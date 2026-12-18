@@ -2,10 +2,12 @@ package ci
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -22,16 +24,18 @@ const maxLineBytes = 64 << 10
 // output and error are read line by line into onLine, which must not block; a line longer than
 // 64 KiB is cut. The process leads its own group so that stopping it reaches its children.
 func startProcess(dir, script string, args, env []string, onLine func(string)) (*process, error) {
-	cmd := exec.Command(script, args...)
-	cmd.Dir = dir
-	cmd.Env = env
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stdout, cmd.Stderr = writer, writer
-	prepare(cmd)
-	if err = cmd.Start(); err != nil {
+	cmd, err := startRunnerCommand(func() *exec.Cmd {
+		cmd := exec.Command(script, args...)
+		cmd.Dir, cmd.Env = dir, env
+		cmd.Stdout, cmd.Stderr = writer, writer
+		prepare(cmd)
+		return cmd
+	})
+	if err != nil {
 		reader.Close()
 		writer.Close()
 		return nil, err
@@ -57,6 +61,22 @@ func startProcess(dir, script string, args, env []string, onLine func(string)) (
 		close(p.done)
 	}()
 	return p, nil
+}
+
+// A concurrent fork can briefly retain a writable descriptor for a newly
+// extracted script. Only retry a failed exec, before the runner has started.
+func startRunnerCommand(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
+	for delay := 10 * time.Millisecond; ; delay *= 2 {
+		cmd := newCmd()
+		err := cmd.Start()
+		if err == nil {
+			return cmd, nil
+		}
+		if !errors.Is(err, syscall.ETXTBSY) || delay > 80*time.Millisecond {
+			return nil, err
+		}
+		time.Sleep(delay)
+	}
 }
 
 func readLines(r io.Reader, onLine func(string)) {
