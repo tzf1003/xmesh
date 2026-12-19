@@ -46,7 +46,9 @@ rtk ./xmesh-server --listen :443 --issuer https://mesh.example.com \
   --state-dir /var/lib/xmesh-server --surface unified
 ```
 
-- `--issuer` 使用与浏览器地址一致的小写 HTTPS 源，标准端口省略 `:443`，保留其他端口。请将域名直接指向服务，或将 TCP 443 四层透传至监听端口。浏览器按普通 HTTPS 握手。设备连接同一个地址，使用 `device.xmesh.invalid` 作为 SNI 提示并完成双向 TLS 1.3，实际 HTTP Host 保持平台域名。网关需把两种握手送到同一实例。终止 TLS 的普通 HTTP 反代会丢失设备证书。WebSocket 需要 HTTP/1.1 Upgrade，公网仅需开放服务端端口。
+- `--issuer` 使用与浏览器地址一致的小写 HTTPS 源，标准端口省略 `:443`，保留其他端口。默认可直连服务或用四层 TCP 透传。设备握手用 `device.xmesh.invalid` 作为 SNI 提示，浏览器用真实域名。两类连接都需要到达同一实例，HTTP Host 始终为平台域名。
+- 当 CDN 或反向代理终止公网 TLS 时，在上例添加 `--device-websocket`，将 `--listen` 改为代理可达的内网地址。代理需保留真实 Host，用 HTTPS 连接并校验上游，支持 `GET /v1/device-transport` 的 HTTP/1.1 WebSocket Upgrade 和 `Sec-WebSocket-Protocol`，允许长连接。关闭响应缓存和流式结果缓冲，日志省略查询串。设备端需支持 [WSS 内的双向 TLS](contracts/relay.md#https-反向代理)。
+- 公网控制台与 MCP 可通过边缘网关协商 HTTP/3，保留 HTTP/2 和 HTTP/1.1 兼容。设备握手使用 WSS。公网 HTTPS 证书和设备所固定的服务端公钥可以分别管理。绑定时核对 `xmesh-server --cert` 对应的公钥指纹。边缘证书单独续期不会改变设备信任。
 - `GET /healthz` 返回 `{"ok":true}` 表示 HTTPS 可用。DNS、证书链、出站代理、跨网回连和外部 MCP 客户端需在目标网络复验。保持系统时钟同步，设备签名时间窗口为 60 秒。续签应复用已固定的公钥，换密钥时需重新核验并绑定。
 - 本版使用单进程、单主机、本地事务文件。请将整个状态目录置于支持文件锁与原子重命名的本地卷。定期停机备份整个目录和 TLS 密钥，恢复时同时保留服务域名、密钥和最新撤销状态。严禁多实例共写或回滚到已撤销授权仍有效的旧快照。
 

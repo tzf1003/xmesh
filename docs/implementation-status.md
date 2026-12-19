@@ -502,7 +502,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 | --- | --- |
 | [本地模式和工具目录](contracts/hosted.md) | `xmesh-server --local` 使用回环 HTTPS 与持久化证书。有效绑定的节点可主动连接平台。`--surface` 默认 `full`，支持按设备前缀、`unified` 合并工具、`compact` 通用调用三种方式 |
 | [Bootstrap](contracts/bootstrap.md) | 短期链接、SPKI 确认、设备签名、原子登记、同设备 60 秒恢复、收据发布与解绑。`TestRegistryRejectsDamagedEnrollmentsOnRestart` 检查损坏登记拒绝加载 |
-| [Server Relay](contracts/relay.md) | 浏览器与设备共用 TLS 入口。设备通过 SNI `device.xmesh.invalid` 请求 mTLS，实际拨号和 Host 保持平台地址。中继仅支持 WSS，子协议 `xmesh-link-v2`。设备直连路径与 `mesh.mode: relay` 配置拒绝规则保持原样 |
+| [Server Relay](contracts/relay.md) | 浏览器与设备共用 TLS 入口。设备通过 SNI `device.xmesh.invalid` 请求 mTLS，实际拨号和 Host 保持平台地址。中继使用 WSS，子协议 `xmesh-link-v2`。启用 `--device-websocket` 后，可在 HTTPS 反代的 `xmesh-mtls-v1` 二进制流内完成设备 mTLS、兑换和中继。设备直连路径与 `mesh.mode: relay` 配置拒绝规则保持原样 |
 | [OAuth](contracts/oauth-authz.md) | 每租户一个发行者与 MCP 资源。缺省 `devices:read sys:* fs:read:*`，登录页展示资源、权限和回调，要求主动同意。托管页面仅允许本次已注册的单一合法 HTTPS 回调源，自托管的 HTTPS 回调 CSP 保持原策略 |
 | [Schema](contracts/schemas/README.md) | 三份 Draft 2020-12 模式和正反例。`Test_CTRBOOT01_ExampleProof` 离线验证公开示例签名，`TestHostedWireSchemas` 对照本机临时平台的账号、绑定、概览与 WSS 握手 |
 

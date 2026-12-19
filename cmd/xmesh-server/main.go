@@ -43,6 +43,7 @@ func run() error {
 		fmt.Println("xmesh-server", buildVersion)
 		return nil
 	}
+	deviceWS := flag.Bool("device-websocket", false, "accept pinned device mTLS inside a WebSocket behind an HTTPS reverse proxy")
 	listen := flag.String("listen", "127.0.0.1:9443", "HTTPS listen address")
 	issuer := flag.String("issuer", "", "HTTPS origin matching the public certificate")
 	root := flag.String("state-dir", "", "private server state directory (required)")
@@ -107,6 +108,9 @@ func run() error {
 		return e
 	}
 	defer p.Close()
+	if *deviceWS {
+		p.EnableDeviceWebSocket(cert)
+	}
 	server := &http.Server{Handler: p, TLSConfig: hosted.TLS(cert), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	done := make(chan error, 1)
 	go func() { done <- server.ServeTLS(ln, "", "") }()

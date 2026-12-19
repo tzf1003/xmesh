@@ -20,7 +20,7 @@
 
 ### 源和请求边界
 
-平台源 `O` 是不带路径、末尾斜杠、用户信息、查询或片段的 `https://host[:port]`。允许 ASCII 域名、IPv4、方括号 IPv6，端口用规范十进制 `1..65535`，全长上限 300 字节。浏览器与设备共用该源的 TLS 监听器，设备握手的 SNI 规则见 [CTR-RELAY-01](relay.md#ctr-relay-01)。
+平台源 `O` 是不带路径、末尾斜杠、用户信息、查询或片段的 `https://host[:port]`。允许 ASCII 域名、IPv4、方括号 IPv6，端口用规范十进制 `1..65535`，全长上限 300 字节。浏览器与设备共用该源的域名和端口，直连与反代的设备握手规则见 [CTR-RELAY-01](relay.md#ctr-relay-01)。
 
 平台要求 TLS 和与 `O` 一致的 HTTP Host（含显式端口，忽略大小写），否则 `421 misdirected_request`。`RawPath` 非空或路径含反斜杠返回 `400 invalid_path`。响应设置 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。普通请求体上限 64 KiB，账号 JSON 另限 8 KiB，`/mcp` 为 16 MiB，计费 webhook 为 1 MiB。
 
@@ -31,6 +31,7 @@
 | 方法和路径 | 请求 | 成功响应 |
 | --- | --- | --- |
 | `GET /healthz` | 无需登录 | 200 `{"ok":true}` |
+| `GET /v1/device-transport` | 启用 `--device-websocket` 后接受 `xmesh-mtls-v1` 升级 | 101，随后完成[内层设备认证](relay.md#https-反向代理) |
 | `POST /v1/signup` | `email`、`password`，平台设置 `XMESH_SIGNUP_CODE` 时加 `signup_code` | 200 `{tenant_id,email}`，创建账号及独立租户 |
 | `POST /v1/login` | `email`、`password` | 200 `{tenant_id,email}`，签发会话 |
 | `GET /v1/me` | 会话 | 200 `{tenant_id,email}` |

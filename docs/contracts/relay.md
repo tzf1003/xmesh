@@ -6,7 +6,7 @@
 
 ### 同源 TLS
 
-浏览器 HTTPS、设备 HTTPS 兑换和 WSS 共用同一真实域名、端口和服务器证书，最低 TLS 1.3。以 `https://mesh.example:9443` 为例，各层的值如下。
+浏览器 HTTPS、设备 HTTPS 兑换和 WSS 共用真实域名与端口。直连和四层透传时共用服务器证书，最低 TLS 1.3。以 `https://mesh.example:9443` 为例，各层的值如下。
 
 | 层 | 浏览器和 MCP 客户端 | 设备兑换及中继 |
 | --- | --- | --- |
@@ -18,6 +18,14 @@
 | HTTP 协议 | HTTPS | 兑换使用 HTTPS，中继只支持 HTTP/1.1 Upgrade 到 WSS |
 
 Go HTTP 传输在 Upgrade 时会清理 ALPN。平台按 SNI 选择设备 TLS 配置，要求客户端证书并只列出 `http/1.1`。**SNI 仅提示握手分支**，禁止把提示名用于 DNS、代理目标、HTTP Host、issuer 或绑定 URL。按 SNI 分流的前置设施须将设备握手透传至同一平台 TLS 监听器。平台在 HTTP 处理阶段再验证设备持有证明或本租户的有效登记与证书公钥。证书续期可保留原公钥，密钥更换须重新确认指纹。
+
+### HTTPS 反向代理
+
+服务端启用 `--device-websocket` 后，设备可在同源 `GET /v1/device-transport` 上升级为 WSS，子协议为 `xmesh-mtls-v1`。外层按真实域名校验公有或系统受信任证书，最低 TLS 1.3。请求不带查询参数、Origin、绑定令牌或设备证书。代理需要传递 Host、Upgrade、Connection 与子协议，禁用 WebSocket 缓存与缓冲。外层握手成功只表示可传输二进制帧。
+
+设备在二进制流中按上表发起独立 mTLS。平台要求单张设备证书，内层只处理 `POST /v1/bootstrap/redeem` 和设备中继升级请求，沿用同源、持有证明、租户和撤销校验。绑定链接中的 `fp` 取自内层平台证书。浏览器登录、OAuth 与 MCP 经普通 HTTPS 访问，终止这些连接的代理需要受信任。
+
+支持这一传输的客户端在域名地址先尝试 WSS。IP 和 `localhost` 使用直连。外层升级不可用时，设备可尝试原有的双向 TLS 直连。内层认证失败即终止，不重发设备请求。外层公网证书续签独立于内层公钥。实现见[设备传输](../../internal/hostwire/transport.go)和[平台入口](../../internal/hosted/transport.go)。
 
 ### WSS 建连
 

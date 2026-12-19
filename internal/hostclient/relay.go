@@ -26,10 +26,7 @@ func relayURL(b hostwire.Binding) string {
 func dialRelay(ctx context.Context, b hostwire.Binding, id *device.Identity, revoked context.CancelFunc) (*websocket.Conn, error) {
 	link := hostwire.Link{Server: b.Server, FP: b.FP}
 	client := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: link.TLSConfig(id), Proxy: http.ProxyFromEnvironment,
-			TLSHandshakeTimeout: 8 * time.Second, ResponseHeaderTimeout: 10 * time.Second,
-		},
+		Transport:     link.Transport(id),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()

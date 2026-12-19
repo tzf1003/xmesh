@@ -13,7 +13,7 @@ xmesh://bind?v=1&server=<QueryEscape(O)>&token=<token>&fp=<fp>
 https://<真实平台地址>/bind#v=1&token=<token>&fp=<fp>
 ```
 
-第一种是平台签发格式。第二种是客户端也能解析的 HTTPS 片段格式，源取自链接，令牌留在片段中。整个链接最多 2048 字节，版本固定为 `1`，每个字段恰有一份，禁止额外字段。`fp` 必填，为平台叶证书 DER SubjectPublicKeyInfo 的 SHA-256，完整 64 位小写十六进制。操作人须核对真实平台源和指纹。自动化确认后用 `xmesh bind --stdin --yes` 从标准输入提供链接，可指定 `--state-dir` 和 `--name`。禁止在日志、审计或错误消息中回显完整链接。
+第一种是平台签发格式。第二种是客户端也能解析的 HTTPS 片段格式，源取自链接，令牌留在片段中。整个链接最多 2048 字节，版本固定为 `1`，每个字段恰有一份，禁止额外字段。`fp` 必填，为平台叶证书 DER SubjectPublicKeyInfo 的 SHA-256，完整 64 位小写十六进制。采用 HTTPS 反向代理时，核对内层 `xmesh-server` 证书的指纹。操作人须核对真实平台源和指纹。自动化确认后用 `xmesh bind --stdin --yes` 从标准输入提供链接，可指定 `--state-dir` 和 `--name`。禁止在日志、审计或错误消息中回显完整链接。
 
 ### 兑换与持有证明
 

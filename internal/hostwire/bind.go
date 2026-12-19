@@ -198,7 +198,7 @@ func Redeem(ctx context.Context, link Link, id *device.Identity, name string) (B
 		return Binding{}, ErrLink
 	}
 	req.Header.Set("Content-Type", "application/json")
-	tr := &http.Transport{TLSClientConfig: link.TLSConfig(id), Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true}
+	tr := link.Transport(id)
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Timeout: 20 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, e := client.Do(req)
