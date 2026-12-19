@@ -30,8 +30,12 @@ func Handler() http.Handler {
 			h.Set("Content-Security-Policy", policy+"connect-src 'self'")
 		case "/bind":
 			file = "static/bind.html"
-		case "/portal/portal.css", "/portal/portal.js", "/portal/bind.js", "/portal/launch.js",
-			"/portal/mark.svg", "/portal/mesh.svg", "/portal/icons.svg":
+		case "/portal/portal.js", "/portal/bind.js", "/portal/launch.js":
+			// Windows can override extension types via its registry. Serve the
+			// same module MIME type with nosniff on every host.
+			h.Set("Content-Type", "text/javascript; charset=utf-8")
+			fallthrough
+		case "/portal/portal.css", "/portal/mark.svg", "/portal/mesh.svg", "/portal/icons.svg":
 			file = "static/" + r.URL.Path[len("/portal/"):]
 		default:
 			http.NotFound(w, r)
