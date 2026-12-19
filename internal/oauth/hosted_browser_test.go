@@ -25,6 +25,11 @@ func TestHostedBrowserConsent(t *testing.T) {
 	t.Cleanup(srv.Close)
 	hits := make(chan url.Values, 2)
 	callbackServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A favicon request can arrive between the two consent redirects.
+		if r.URL.Path != "/callback" {
+			http.NotFound(w, r)
+			return
+		}
 		hits <- r.URL.Query()
 		w.WriteHeader(200)
 	}))
