@@ -16,6 +16,7 @@ const token = `xmb1_${Buffer.alloc(32, 17).toString("base64url")}`;
 const fp = "3a".repeat(32);
 const server = "https://xn--bcher-kva.example:444";
 const link = `xmesh://bind?v=1&server=${encodeURIComponent(server)}&token=${token}&fp=${fp}`;
+const connect = { link: `xmesh://connect?server=${encodeURIComponent(server)}` };
 const target = { node: "node-a", boot: "b1", stateDir: path.resolve("state", "node-a"),
   workspace: { cwd: path.resolve("work"), allow: [path.resolve("work"), path.resolve("docs")], etag: "version1" } };
 const t = translator("en");
@@ -26,12 +27,189 @@ function fixture(overrides: Partial<Deps> = {}) {
   const commands: Parameters<Deps["run"]>[0][] = [];
   const binding = new DesktopBinding({
     t, clipboard: async () => link, target: async () => target,
+    postConnect: async () => assert.fail("direct binding must stay local until CLI confirmation"),
     confirm: async prompt => { prompts.push(prompt); return true; },
     run: async command => { commands.push(command); return true; },
     ...overrides,
   });
   return { binding, prompts, commands };
 }
+
+const code = "ABCD2345XY";
+const device = Buffer.alloc(32, 251).toString("base64url");
+const email = "owner+desktop@example.test";
+const start = () => ({ status: 201, body: {
+  code, device_code: device, expires_at: new Date(Date.now() + 600_000).toISOString(), interval: 2,
+} });
+const approved = { status: 200, body: { url: link, email } };
+type Reply = Awaited<ReturnType<Deps["postConnect"]>>;
+
+function pairing(replies: (Reply | Error)[], choices: boolean[], overrides: Partial<Deps> = {}) {
+  const requests: Parameters<Deps["postConnect"]>[] = [];
+  const prompts: Parameters<Deps["confirm"]>[0][] = [];
+  const order: string[] = [];
+  const { binding, commands } = fixture({
+    confirm: async prompt => {
+      prompts.push(prompt);
+      order.push(prompt.confirmLabel);
+      return choices.shift() ?? false;
+    },
+    postConnect: async (origin, secret) => {
+      requests.push([origin, secret]);
+      order.push(secret ? "poll" : "start");
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply ?? { status: 400 };
+    },
+    ...overrides,
+  });
+  return { binding, commands, prompts, requests, order };
+}
+
+test("connect gates both requests and reviews the authorizing account with the pinned local binding", async () => {
+  for (const locale of ["zh", "en"] as const) {
+    const t = translator(locale);
+    const { binding, prompts, commands, requests, order } = pairing([start(), approved], [true, true, true], { t });
+    const result = await binding.request(connect);
+    assert.deepEqual(result, { ok: true, data: t("binding.bound", { node: target.node }) });
+    assert.deepEqual(order, [t("connect.start"), "start", t("connect.entered"), "poll", t("binding.confirm")]);
+    assert.deepEqual(requests, [[server, undefined], [server, device]]);
+    assert.ok(prompts.every(p => p.detail.includes(server) && p.detail.includes(target.node) && p.cancelLabel === t("dialog.cancel")));
+    assert.ok(prompts[0]!.detail.includes(t("connect.consent")));
+    assert.match(prompts[1]!.detail, /命令启动/);
+    assert.ok(prompts[1]!.detail.includes(code));
+    for (const value of [email, fp, target.stateDir, target.workspace.cwd, ...target.workspace.allow]) {
+      assert.ok(prompts[2]!.detail.includes(value));
+    }
+    assert.deepEqual(commands, [{ op: "bind", stateDir: target.stateDir, link }]);
+    assert.ok(!JSON.stringify([prompts, result]).includes(device));
+    assert.doesNotMatch(JSON.stringify([prompts, result]), /xmesh:\/\/|xmb1_/);
+    assert.ok(!JSON.stringify(result).includes(email));
+  }
+});
+
+test("connect requires local setup and allows cancellation at every prompt", async () => {
+  const setup = pairing([], [true], { target: async () => undefined });
+  assert.deepEqual(await setup.binding.request(connect), { ok: false, error: { code: "not_ready", message: t("connect.setup") } });
+  assert.deepEqual([setup.requests, setup.prompts, setup.commands], [[], [], []]);
+  const invalid = pairing([], [true], { clipboard: async () => connect.link });
+  for (const action of ["paste", { link: `${connect.link}&v=1` }] as const) assert.equal((await invalid.binding.request(action)).ok, false);
+  assert.deepEqual([invalid.requests, invalid.prompts, invalid.commands], [[], [], []]);
+  for (let accepted = 0; accepted <= 2; accepted++) {
+    const f = pairing([start(), approved], [...Array<boolean>(accepted).fill(true), false]);
+    assert.deepEqual(await f.binding.request(connect), { ok: true, data: null });
+    assert.equal(f.requests.length, accepted);
+    assert.equal(f.prompts.length, accepted + 1);
+    assert.equal(f.commands.length, 0);
+  }
+});
+
+test("pending and network errors reuse the code on manual retries at least two seconds apart", async context => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  const f = pairing([new Error(link), start(), { status: 202, body: { pending: true } }, new Error(device), approved],
+    [true, true, true, true, true, true]);
+  const pending = f.binding.request(connect);
+  await flush();
+  assert.equal(f.requests.length, 3);
+  assert.ok(f.prompts[1]!.detail.includes(t("connect.failed")));
+  assert.ok(f.prompts[3]!.detail.includes(t("connect.pending")));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    context.mock.timers.tick(1999);
+    await flush();
+    assert.equal(f.requests.length, 3 + attempt);
+    context.mock.timers.tick(1);
+    await flush();
+  }
+  assert.ok((await pending).ok);
+  assert.deepEqual(f.requests.slice(2), [[server, device], [server, device], [server, device]]);
+  for (const prompt of f.prompts.slice(3, 5)) {
+    assert.equal(prompt.confirmLabel, t("connect.retry"));
+    assert.ok(prompt.detail.includes(code));
+  }
+  assert.ok(!JSON.stringify(f.prompts).includes(device));
+  assert.ok(!JSON.stringify(f.prompts).includes(token));
+  assert.equal(f.commands.length, 1);
+});
+
+test("expiry while entering the code or HTTP 410 requires a new user-approved start", async context => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const stale = pairing([start(), approved], [], { confirm: async prompt => {
+    if (prompt.detail.includes(t("connect.expired"))) return false;
+    if (prompt.detail.includes(code)) context.mock.timers.tick(600_000);
+    return true;
+  } });
+  assert.deepEqual(await stale.binding.request(connect), { ok: true, data: null });
+  assert.equal(stale.requests.length, 1);
+  assert.equal(stale.commands.length, 0);
+  const renewed = start();
+  renewed.body.code = "6789XYZABC";
+  renewed.body.device_code = Buffer.alloc(32, 23).toString("base64url");
+  const f = pairing([start(), { status: 410 }, renewed, approved], [true, true, true, true, true]);
+  assert.ok((await f.binding.request(connect)).ok);
+  assert.ok(f.prompts[2]!.detail.includes(t("connect.expired")));
+  assert.ok(f.prompts[3]!.detail.includes(renewed.body.code));
+  assert.deepEqual(f.requests, [[server, undefined], [server, device], [server, undefined], [server, renewed.body.device_code]]);
+  assert.equal(f.commands.length, 1);
+});
+
+test("malformed challenges cannot trigger polling or show server diagnostics", async () => {
+  const invalid = [null, [], {}, ...[
+    { code: code.toLowerCase() }, { code: "ABCDE-12345" }, { code: "123456789" }, { code: 1234567890 },
+    { device_code: device + "=" }, { device_code: device.slice(1) }, { device_code: device.slice(0, -1) + "B" },
+    { interval: 0 }, { interval: "2" }, { expires_at: "2099-02-30T00:00:00Z" }, { expires_at: "2099-01-01" }, { extra: link },
+  ].map(change => ({ ...start().body, ...change }))];
+  for (const body of invalid) {
+    const f = pairing([{ status: 201, body }], [true]);
+    assert.deepEqual(await f.binding.request(connect), { ok: false, error: { code: "invalid_response", message: t("connect.invalid") } });
+    assert.equal(f.prompts.length, 1);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.commands.length, 0);
+  }
+});
+
+test("approval requires a same-origin bind link and one displayable account email", async () => {
+  for (const reply of [
+    { status: 202, body: { pending: false } }, { status: 202, body: { pending: true, url: link } },
+    { status: 307, body: approved.body }, { status: 200, body: null }, { status: 200, body: { url: link } },
+    ...[link.replace("%3A444", "%3A445"), link.replace(".example", ".other"), connect.link, link + "&extra=1",
+      link.replace(token, `xmb1_${device}`), link.replace(fp, "bad")].map(url => ({ status: 200, body: { url, email } })),
+    ...["", "a@b@c", "not an email", `${email}\nadmin`, `user\u202e@example.org`, `${device}@example.org`, `${token}@example.org`,
+      "x".repeat(65) + "@example.org", null].map(email => ({ status: 200, body: { url: link, email } })),
+  ]) {
+    const f = pairing([start(), reply], [true, true, true]);
+    assert.deepEqual(await f.binding.request(connect), { ok: false, error: { code: "invalid_response", message: t("connect.invalid") } });
+    assert.equal(f.prompts.length, 2);
+    assert.equal(f.commands.length, 0);
+  }
+});
+
+test("pairing holds the binding lock through poll and checks the original node before and after review", async () => {
+  let release!: (value: Reply) => void;
+  const poll = new Promise<Reply>(resolve => { release = resolve; });
+  const f = pairing([], [true, true, true], { postConnect: async (_origin, secret) => secret ? poll : start() });
+  const pending = f.binding.request(connect);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.prompts.length, 2);
+  for (const action of [connect, { link }, "paste", "unbind"] as const) {
+    const result = await f.binding.request(action);
+    assert.ok(!result.ok && result.error.code === "busy");
+  }
+  release(approved);
+  assert.ok((await pending).ok);
+  assert.equal(f.commands.length, 1);
+  assert.deepEqual(await f.binding.request(connect), { ok: true, data: null });
+  for (const changeAt of [2, 3]) {
+    let reads = 0;
+    const changed = pairing([start(), approved], [true, true, true], {
+      target: async () => ++reads === changeAt ? { ...target, boot: "restarted" } : target,
+    });
+    const result = await changed.binding.request(connect);
+    assert.ok(!result.ok && result.error.code === "changed");
+    assert.equal(changed.prompts.length, changeAt);
+    assert.equal(changed.commands.length, 0);
+  }
+});
 
 test("native review shows server, SPKI, node, state and working directories for both link sources", async () => {
   const { binding, prompts, commands } = fixture();

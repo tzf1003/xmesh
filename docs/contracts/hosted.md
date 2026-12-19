@@ -37,8 +37,15 @@
 | `GET /v1/me` | 会话 | 200 `{tenant_id,email}` |
 | `POST /v1/logout` | `{}` | 200 `{"ok":true}`，清除当前会话 |
 | `GET /v1/overview` | 会话 | 200 [概览](schemas/examples/hosted-overview.json)，含 `mcp_url`、设备及用量 |
+| `POST /v1/connect/start` | 目标设备，`{}`，无 Origin | 201 `{code,device_code,expires_at,interval}` |
+| `POST /v1/connect/approve` | 同源登录会话，`{code}` | 200 `{"ok":true}`，配对码过期、已使用或无效为 409 |
+| `POST /v1/connect/poll` | 目标设备，`{device_code}`，无 Origin | 等待 202 `{"pending":true}`，通过 200 `{url,email}`，失效 410 |
 | `POST /v1/bootstrap` | 会话和 `{}` | 201 [一次性链接](bootstrap.md#ctr-boot-01) |
 | `POST /v1/revoke` | 会话和 `{"device_id":"<设备 ID>"}` | 200 `{"ok":true}`，撤销本租户登记与信任 |
+
+配对请求限制为 1 KiB 的严格 JSON 对象，参数只放在正文。10 位配对码有效 10 分钟，设备同时保管 32 字节随机值的无填充 Base64URL 编码，轮询间隔 2 秒。浏览器只提交配对码，设备凭随机值读取审批结果。首次领取后的 60 秒内可重取同一结果，原配对截止时间仍生效。进程重启会清空配对请求。审批复用现有登记和链接限额。设备核对同源的绑定链接，向用户展示授权邮箱和访问范围，本地确认后再兑换。
+
+可选 `GET /client/manifest.json` 列出当前版本和可下载文件的 SHA-256。版本路径 `/client/<version>/xmesh-<os>-<arch>` 支持 `darwin`、`linux` 和 `windows` 的 `amd64`、`arm64`，Windows 文件后缀 `.exe`。`mac-dmg` 对应 `xmesh-mac-arm64.dmg`。仅清单列出的版本文件允许公开缓存，接受 GET、HEAD 和字节范围。命令使用控制台的 HTTPS 源并校验哈希，不含账号凭据或配对码。
 
 邮箱去除首尾空白并转小写，最多 254 字节。密码须为有效 UTF-8，至少 8 个字符、最多 1024 字节，禁止全空白。平台保存独立盐的 Argon2id 校验值。每个账号创建一个 `t-` 加 32 位小写十六进制的租户 ID，协议接受 `^t-[a-f0-9]{12,64}$`。会话 Cookie 使用 `Secure`、`HttpOnly`、`SameSite=Lax`、`Path=/`，绝对有效期 7 天，每租户最多 16 个会话，服务端保存令牌摘要。控制台会话、OAuth Bearer 和设备证书各有独立用途。
 

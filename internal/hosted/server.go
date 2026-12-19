@@ -36,6 +36,7 @@ type Options struct {
 	Surface                  string
 	Admission                AdmissionHook
 	Usage                    UsageEmitter
+	Clients                  http.Handler
 }
 type Platform struct {
 	opts      Options
@@ -46,6 +47,7 @@ type Platform struct {
 	accounts  *hostaccount.Store
 	usage     *hostbilling.Store
 	reg       *registry
+	connect   *connectStore
 	router    *http.ServeMux
 	mu        sync.Mutex
 	tenants   map[string]*tenant
@@ -145,6 +147,9 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /v1/overview", p.manage)
 	mux.HandleFunc("POST /v1/bootstrap", p.manage)
+	mux.HandleFunc("POST /v1/connect/start", p.connectDevice)
+	mux.HandleFunc("POST /v1/connect/poll", p.connectDevice)
+	mux.HandleFunc("POST /v1/connect/approve", p.manage)
 	mux.HandleFunc("POST /v1/revoke", p.manage)
 	mux.HandleFunc("POST /v1/bootstrap/redeem", p.redeem)
 	mux.HandleFunc("GET /v1/relay/{tenant}/mesh/v2/link", p.relay)
@@ -152,12 +157,19 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server/t/{tenant}", p.tenantHTTP)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/t/{tenant}/mcp", p.tenantHTTP)
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { reject(w, 404, "unknown_endpoint") })
+	if o.Clients != nil {
+		mux.Handle("/client/", o.Clients)
+	}
 	mux.Handle("/", hostportal.Handler())
+	p.connect = newConnectStore(ctx)
 	success = true
 	return p, nil
 }
 func (p *Platform) Close() {
 	p.cancel()
+	if p.connect != nil {
+		<-p.connect.done
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, t := range p.tenants {
@@ -385,6 +397,41 @@ func (p *Platform) redeem(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, hostwire.Binding{Server: p.opts.Issuer, FP: p.opts.Fingerprint, TenantID: t.id, DeviceID: peer, Peer: t.identity.Document("xmesh-server")})
 }
+
+type bootstrapInvite struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (p *Platform) issueBootstrap(t *tenant, pairing *connectSession) (bootstrapInvite, error) {
+	t.enrollment.Lock()
+	defer t.enrollment.Unlock()
+	if len(p.reg.list(t.id)) >= p.usage.Snapshot(t.id).DeviceLimit {
+		return bootstrapInvite{}, errLimit
+	}
+	// Tenant initialization, enrollment and quota lookup can outlive the code.
+	if pairing != nil && !p.connect.validClaim(pairing) {
+		return bootstrapInvite{}, errConnectCode
+	}
+	raw, expiry, err := p.reg.issue(t.id)
+	if err != nil {
+		return bootstrapInvite{}, err
+	}
+	link := hostwire.Link{Server: p.opts.Issuer, FP: p.opts.Fingerprint, Token: raw}
+	return bootstrapInvite{URL: link.URL(), ExpiresAt: expiry}, nil
+}
+
+func rejectBootstrap(w http.ResponseWriter, err error) {
+	switch err {
+	case errLimit, errConnectCode:
+		reject(w, 409, err.Error())
+	case errPending:
+		reject(w, 429, err.Error())
+	default:
+		reject(w, 500, "storage_unavailable")
+	}
+}
+
 func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 	a, ok := p.accounts.Current(r)
 	if !ok {
@@ -393,6 +440,10 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "POST" && r.Header.Get("Origin") != p.opts.Issuer {
 		reject(w, 403, "invalid_origin")
+		return
+	}
+	if r.URL.Path == "/v1/connect/approve" {
+		p.approveConnect(w, r, a)
 		return
 	}
 	t, e := p.getTenant(a.TenantID)
@@ -408,21 +459,12 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 			reject(w, 400, "invalid_request")
 			return
 		}
-		if len(p.reg.list(t.id)) >= p.usage.Snapshot(t.id).DeviceLimit {
-			reject(w, 409, "device_limit")
-			return
-		}
-		raw, expiry, e := p.reg.issue(t.id)
-		if errors.Is(e, errPending) {
-			reject(w, 429, e.Error())
-			return
-		}
+		invite, e := p.issueBootstrap(t, nil)
 		if e != nil {
-			reject(w, 500, "storage_unavailable")
+			rejectBootstrap(w, e)
 			return
 		}
-		link := hostwire.Link{Server: p.opts.Issuer, FP: p.opts.Fingerprint, Token: raw}
-		respond(w, 201, map[string]any{"url": link.URL(), "expires_at": expiry})
+		respond(w, 201, invite)
 	case "/v1/revoke":
 		var in struct {
 			ID string `json:"device_id"`

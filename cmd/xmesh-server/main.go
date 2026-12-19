@@ -27,6 +27,7 @@ import (
 
 	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/hosted"
+	"github.com/tzf1003/xmesh/internal/hostportal"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/privdir"
 )
@@ -43,6 +44,7 @@ func run() error {
 		fmt.Println("xmesh-server", buildVersion)
 		return nil
 	}
+	clients := flag.String("client-dir", "", "read-only client release directory with manifest.json")
 	deviceWS := flag.Bool("device-websocket", false, "accept pinned device mTLS inside a WebSocket behind an HTTPS reverse proxy")
 	listen := flag.String("listen", "127.0.0.1:9443", "HTTPS listen address")
 	issuer := flag.String("issuer", "", "HTTPS origin matching the public certificate")
@@ -103,7 +105,16 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	p, e := hosted.Open(ctx, hosted.Options{Dir: dir, Issuer: *issuer, Fingerprint: hostwire.Fingerprint(leaf), Scopes: strings.Fields(*scopes), Surface: *surface})
+	opts := hosted.Options{Dir: dir, Issuer: *issuer, Fingerprint: hostwire.Fingerprint(leaf), Scopes: strings.Fields(*scopes), Surface: *surface}
+	if *clients != "" {
+		downloads, err := hostportal.OpenDownloads(*clients)
+		if err != nil {
+			return fmt.Errorf("client releases: %w", err)
+		}
+		defer downloads.Close()
+		opts.Clients = downloads
+	}
+	p, e := hosted.Open(ctx, opts)
 	if e != nil {
 		return e
 	}

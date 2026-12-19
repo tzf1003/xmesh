@@ -1,4 +1,5 @@
 import { clearBinding, prepareBinding } from './bind.js';
+import { setupLaunch } from './launch.js';
 
 const $ = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false });
@@ -7,11 +8,14 @@ const count = new Intl.NumberFormat('zh-CN');
 let signup = false;
 let account;
 let selectedID;
+let knownDevices = new Set();
+let pairingPoll;
 let toastTimer;
 let passwordTimer;
 
 // Do not echo untrusted error bodies (which can contain request data or URLs).
 const messages = new Map(Object.entries({
+  invalid_connect_code: '配对码无效、已使用或已过期，请核对设备上显示的配对码。',
   invalid_credentials: '邮箱或密码不正确，请重新输入。',
   invalid_email_or_password: '请检查邮箱格式，密码至少需要 8 个字符。',
   invalid_signup_code: '请填写有效的注册码。',
@@ -118,11 +122,13 @@ function setSignup(enabled) {
 
 function signOut(reason) {
   account = selectedID = null;
+  knownDevices.clear();
+  clearTimeout(pairingPoll);
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   clearBinding();
   $('devices').replaceChildren();
   $('overview').hidden = true;
-  $('add').disabled = true;
+  $('add').disabled = $('launch').disabled = true;
   for (const id of ['device-stats', 'plan', 'period', 'device-count', 'request-count', 'rx', 'tx']) $(id).textContent = '';
   for (const bar of document.querySelectorAll('progress')) bar.removeAttribute('value');
   for (const id of ['mcp-url', 'account-email', 'avatar', 'updated', 'revoke-name', 'revoke-id', 'toast', 'console-error', 'billing-error']) notice(id);
@@ -280,6 +286,7 @@ function render(data) {
   if (!validUsage || !Array.isArray(devices) || devices.some(d => !d || !text(d.device_id) || typeof d.online !== 'boolean')) {
     throw new APIError('设备或用量数据不完整，请稍后刷新。');
   }
+  knownDevices = new Set(devices.map(d => d.device_id));
   const rows = devices.map(deviceRow);
   const online = devices.filter(d => d.online).length;
   $('devices').replaceChildren(...rows);
@@ -299,11 +306,15 @@ function render(data) {
   notice('mcp-url', validMCP ? data.mcp_url : '专属地址暂不可用，请检查服务配置。');
   $('copy-mcp').disabled = !validMCP;
   const full = devices.length >= usage.device_limit;
+  $('launch').disabled = false;
+  $('connect-full').hidden = !full;
+  $('approve-form').hidden = $('connect-guide').hidden = full;
   $('add').disabled = $('first-device').disabled = full;
   $('limit-hint').hidden = !full;
   $('add').title = full ? '已达设备上限，请撤销闲置设备或升级套餐' : '';
   $('overview').hidden = false;
   notice('updated', `更新于 ${clock.format(new Date())}`);
+  return devices;
 }
 
 async function refresh() {
@@ -312,7 +323,7 @@ async function refresh() {
   notice('console-error');
   if ($('overview').hidden) notice('updated', '正在读取设备状态…');
   try {
-    render(await api('overview'));
+    return render(await api('overview'));
   } catch (error) {
     if (error.status === 401) return signOut('登录已过期，请重新登录。');
     const empty = $('overview').hidden;
@@ -323,6 +334,41 @@ async function refresh() {
     $('refresh').removeAttribute('aria-busy');
   }
 }
+
+// Approval precedes local consent. Keep the device list current while the
+// owner reviews access, including after an early click on the refresh button.
+function followLaunch() {
+  clearTimeout(pairingPoll);
+  const before = knownDevices, owner = account, deadline = Date.now() + 120000;
+  const check = async () => {
+    if (account !== owner || Date.now() >= deadline) return;
+    if (!busy && !document.hidden) {
+      let devices;
+      await perform($('refresh'), 'console-error', async () => { devices = await refresh(); });
+      if (!devices || account !== owner) return;
+      if (devices.some(d => d.online && !before.has(d.device_id))) {
+        if ($('connect').open && !$('launch-done').hidden) $('connect').close();
+        toast('设备列表已更新，有新设备上线');
+        return;
+      }
+    }
+    pairingPoll = setTimeout(check, 2500);
+  };
+  pairingPoll = setTimeout(check, 2500);
+}
+
+setupLaunch({
+  approve: code => perform($('approve-code'), 'connect-error', async () => {
+    const response = await api('connect/approve', { code });
+    if (response.ok !== true) throw new APIError('未收到配对确认，请在设备上检查状态。');
+    $('device-code').value = '';
+    $('launch-form').hidden = true;
+    $('launch-done').hidden = false;
+    $('launch-refresh').focus();
+    followLaunch();
+  }),
+  refresh: () => perform($('refresh'), 'console-error', refresh),
+});
 
 $('refresh').addEventListener('click', event => perform(event.currentTarget, 'console-error', refresh));
 $('guide').addEventListener('click', () => $('oauth').showModal());

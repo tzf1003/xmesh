@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import { listenForBindings, parseBindingLink } from "../../src/main/binding-link";
+import { listenForBindings, parseBindingLink, parseConnectLink } from "../../src/main/binding-link";
 
 const token = `xmb1_${Buffer.alloc(32, 251).toString("base64url")}`;
 const fp = "abcdef01".repeat(8);
 const origin = "https://xn--bcher-kva.example:8443";
 const link = (server = origin) => `xmesh://bind?v=1&server=${encodeURIComponent(server)}&token=${token}&fp=${fp}`;
+const connect = (server = origin) => `xmesh://connect?server=${encodeURIComponent(server)}`;
 
 test("binding review exposes the ASCII origin and full SPKI digest only", () => {
   const expected = { origin, fingerprint: fp };
@@ -38,9 +39,50 @@ test("server must be an encoded HTTPS origin with an unambiguous host and port",
     "https://host:0", "https://host:", "https://host:65536", "https://host:0443", "https://[::1", "https://[]", "https://a..b",
     "https://example.org.", "https://-example.org", "https://example_.org", "https://xn--.org", "https://127.1", "https://0x7f000001",
     "https://0177.0.0.1", `https://${"x".repeat(64)}.org`];
-  invalid.forEach((server, index) => assert.equal(parseBindingLink(link(server)), undefined, `invalid origin ${index}`));
+  invalid.forEach((server, index) => {
+    assert.equal(parseBindingLink(link(server)), undefined, `invalid origin ${index}`);
+    assert.equal(parseConnectLink(connect(server)), undefined, `invalid connect origin ${index}`);
+  });
   for (const encoded of [origin, "%", "%F0", "https%253A%252F%252Fhost", "https%3A%2F%2Fhost+", "https%3A%2F%2Fhost%EF%BC%8Fevil"]) {
     assert.equal(parseBindingLink(link().replace(encodeURIComponent(origin), encoded)), undefined);
+    assert.equal(parseConnectLink(connect().replace(encodeURIComponent(origin), encoded)), undefined);
+  }
+});
+
+test("connect accepts a single literal server field containing an encoded HTTPS origin", () => {
+  const raw = "xmesh://connect?server=https%3A%2F%2Fxs2api.com";
+  assert.equal(parseConnectLink(raw), "https://xs2api.com");
+  assert.equal(parseConnectLink(connect("https://EXAMPLE.org:443")), "https://example.org");
+  for (const server of [origin, "https://10.0.0.1:9443", "https://[2001:db8::1]:8443"]) {
+    assert.equal(parseConnectLink(connect(server)), server);
+  }
+  const invalid = ["", link(), ` ${raw}`, `${raw}\n`, `${raw}#`, `${raw}&`, `${raw}&server=`, `${raw}&token=1`,
+    `${raw}&server=${encodeURIComponent(origin)}`, `${raw}%26server%3Dexample.org`, `${raw}?server=x`, `${raw}=`,
+    ...["Connect", "connect/", "@connect", "prefix/../connect", "connect:443"].map(value => raw.replace("connect", value)),
+    ...["Server", "%73erver", "v=1&server", "server=&server", "next"].map(value => raw.replace("server", value)),
+    "xmesh://connect?server=", `xmesh://connect?server=${"a".repeat(2049)}`];
+  invalid.forEach((input, index) => assert.equal(parseConnectLink(input), undefined, `invalid connect envelope ${index}`));
+});
+
+test("connect and bind share one queued activation on macOS and Windows and receive subsequent launches", () => {
+  for (const platform of ["darwin", "win32"] as const) {
+    const app = new EventEmitter();
+    const argv = platform === "win32" ? ["app", "--", connect()] : ["app"];
+    const ready = listenForBindings(app, argv, platform);
+    const seen: (string | undefined)[] = [];
+    const emit = (value: string) => platform === "darwin" ? app.emit("open-url", { preventDefault() {} }, value) :
+      app.emit("second-instance", {}, ["app", value, "--original-process-start-time=2"]);
+    if (platform === "darwin") emit(connect());
+    assert.ok(!argv.includes(connect()));
+    emit(link());
+    ready(value => seen.push(value));
+    emit(connect("https://second.example"));
+    emit(link());
+    assert.deepEqual(seen, [connect(), connect("https://second.example"), link()]);
+    if (platform === "win32") {
+      app.emit("second-instance", {}, ["app", connect(), link()]);
+      assert.equal(seen.at(-1), "");
+    }
   }
 });
 

@@ -13,7 +13,7 @@ func TestPortal(t *testing.T) {
 	h := Handler()
 	for path, mime := range map[string]string{
 		"/": "text/html", "/bind": "text/html", "/portal/portal.css": "text/css",
-		"/portal/portal.js": "text/javascript", "/portal/bind.js": "text/javascript",
+		"/portal/portal.js": "text/javascript", "/portal/bind.js": "text/javascript", "/portal/launch.js": "text/javascript",
 		"/portal/mark.svg": "image/svg+xml", "/portal/mesh.svg": "image/svg+xml", "/portal/icons.svg": "image/svg+xml",
 	} {
 		t.Run(path, func(t *testing.T) {

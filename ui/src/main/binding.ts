@@ -2,10 +2,9 @@ import { execFile } from "node:child_process";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ConfigResponse } from "../shared/control";
-import type { Translate } from "../shared/i18n";
 import { parseInstanceId, type DataResult } from "../shared/ipc";
-import type { Platform } from "./actions";
-import { parseBindingLink } from "./binding-link";
+import { requestPairing, type ConnectDeps } from "./binding-connect";
+import { parseBindingLink, parseConnectLink } from "./binding-link";
 import { bundledXmesh, sameKernelPath } from "./cli";
 import type { ShellController } from "./controller";
 import { discoverInstances } from "./discovery";
@@ -94,12 +93,10 @@ export async function waitForBindingNode(controller: ShellController, timeoutMs 
   });
 }
 
-interface BindingDeps {
+interface BindingDeps extends ConnectDeps {
   target(bind: boolean): Promise<BindingTarget | undefined>;
   clipboard(): Promise<string>;
-  confirm: Platform["confirm"];
   run(command: Command): Promise<boolean>;
-  t: Translate;
 }
 
 /** One review at a time. A later activation cannot replace the link under a pending confirmation. */
@@ -114,12 +111,24 @@ export class DesktopBinding {
     this.busy = true;
     const bind = action !== "unbind";
     try {
-      const link = action === "paste" ? await this.deps.clipboard() : bind ? action.link : undefined;
-      const preview = link && parseBindingLink(link);
-      if (bind && !preview) return failure("invalid_link", t("binding.invalid"));
+      const origin = typeof action === "object" ? parseConnectLink(action.link) : undefined;
+      let link = action === "paste" ? await this.deps.clipboard() : bind ? action.link : undefined;
+      let preview = link && parseBindingLink(link);
+      if (bind && !preview && !origin) return failure("invalid_link", t("binding.invalid"));
       const target = await this.deps.target(bind);
-      if (!target || (bind && !target.workspace)) return failure("not_ready", t(bind ? "binding.setup" : "binding.unavailable"));
+      if (!target || (bind && !target.workspace)) {
+        return failure("not_ready", t(origin ? "connect.setup" : bind ? "binding.setup" : "binding.unavailable"));
+      }
+      let email: string | undefined;
+      if (origin) {
+        const pairing = await requestPairing(origin, target.node, this.deps);
+        if (!pairing.ok) return pairing;
+        if (!pairing.data) return { ok: true, data: null };
+        ({ link, email, preview } = pairing.data);
+        if (!isDeepStrictEqual(target, await this.deps.target(true))) return failure("changed", t("binding.changed"));
+      }
       const detail = [
+        ...(email ? [t("connect.account", { email }), ""] : []),
         ...(preview ? [t("binding.server", { origin: preview.origin }), t("binding.pin", { fp: preview.fingerprint }), ""] : []),
         t("binding.device", { node: target.node }), t("binding.state", { path: target.stateDir }),
         ...(target.workspace ? [t("binding.workspace", { path: target.workspace.cwd }),

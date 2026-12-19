@@ -30,6 +30,16 @@ rtk ./bin/xmesh-server --local --listen 127.0.0.1:9443 --state-dir "$HOME/.xmesh
 4. 控制台刷新显示设备在线后，复制专属 MCP 地址 `https://域名/t/租户标识/mcp`。在支持 Streamable HTTP 的客户端选择 OAuth，通过浏览器登录并核对客户端名、回调和权限，再授予访问权。调用 `devices_list` 检查别名。授权或设备更新后重新读取 `tools/list`。
 5. 控制台「撤销」取消该设备在租户下的登记并关闭旧连接。客户端 `xmesh unbind` 只清除本机绑定，平台保留离线记录，需在控制台撤销以释放名额。重新绑定前先核对并移除旧授权。
 
+### 用一条命令接入设备
+
+登录控制台，打开「命令启动」。在目标设备选择适用的方式，复制命令到终端执行。
+
+- **已安装的 macOS 桌面版**。运行后点「获取配对码」。该操作连接当前选中的常驻节点，首次使用先完成本机设置。请仔细检查已有的 `tag:*` 和 `tag:ingress` 授权。
+- **已安装的命令行版**。运行 `xmesh connect --server https://mesh.example.com`。它会以独立身份启动前台只读节点，默认共享主目录中的 `XMesh Share`。指定已有子目录可用 `--workspace <目录>`。节点仅授予 `fs.read` 和 `sys.info`，本机服务的节点配置和密钥保持独立。
+- **新机器**。选择「免安装」下的系统和芯片架构。macOS 和 Linux 需要 `curl`，分别使用 `shasum` 和 `sha256sum`。Windows 使用 PowerShell。命令下载同源客户端，校验 SHA-256 后运行，结束时清理临时程序。仅从受信任的平台复制命令。
+
+将本机显示的 10 位配对码输入已登录的控制台。只输入自己设备上的配对码。回到客户端，核对平台、邮箱、证书公钥指纹、共享目录和权限，再确认绑定。若使用桌面版，先点「已输入并确认」。控制台会跟进设备上线状态。命令行版按 Ctrl+C 停止，重新运行时可复用绑定，仍需在本机确认共享范围。撤销后可在命令窗口勾选「已撤销的设备重新配对」或添加 `--forget`，在本机确认后清除独立绑定并重新配对。平台登记和设备身份保留。
+
 ### 命令行绑定
 
 交互式 `xmesh bind <链接>` 会显示确认信息，但链接可能进入 shell 历史和进程参数。自动化时建议由已核对域名及公钥的调用方通过标准输入传入，使用 `xmesh bind --stdin --yes --state-dir <当前节点状态目录> --name <设备名>`。仅在已经完成上述人工确认时使用 `--yes`。状态目录必须与常驻节点一致，每个节点当前使用一个托管平台。
@@ -46,6 +56,7 @@ rtk ./xmesh-server --listen :443 --issuer https://mesh.example.com \
   --state-dir /var/lib/xmesh-server --surface unified
 ```
 
+- 如需在控制台提供下载，将版本目录与 `manifest.json` 放在专用只读卷，传入 `--client-dir <目录>`。清单结构为 `{"version":"1.2.3","sha256":{"linux-amd64":"<64 位小写十六进制>"}}`，对应 `1.2.3/xmesh-linux-amd64`。服务启动时校验清单及每个文件的摘要。每次更新使用新版本号，切换只读目录并重启服务。未配置时可使用已安装版的命令。
 - `--issuer` 使用与浏览器地址一致的小写 HTTPS 源，标准端口省略 `:443`，保留其他端口。默认可直连服务或用四层 TCP 透传。设备握手用 `device.xmesh.invalid` 作为 SNI 提示，浏览器用真实域名。两类连接都需要到达同一实例，HTTP Host 始终为平台域名。
 - 当 CDN 或反向代理终止公网 TLS 时，在上例添加 `--device-websocket`，将 `--listen` 改为代理可达的内网地址。代理需保留真实 Host，用 HTTPS 连接并校验上游，支持 `GET /v1/device-transport` 的 HTTP/1.1 WebSocket Upgrade 和 `Sec-WebSocket-Protocol`，允许长连接。关闭响应缓存和流式结果缓冲，日志省略查询串。设备端需支持 [WSS 内的双向 TLS](contracts/relay.md#https-反向代理)。
 - 公网控制台与 MCP 可通过边缘网关协商 HTTP/3，保留 HTTP/2 和 HTTP/1.1 兼容。设备握手使用 WSS。公网 HTTPS 证书和设备所固定的服务端公钥可以分别管理。绑定时核对 `xmesh-server --cert` 对应的公钥指纹。边缘证书单独续期不会改变设备信任。

@@ -321,3 +321,32 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Pairing from the desktop or a terminal */
+#connect { width: min(540px, 100%); }
+#connect label { display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; margin-bottom: 12px; }
+#connect .step { display: inline-grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: var(--mint); color: var(--teal); font-size: 13px; }
+#client-target, #device-code { display: block; width: 100%; min-width: 0; height: 43px; padding: 0 12px; border: 1px solid #cad6e0; border-radius: 9px; font: inherit; background: #fff; color: var(--ink); }
+#client-target { font-size: 14px; }
+.command-box { background: #10263b; padding: 15px; border-radius: 10px; margin: 10px 0; }
+#launch-command { user-select: all; display: block; max-height: 120px; overflow: auto; color: #e0f7f3; font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-all; }
+#copy-command { display: flex; margin: 10px 0 0 auto; color: #e1fffa; background: #24445b; border-color: #456476; padding: 0 10px; min-height: 32px; font-size: 13px; }
+#copy-command:hover { background: #31566e; }
+#connect .tip, #download-mac { font-size: 13px; line-height: 1.65; }
+#command-feedback { color: var(--teal); }
+#approve-form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
+#device-code { text-transform: uppercase; font: 17px ui-monospace, monospace; letter-spacing: .075em; }
+#approve-code { height: 43px; white-space: nowrap; }
+#connect-error { margin-top: 12px; }
+#launch-done h3 { color: var(--teal); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+#launch-refresh { margin-top: 20px; }
+@media (max-width: 640px) {
+  .toolbar .actions { flex-wrap: wrap; }
+  #connect .actions { flex-wrap: wrap; }
+  #device-code { flex: 1 1 160px; }
+  #approve-code { flex: 1 0 auto; }
+  #connect label { font-size: 14px; }
+}
+
+#connect #forget-option { font-size: 13px; font-weight: 400; margin: 12px 0; cursor: pointer; }
+#forget { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--teal); }

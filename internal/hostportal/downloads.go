@@ -1,0 +1,124 @@
+package hostportal
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+)
+
+var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
+
+// A dedicated, read-only release directory is mounted by the operator. Keep the
+// verified files open so even an atomic release switch cannot mix two versions.
+type Downloads struct {
+	manifest []byte
+	files    map[string]download
+}
+
+type download struct {
+	file *os.File
+	info os.FileInfo
+	sum  string
+}
+
+func (d *Downloads) Close() {
+	for _, item := range d.files {
+		item.file.Close()
+	}
+}
+
+func OpenDownloads(dir string) (*Downloads, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open("manifest.json")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var manifest struct {
+		Version string            `json:"version"`
+		SHA256  map[string]string `json:"sha256"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !releaseVersion.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
+		return nil, errors.New("invalid client manifest")
+	}
+	d := &Downloads{manifest: raw, files: map[string]download{}}
+	success := false
+	defer func() {
+		if !success {
+			d.Close()
+		}
+	}()
+	for target, sum := range manifest.SHA256 {
+		name := "xmesh-" + target
+		switch target {
+		case "darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64":
+		case "windows-arm64", "windows-amd64":
+			name += ".exe"
+		case "mac-dmg":
+			name = "xmesh-mac-arm64.dmg"
+		default:
+			return nil, errors.New("unknown client platform")
+		}
+		path := filepath.Join(manifest.Version, name)
+		info, err := root.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return nil, fmt.Errorf("missing client release %s", target)
+		}
+		file, err := root.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		d.files["/client/"+filepath.ToSlash(path)] = download{file, info, sum}
+		h := sha256.New()
+		if n, err := io.Copy(h, file); err != nil || n != info.Size() || hex.EncodeToString(h.Sum(nil)) != sum {
+			return nil, fmt.Errorf("client checksum mismatch for %s", target)
+		}
+	}
+	success = true
+	return d, nil
+}
+
+func (d *Downloads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.RawPath != "" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Path == "/client/manifest.json" {
+		h.Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			w.Write(d.manifest)
+		}
+		return
+	}
+	item, ok := d.files[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", `attachment; filename="`+item.info.Name()+`"`)
+	h.Set("Cache-Control", "public, max-age=86400, immutable")
+	h.Set("ETag", `"`+item.sum+`"`)
+	http.ServeContent(w, r, item.info.Name(), item.info.ModTime(), io.NewSectionReader(item.file, 0, item.info.Size()))
+}

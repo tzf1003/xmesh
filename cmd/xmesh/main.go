@@ -48,6 +48,8 @@ const usage = `用法: xmesh <子命令> [参数]
   pair     交换设备公钥配对文档
            --config 路径  --state-dir 目录
            --export 文件，或 --import 文件 --fingerprint 指纹 [--tags tag:peer,tag:device]
+  connect  在前台连接独立的只读节点，按 Ctrl+C 退出
+           --server https://平台地址 [--workspace 目录] [--forget]
   bind     将设备绑定到平台，运行中的 Agent 主动连接
            --state-dir 目录 [--name 节点名] [--json]  绑定链接 | --stdin --yes | --resume
   unbind   移除本机平台绑定并断开连接  --state-dir 目录 [--json]
@@ -103,6 +105,10 @@ func run(args []string) error {
 		return withJSON("service-info", args[1:], serviceInfo)
 	case "pair":
 		return withJSON("pair", args[1:], pair)
+	case "connect":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return connectCommand(ctx, args[1:], os.Stdin, os.Stdout, nil)
 	case "bind", "unbind":
 		return bindCommand(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "status":

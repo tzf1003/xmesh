@@ -62,6 +62,7 @@
         <div class="heading"><h1>设备总览</h1><span id="updated" role="status"></span></div>
         <div class="actions">
           <button id="refresh"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg>刷新状态</button>
+          <button id="launch" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
           <button id="add" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>添加设备</button>
         </div>
       </div>
@@ -84,7 +85,7 @@
             <div id="empty" hidden>
               <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#empty"/></svg>
               <h3>绑定第一台设备</h3>
-              <p>先完成 xmesh 本机设置并启动客户端，再生成一次性绑定链接。</p>
+              <p>要从终端运行新客户端，可选「命令启动」。已有桌面节点也可使用绑定链接。</p>
               <button id="first-device"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>生成绑定链接</button>
             </div>
             <ul id="devices"></ul>
@@ -132,6 +133,44 @@
       <li>回到 AI 客户端，调用 <code>devices_list</code> 查看已连接的设备。</li>
     </ol>
     <p class="note">动态注册的客户端默认权限为 <code>devices:read</code>、<code>sys:*</code>、<code>fs:read:*</code>。写入等权限由管理员另行配置，实际权限受设备本地 <code>tag:ingress</code> 策略限制。</p>
+  </dialog>
+
+  <dialog id="connect" aria-labelledby="connect-title">
+    <div class="card-header"><h2 id="connect-title">命令启动</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
+    <div id="launch-form">
+      <label for="client-target"><span class="step">1</span>选择目标设备，在终端运行命令</label>
+      <select id="client-target">
+        <optgroup label="已安装新版客户端">
+          <option value="mac">macOS 桌面版</option>
+          <option value="cli">命令行版 · 已配置 PATH</option>
+        </optgroup>
+        <optgroup label="免安装 · 下载并校验命令行版" id="portable" hidden></optgroup>
+      </select>
+      <label id="forget-option" hidden><input type="checkbox" id="forget">已撤销的设备重新配对（本机确认后清除旧绑定）</label>
+      <div class="command-box">
+        <code id="launch-command" dir="ltr" tabindex="0"></code>
+        <button id="copy-command"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制命令</button>
+      </div>
+      <p class="tip" id="command-feedback" role="status"></p>
+      <p class="tip" id="launch-hint"></p>
+      <a class="link" id="download-mac" hidden download>下载 macOS 新版 · Apple 芯片</a>
+      <p class="tip" id="download-hint" hidden></p>
+      <p class="note" id="connect-full" hidden>已达设备上限，可重新启动已绑定的节点。添加新设备前，请先撤销闲置设备或升级套餐。</p>
+      <form id="approve-form" method="post" autocomplete="off">
+        <label for="device-code"><span class="step">2</span>输入这台设备显示的配对码</label>
+        <div class="actions">
+          <input id="device-code" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="19" dir="ltr" placeholder="XXXXX-XXXXX" required>
+          <button class="primary" id="approve-code" type="submit">确认配对</button>
+        </div>
+        <p class="error" id="connect-error" role="alert" hidden></p>
+      </form>
+      <p class="note" id="connect-guide">配对码 10 分钟内有效。仅输入自己设备上显示的码。提交后，请在设备上核对账号、工作目录和权限，再确认绑定。</p>
+    </div>
+    <div id="launch-done" hidden>
+      <h3><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#check"/></svg>配对码已确认</h3>
+      <p>请回到目标设备核对并确认绑定。控制台将在 2 分钟内自动刷新设备列表。</p>
+      <button id="launch-refresh" class="primary close">刷新设备列表</button>
+    </div>
   </dialog>
 
   <dialog id="binding" aria-labelledby="binding-title">

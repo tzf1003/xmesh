@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 
 const PREFIX = "xmesh://bind?";
+const CONNECT_PREFIX = "xmesh://connect?server=";
 const MAX_LINK = 2048;
 
 /** Only these two public fields may appear in the native review dialog. */
@@ -9,10 +10,17 @@ export interface BindingPreview {
   fingerprint: string;
 }
 
-/** Check the authority before URL can discard credentials, whitespace or dot segments. */
 function serverOrigin(encoded: string): string | undefined {
   if (!/^(?:[a-zA-Z0-9._~-]|%[0-9a-fA-F]{2})+$/.test(encoded)) return;
-  const value = decodeURIComponent(encoded);
+  try {
+    return httpsOrigin(decodeURIComponent(encoded));
+  } catch {
+    // URL errors can include their input. Discard them at the parsing boundary.
+  }
+}
+
+/** Check the authority before URL can discard credentials, whitespace or dot segments. */
+function httpsOrigin(value: string): string | undefined {
   // Match hostwire.ValidOrigin. Internationalized domains must already use their ASCII labels.
   const match = /^https:\/\/(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::[1-9][0-9]{0,4})?$/.exec(value);
   if (!match || value.length > 300) return;
@@ -26,6 +34,12 @@ function serverOrigin(encoded: string): string | undefined {
     if (isIP(host) && host !== match[1]) return;
   }
   return url.origin;
+}
+
+/** The entire suffix must be one encoded origin, including on Windows argv activations. */
+export function parseConnectLink(raw: string): string | undefined {
+  if (typeof raw !== "string" || raw.length > MAX_LINK || !raw.startsWith(CONNECT_PREFIX)) return;
+  return serverOrigin(raw.slice(CONNECT_PREFIX.length));
 }
 
 export function parseBindingLink(raw: string): BindingPreview | undefined {
@@ -43,12 +57,8 @@ export function parseBindingLink(raw: string): BindingPreview | undefined {
   if (fields.get("v") !== "1" || !/^[0-9a-f]{64}$/.test(fingerprint) || !/^xmb1_[A-Za-z0-9_-]{43}$/.test(token)) return;
   const payload = token.slice(5);
   if (Buffer.from(payload, "base64url").toString("base64url") !== payload) return;
-  try {
-    const origin = serverOrigin(fields.get("server")!);
-    if (origin) return { origin, fingerprint };
-  } catch {
-    // URL errors can include their input. Discard them at the parsing boundary.
-  }
+  const origin = serverOrigin(fields.get("server")!);
+  if (origin) return { origin, fingerprint };
 }
 
 /** Windows supplies a protocol activation in argv. Consume it once, before any other startup work. */

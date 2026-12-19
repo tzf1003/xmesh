@@ -6,6 +6,7 @@ import { resolveLocale, translator } from "../shared/i18n";
 import { type Snapshot } from "../shared/state";
 import { Actions } from "./actions";
 import { bindingTarget, DesktopBinding, runBindingCli, waitForBindingNode } from "./binding";
+import { postConnect } from "./binding-connect";
 import { listenForBindings } from "./binding-link";
 import { ShellController } from "./controller";
 import { DisplayStore } from "./display-store";
@@ -238,6 +239,7 @@ async function start(): Promise<void> {
   const actions = new Actions(controller, platform, t, new GatewayCredentials(controller));
   const binding = new DesktopBinding({
     t,
+    postConnect: TEST_MODE ? async () => ({ status: 400 }) : postConnect,
     clipboard: async () => TEST_MODE ? answers.bindingClipboard ?? "" : clipboard.readText(),
     confirm: platform.confirm,
     target: async bind => {

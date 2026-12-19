@@ -56,6 +56,9 @@ async function fixture(t, responses = {}) {
       faults.push('unexpected request destination');
       return route.abort();
     }
+    if (path === '/client/manifest.json') {
+      return route.fulfill(routes.manifest || { status: 404 });
+    }
     if (path.startsWith('/v1/')) {
       const name = path.slice(4);
       calls.push(name);
@@ -64,7 +67,7 @@ async function fixture(t, responses = {}) {
       if (request.method() !== (post ? 'POST' : 'GET') || (post &&
         (headers.origin !== origin || headers['content-type'] !== 'application/json'))) faults.push(`bad headers for ${name}`);
       const response = routes[name];
-      if (post && !['signup', 'login', 'revoke'].includes(name) && request.postData() !== '{}') faults.push(`bad payload for ${name}`);
+      if (post && !['signup', 'login', 'revoke', 'connect/approve'].includes(name) && request.postData() !== '{}') faults.push(`bad payload for ${name}`);
       if (response === 'offline') return route.abort('failed');
       if (typeof response === 'function') return response(route, request.postDataJSON());
       if (response) return route.fulfill(response);
@@ -251,4 +254,92 @@ test('unreachable API, timeout, recovery, billing guard and expired session', as
   await page.click('#refresh');
   await expect(page.locator('#auth-error')).toContainText('登录已过期');
   await expect(page.locator('#devices li')).toHaveCount(0);
+});
+
+test('launch commands, platform selection, confirmation, retry and refresh', async t => {
+  const sha = 'f'.repeat(64);
+  let submitted;
+  const { page, calls, routes } = await fixture(t, {
+    manifest: { json: { version: '1.2.3-beta.4', sha256: {
+      'linux-amd64': sha, 'windows-arm64': sha, 'mac-dmg': sha, 'darwin-arm64': 'invalid', other: sha,
+    } } },
+    'connect/approve': { status: 409, json: { error: 'invalid_connect_code' } },
+  });
+  await page.goto(origin);
+  await page.click('#launch');
+  await expect(page.locator('#portable option')).toHaveCount(2);
+  for (const [target, command] of [
+    ['mac', `open -a /Applications/xmesh.app 'xmesh://connect?server=${encodeURIComponent(origin)}'`],
+    ['cli', `xmesh connect --server '${origin}'`],
+    ['linux-amd64', null], ['windows-arm64', null],
+  ]) {
+    await page.selectOption('#client-target', target);
+    await page.click('#copy-command');
+    await expect(page.locator('#command-feedback')).toContainText('已复制');
+    const copied = await page.evaluate(() => window.copied);
+    if (command) assert.equal(copied, command);
+    else {
+      assert.ok(copied.includes(`${origin}/client/1.2.3-beta.4/xmesh-${target}${target.startsWith('windows') ? '.exe' : ''}`));
+      assert.ok(copied.includes(sha) && copied.includes(`connect --server '${origin}'`));
+    }
+    assert.ok(!copied.includes('--forget'));
+    if (target !== 'mac') {
+      await page.check('#forget');
+      await expect(page.locator('#launch-command')).toContainText('--forget');
+    }
+    if (target === 'mac') await expect(page.locator('#download-mac')).toHaveAttribute('href', '/client/1.2.3-beta.4/xmesh-mac-arm64.dmg');
+    else await expect(page.locator('#download-mac')).toBeHidden();
+    assert.ok(!/xmb1_|[\r\n]|@|device_code|token=/.test(copied));
+    await checkWidths(page);
+  }
+  await page.fill('#device-code', 'abc');
+  await page.click('#approve-code');
+  await expect(page.locator('#connect-error')).toContainText('10 位');
+  assert.ok(!calls.includes('connect/approve'));
+  await page.fill('#device-code', 'abcde-fghjk');
+  await page.click('#approve-code');
+  await expect(page.locator('#connect-error')).toContainText('已过期');
+  routes['connect/approve'] = (route, body) => { submitted = body; return route.fulfill({ json: { ok: true } }); };
+  await page.click('#approve-code');
+  await expect(page.locator('#launch-done')).toBeVisible();
+  assert.deepEqual(submitted, { code: 'ABCDEFGHJK' });
+  await expect(page.locator('#device-code')).toHaveValue('');
+  const refreshed = page.waitForResponse('**/v1/overview');
+  await page.click('#launch-refresh');
+  await refreshed;
+  await page.click('#launch');
+  await expect(page.locator('#launch-form')).toBeVisible();
+  await expect(page.locator('#connect-error')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#connect')).toBeHidden();
+});
+
+test('full plan can resume a client, missing or invalid releases leave installed options available', async t => {
+  const { page, routes } = await fixture(t, { overview: { json: { ...overview, usage: { ...usage, device_limit: 1 } } } });
+  await page.goto(origin);
+  await page.click('#launch');
+  await expect(page.locator('#connect-full')).toBeVisible();
+  await expect(page.locator('#approve-form')).toBeHidden();
+  await expect(page.locator('#download-hint')).toBeVisible();
+  await page.click('#connect .close');
+  routes.manifest = { json: { version: "1.2.3'", sha256: { 'linux-arm64': 'a'.repeat(64) } } };
+  await page.click('#launch');
+  await expect(page.locator('#copy-command')).toBeEnabled();
+  await expect(page.locator('#portable option')).toHaveCount(0);
+});
+
+test('approval follows local consent until a new device is online', async t => {
+  const { page, routes } = await fixture(t, {
+    overview: { json: { ...overview, devices: [] } }, 'connect/approve': { json: { ok: true } },
+  });
+  await page.clock.install();
+  await page.goto(origin);
+  await page.click('#launch');
+  await page.fill('#device-code', 'ABCDE FGHJK');
+  await page.click('#approve-code');
+  await expect(page.locator('#launch-done')).toBeVisible();
+  routes.overview = { json: overview };
+  await page.clock.fastForward(2600);
+  await expect(page.locator('#connect')).toBeHidden();
+  await expect(page.locator('#devices .online')).toHaveCount(1);
 });
