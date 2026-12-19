@@ -301,6 +301,7 @@ export interface AuditEvent {
   caller: string;
   oauth_client?: string;
   oauth_session?: string;
+  trace_id?: string;
   device: string;
   tool: string;
   args_digest?: {
