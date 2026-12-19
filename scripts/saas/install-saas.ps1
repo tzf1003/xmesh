@@ -54,8 +54,13 @@ try {
         $verify.StartInfo.RedirectStandardInput = $true
         $verify.StartInfo.RedirectStandardOutput = $true
         [void]$verify.Start()
-        $verify.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-        $verify.StandardInput.Close()
+        # Close the raw pipe itself. Closing the StreamWriter can append its
+        # encoding preamble to the signed message on Windows PowerShell 5.1.
+        $pipe = $verify.StandardInput.BaseStream
+        try {
+            $pipe.Write($bytes, 0, $bytes.Length)
+            $pipe.Flush()
+        } finally { $pipe.Dispose() }
         $verify.WaitForExit()
         if ($verify.ExitCode -ne 0) { throw 'Check the publisher signature and OpenSSH -Y support.' }
     } finally { $verify.Dispose() }

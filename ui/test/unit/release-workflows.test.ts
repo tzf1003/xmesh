@@ -9,7 +9,7 @@ test("every release tag runs the full CI entrypoint and its native suite", () =>
   const ci = workflow("go.yml");
   const native = workflow("computer.yml");
   const release = workflow("release.yml").on.push;
-  assert.deepEqual(ci.on.push.branches, ["master"]);
+  assert.deepEqual(ci.on.push.branches, ["master", "codex/saas"]);
   assert.equal(ci.on.push.paths, undefined);
   assert.equal(ci.on.push["paths-ignore"], undefined);
   assert.equal(ci.on.push["tags-ignore"], undefined);
