@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -136,7 +137,7 @@ func contents(t *testing.T, root string) map[string]string {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
@@ -144,7 +145,14 @@ func contents(t *testing.T, root string) map[string]string {
 		if info.Mode().IsRegular() {
 			data = read(t, path)
 		}
-		result[path] = fmt.Sprintf("%v %v %x", info.Mode(), info.ModTime(), sha256.Sum256(data))
+		// Directory timestamps and the timestamps of empty synchronization
+		// files can be refreshed when Windows releases a file handle. Check
+		// all names, modes and contents, plus the mtime of every data file.
+		stamp := info.ModTime().UnixNano()
+		if runtime.GOOS == "windows" && (info.IsDir() || info.Size() == 0 && strings.HasSuffix(entry.Name(), ".lock")) {
+			stamp = 0
+		}
+		result[path] = fmt.Sprintf("%v %v %x", info.Mode(), stamp, sha256.Sum256(data))
 		return nil
 	})
 	if err != nil {
@@ -228,7 +236,8 @@ func TestClassicImportAndRestart(t *testing.T) {
 		t.Fatal("second instance", err)
 	}
 	release()
-	if !reflect.DeepEqual(before, contents(t, f.classic)) {
+	if after := contents(t, f.classic); !reflect.DeepEqual(before, after) {
+		diffSnapshot(t, before, after)
 		t.Fatal("legacy state changed")
 	}
 	reopen, err := LockSource(t.Context(), f.dst)
@@ -299,7 +308,8 @@ func TestConnectDiscoveryAndExclusivePublication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if success != 1 || !reflect.DeepEqual(before, contents(t, f.connect)) {
+	if after := contents(t, f.connect); success != 1 || !reflect.DeepEqual(before, after) {
+		diffSnapshot(t, before, after)
 		t.Fatal("expected a single publication with the original intact", errs)
 	}
 	installed := contents(t, f.dst)
@@ -313,5 +323,19 @@ func TestConnectDiscoveryAndExclusivePublication(t *testing.T) {
 	defer lock.Close()
 	if _, err := LockSource(t.Context(), f.dst); !errors.Is(err, errBusy) {
 		t.Fatal("legacy restart after publication", err)
+	}
+}
+
+func diffSnapshot(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for path, original := range before {
+		if v := after[path]; v != original {
+			t.Logf("fixture %q metadata or digest changed: %s to %s", filepath.Base(path), original, v)
+		}
+	}
+	for path := range after {
+		if _, ok := before[path]; !ok {
+			t.Logf("unexpected fixture %q", filepath.Base(path))
+		}
 	}
 }

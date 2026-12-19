@@ -183,6 +183,10 @@ func TestAgentResultRecovery(t *testing.T) {
 	if u := f.tenant.billing.Snapshot(f.tenant.id); u.Requests != 1 || u.TxBytes != int64(len(result)) {
 		t.Fatal("unexpected billing for a recovered command")
 	}
+	// Windows enforces the platform's exclusive byte-range lock on reads.
+	// Drain the fixture so that the persistence check includes the lock file.
+	f.ws.CloseNow()
+	f.p.Close()
 	err := filepath.WalkDir(f.p.opts.Dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
@@ -194,7 +198,7 @@ func TestAgentResultRecovery(t *testing.T) {
 		return err
 	})
 	if err != nil {
-		t.Fatal("checking temporary server state")
+		t.Fatal("checking temporary server state", err)
 	}
 }
 
