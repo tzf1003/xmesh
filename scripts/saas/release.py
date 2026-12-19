@@ -201,6 +201,10 @@ def package(args, key):
         for name in INSTALLERS:
             template = (HERE / name).read_text(encoding='utf-8')
             script = template.replace('@@PUBLISHER@@', key).replace('@@VERSION@@', v).replace('@@ROOT@@', args.root)
+            if name == 'install-saas.ps1':
+                for arch in ('amd64', 'arm64'):
+                    client_pin = doc['clients'].get('windows-' + arch, {}).get('sha256', '')
+                    script = script.replace('@@WINDOWS_' + arch.upper() + '@@', client_pin)
             (dist / name).write_bytes(script.encode('utf-8'))
             doc['installers'][name] = record(dist / name)
         manifest = dist / MANIFEST

@@ -13,8 +13,8 @@ rtk python3 scripts/saas/release.py commands --public-key "$TRUSTED_PUB" --versi
 
 - 迁移入口在生成命令时追加 `--migrate`。先停止原节点，运行后由客户端发现来源并确认工作区和授权。多来源时先安装，再用 `connect --server https://mesh.example.com --migrate --source <原状态目录>`。后续连接省略迁移参数。
 - 自建发行源需为 `commands`、`build` 和 `package` 指定相同的 `--root https://downloads.example.com/releases`。默认根目录为 `https://github.com/tzf1003/xmesh/releases/download`。
-- 首次安装的信任来自已审核的控制台或企业设备管理系统。单行命令固定版本、HTTPS 地址和对应脚本的 SHA-256，脚本内置批准的 Ed25519 公钥。脚本先验签，再按实际系统和架构核验客户端名称、大小与 SHA-256，最后启动 `xmesh-saas connect --server https://mesh.example.com`。终端输入留给配对确认。只在受信任入口分发命令，避免将下载站上的摘要直接作为信任依据。
-- macOS 需 Bash、curl、OpenSSL、OpenSSH 和支持 `plutil -extract` 的系统。Linux 需 Bash、curl、OpenSSL、OpenSSH 和 Python 3。Windows 需 PowerShell 5.1+、可用的 OpenSSH 客户端和允许执行已审核脚本的组织策略。Pi 工作进程需要本机 Node.js ≥ 22.19，见 [Pi 运行说明](../../packages/saas-pi/README.md)。
+- 首次安装的信任来自已审核的控制台或企业设备管理系统。单行命令固定版本、HTTPS 地址和对应脚本的 SHA-256，脚本内置批准的 Ed25519 公钥。Unix 安装器先验签，再核验对应架构的客户端。Windows 安装器用脚本内固定的 SHA-256 核验对应架构的程序，由核验后的程序在安装前验签原始清单并校验名称、大小和摘要。安装完成后启动 `xmesh-saas connect --server https://mesh.example.com`。终端输入留给配对确认。只在受信任入口分发命令，避免将下载站上的摘要直接作为信任依据。
+- macOS 需 Bash、curl、OpenSSL、OpenSSH 和支持 `plutil -extract` 的系统。Linux 需 Bash、curl、OpenSSL、OpenSSH 和 Python 3。Windows 需 PowerShell 5.1+ 和允许执行已审核脚本的组织策略。Pi 工作进程需要本机 Node.js ≥ 22.19，见 [Pi 运行说明](../../packages/saas-pi/README.md)。
 - 安装路径为 `$HOME/.local/bin/xmesh-saas` 和 `%LOCALAPPDATA%\Programs\xmesh-saas\xmesh-saas.exe`。脚本直接使用完整路径启动。按需将对应目录加入用户 PATH。经典 `xmesh` 及其配置独立保留。脚本可追加 `--readonly` 或 `-ReadOnly` 锁定只读，`--no-launch` 或 `-NoLaunch` 仅安装。
 
 ### 离线附件安装

@@ -122,11 +122,20 @@ class NativeInstall(unittest.TestCase):
                     run(*tool, 'server-context', *flags, '--input', dist, '--out', image)
                     self.assertEqual(run(image / name, 'version').strip(), 'xmesh-server ' + v)
                 if WINDOWS:
+                    pins = (dist / 'install-saas.ps1').read_text(encoding='utf-8')
+                    self.assertIn(release.record(client)['sha256'], pins)
+                    self.assertNotIn('@@WINDOWS_', pins)
                     install = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', dist / 'install-saas.ps1',
                                '-Offline', dist, '-Version', v, '-NoLaunch']
                 else:
                     install = ['bash', dist / 'install-saas.sh', '--offline', dist, '--version', v, '--no-launch']
                 if v != VERSION:
+                    signature = dist / 'saas-manifest.json.sig'
+                    original = signature.read_bytes()
+                    signature.write_bytes(b'invalid signature')
+                    run(*install, env=env, success=False)
+                    self.assertFalse(cli.exists())
+                    signature.write_bytes(original)
                     previous = install
                     run(*install, env=env)
                     self.assertEqual(run(cli, 'version', env=env).strip(), 'xmesh-saas ' + v)

@@ -42,39 +42,21 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     $manifest = Get-Asset 'saas-manifest.json' 65536
     $sig = Get-Asset 'saas-manifest.json.sig' 4096
-    $allowed = Join-Path $work 'allowed_signers'
-    [IO.File]::WriteAllText($allowed, "publisher ssh-ed25519 $publisher`n", [Text.Encoding]::ASCII)
-    # Preserve signed bytes across Windows PowerShell and PowerShell Core.
-    $bytes = [IO.File]::ReadAllBytes($manifest)
-    $verify = New-Object System.Diagnostics.Process
-    try {
-        $verify.StartInfo.FileName = (Get-Command ssh-keygen.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        $verify.StartInfo.Arguments = "-Y verify -f `"$allowed`" -I publisher -n xmesh-saas-update -s `"$sig`""
-        $verify.StartInfo.UseShellExecute = $false
-        $verify.StartInfo.RedirectStandardInput = $true
-        $verify.StartInfo.RedirectStandardOutput = $true
-        [void]$verify.Start()
-        # Close the raw pipe itself. Closing the StreamWriter can append its
-        # encoding preamble to the signed message on Windows PowerShell 5.1.
-        $pipe = $verify.StandardInput.BaseStream
-        try {
-            $pipe.Write($bytes, 0, $bytes.Length)
-            $pipe.Flush()
-        } finally { $pipe.Dispose() }
-        $verify.WaitForExit()
-        if ($verify.ExitCode -ne 0) { throw 'Check the publisher signature and OpenSSH -Y support.' }
-    } finally { $verify.Dispose() }
-    $doc = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
-    $asset = $doc.clients.$platform
-    if ($doc.schema_version -ne 1 -or $doc.product -cne 'xmesh-saas' -or $doc.channel -cne 'saas' -or
-        $doc.version -cne $Version -or $doc.tag -cne "saas-$Version" -or $asset.name -cne $name -or
-        $asset.size -lt 1 -or $asset.size -gt 536870912 -or $asset.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Release identity or platform mismatch.' }
-    $exe = Get-Asset $name $asset.size
-    if ((Get-Item -LiteralPath $exe).Length -ne $asset.size -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'Client size or SHA-256 mismatch.' }
+    # The installer is pinned by the distribution command. Verify its embedded
+    # client digest before the first invocation. The verified Go program then
+    # authenticates the original manifest bytes and signature before publishing.
+    $pins = @{
+        'windows-amd64' = '@@WINDOWS_AMD64@@'
+        'windows-arm64' = '@@WINDOWS_ARM64@@'
+    }
+    $pin = $pins[$platform]
+    if ($pin -cnotmatch '^[a-f0-9]{64}$') { throw 'Missing pinned Windows client.' }
+    $exe = Get-Asset $name 536870912
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $pin) { throw 'Client SHA-256 mismatch.' }
     $expected = Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe'
     & $exe update --install --offline $work --version $Version | Out-Null
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $expected -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'Check the installed client path and version.' }
+        (Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash -ne $pin) { throw 'Check the installed client path and version.' }
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }
 Write-Output "xmesh-saas $Version  $expected"
 if (!$NoLaunch) {
