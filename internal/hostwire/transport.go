@@ -19,7 +19,10 @@ const (
 	DeviceProtocol = "xmesh-mtls-v1"
 )
 
-var errNoUpgrade = errors.New("device transport unavailable")
+var (
+	errNoUpgrade = errors.New("device transport unavailable")
+	errHandshake = errors.New("device transport interrupted before request")
+)
 
 type DeviceTransport struct {
 	direct, wrapped *http.Transport
@@ -46,12 +49,18 @@ func (l Link) Transport(id *device.Identity) *DeviceTransport {
 func (l Link) through(outer *http.Client, id *device.Identity) *http.Transport {
 	return &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 10 * time.Second,
 		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			ws, _, err := websocket.Dial(ctx, "wss://"+strings.TrimPrefix(l.Server, "https://")+DevicePath,
+			ws, resp, err := websocket.Dial(ctx, "wss://"+strings.TrimPrefix(l.Server, "https://")+DevicePath,
 				&websocket.DialOptions{HTTPClient: outer, Subprotocols: []string{DeviceProtocol}})
 			if err != nil {
-				return nil, errNoUpgrade
+				// A private listener may only support direct, key-pinned TLS.
+				// An interrupted upgrade through a proxy needs a fresh WSS dial.
+				var cert *tls.CertificateVerificationError
+				if errors.As(err, &cert) || (resp != nil && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout) {
+					return nil, errNoUpgrade
+				}
+				return nil, errors.Join(errHandshake, err)
 			}
 			if ws.Subprotocol() != DeviceProtocol {
 				ws.CloseNow()
@@ -63,14 +72,19 @@ func (l Link) through(outer *http.Client, id *device.Identity) *http.Transport {
 			secure := tls.Client(stream, l.TLSConfig(id))
 			if err = secure.HandshakeContext(ctx); err != nil {
 				ws.CloseNow()
-				return nil, err
+				if errors.Is(err, ErrCertificate) || errors.Is(err, ErrLink) {
+					return nil, err
+				}
+				return nil, errors.Join(errHandshake, err)
 			}
 			return secure, nil
 		}}
 }
 
 func (t *DeviceTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if t.wrapped != nil {
+	// Retry only failures from DialTLSContext. Once it returns a connection,
+	// even a lost response may mean that a one-time link was consumed.
+	for attempt := 0; t.wrapped != nil && attempt < 2; attempt++ {
 		// A failed RoundTrip closes its body, even if no bytes went on the wire.
 		// Use a separate reader for the prospective WebSocket connection.
 		trial := r.Clone(r.Context())
@@ -86,12 +100,16 @@ func (t *DeviceTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 		}
 		resp, err := t.wrapped.RoundTrip(trial)
-		if !errors.Is(err, errNoUpgrade) {
-			if r.Body != nil {
-				r.Body.Close()
-			}
-			return resp, err
+		if errors.Is(err, errNoUpgrade) {
+			break
 		}
+		if attempt == 0 && errors.Is(err, errHandshake) && r.Context().Err() == nil {
+			continue
+		}
+		if r.Body != nil {
+			r.Body.Close()
+		}
+		return resp, err
 	}
 	return t.direct.RoundTrip(r)
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,8 +18,75 @@ import (
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/device"
+	"github.com/tzf1003/xmesh/internal/filelock"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 )
+
+func TestBindingFailureRedactsWrappedErrors(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		code  string
+	}{
+		{hostwire.ErrTimeout, "bind_timeout"},
+		{hostwire.ErrNetwork, "bind_network"},
+		{hostwire.ErrCertificate, "bind_certificate"},
+		{hostwire.ErrLink, "bind_link"},
+		{hostwire.ErrProof, "bind_rejected"},
+		{hostwire.ErrRejected, "bind_rejected"},
+		{errState, "bind_state"},
+		{errResume, "bind_state"},
+		{errPending, "bind_pending"},
+		{errRelayTimeout, "bind_timeout"},
+	} {
+		code, safe := BindingFailure(fmt.Errorf("untrusted text: %w", tc.cause))
+		if code != tc.code || safe != tc.cause {
+			t.Errorf("expected %s and only the local diagnostic", tc.code)
+		}
+	}
+	// Matching diagnostic text alone must not select a code.
+	code, safe := BindingFailure(errors.New(hostwire.ErrTimeout.Error()))
+	if code != "bind_failed" || safe == nil || safe.Error() != "绑定操作失败" {
+		t.Fatal("unknown error was not replaced with the generic failure")
+	}
+}
+
+func TestBindOperationDeadline(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	state := t.TempDir()
+	_, bindErr := Bind(ctx, state, hostwire.Link{}, "agent")
+	_, unbindErr := Unbind(ctx, state)
+	for _, err := range []error{bindErr, unbindErr} {
+		if code, _ := BindingFailure(err); code != "bind_timeout" || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("command deadline classified as %s", code)
+		}
+	}
+}
+
+func TestUnbindRelayTimeout(t *testing.T) {
+	state := t.TempDir()
+	dir := hostedDir(state)
+	if err := ensureHostedDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(dir, receiptFile, record{Generation: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := filelock.Acquire(t.Context(), filepath.Join(dir, runtimeLock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	_, err = Unbind(ctx, state)
+	if code, safe := BindingFailure(err); code != "bind_timeout" || safe != errRelayTimeout {
+		t.Fatal("expected a timeout after removing the local binding")
+	}
+	if _, err := os.Stat(filepath.Join(dir, receiptFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("receipt remained after unbind")
+	}
+}
 
 func testIssuer(t *testing.T, gate func()) hostwire.Link {
 	t.Helper()
@@ -49,8 +117,9 @@ func TestResumeInterruptedBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := testIssuer(t, nil)
-	if _, err := Bind(t.Context(), state, link, "agent"); err == nil {
-		t.Fatal("expected a publication error")
+	_, err := Bind(t.Context(), state, link, "agent")
+	if code, safe := BindingFailure(err); code != "bind_pending" || safe != errPublish {
+		t.Fatal("expected a recoverable publication error")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -99,7 +168,8 @@ func TestConcurrentBindAcrossProcesses(t *testing.T) {
 		if err := json.NewDecoder(os.Stdin).Decode(&link); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Bind(ctx, state, link, "agent"); !errors.Is(err, errBusy) {
+		_, err := Bind(ctx, state, link, "agent")
+		if code, _ := BindingFailure(err); !errors.Is(err, errBusy) || code != "bind_busy" {
 			t.Fatal("expected a busy binding operation", err)
 		}
 		return
@@ -177,7 +247,7 @@ func TestUnbindFencesInFlightRedemption(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if !errors.Is(err, errChanged) {
+		if code, _ := BindingFailure(err); !errors.Is(err, errChanged) || code != "bind_changed" {
 			t.Fatal("stale redemption completed after unbind", err)
 		}
 	case <-time.After(2 * time.Second):

@@ -33,11 +33,15 @@ import (
 const DeviceSNI = "device.xmesh.invalid"
 
 var (
-	ErrLink       = errors.New("绑定链接无效")
-	ErrProof      = errors.New("设备持有证明无效")
-	tenantPattern = regexp.MustCompile(`^t-[a-f0-9]{12,64}$`)
-	fpPattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	hostPattern   = regexp.MustCompile(`^[a-zA-Z0-9.\-:\[\]]+$`)
+	ErrTimeout     = errors.New("连接平台超时，请检查网络后重试")
+	ErrNetwork     = errors.New("无法连接平台，请检查网络及代理设置")
+	ErrCertificate = errors.New("平台证书指纹或有效期不匹配")
+	ErrRejected    = errors.New("平台拒绝绑定")
+	ErrLink        = errors.New("绑定链接无效")
+	ErrProof       = errors.New("设备持有证明无效")
+	tenantPattern  = regexp.MustCompile(`^t-[a-f0-9]{12,64}$`)
+	fpPattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	hostPattern    = regexp.MustCompile(`^[a-zA-Z0-9.\-:\[\]]+$`)
 )
 
 func ValidTenant(id string) bool { return tenantPattern.MatchString(id) }
@@ -125,7 +129,7 @@ func (l Link) TLSConfig(id *device.Identity) *tls.Config {
 		leaf := state.PeerCertificates[0]
 		now := time.Now()
 		if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) || Fingerprint(leaf) != l.FP {
-			return errors.New("平台证书指纹或有效期不匹配")
+			return ErrCertificate
 		}
 		return nil
 	}}
@@ -200,18 +204,40 @@ func Redeem(ctx context.Context, link Link, id *device.Identity, name string) (B
 	req.Header.Set("Content-Type", "application/json")
 	tr := link.Transport(id)
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Timeout: 20 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: 42 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, e := client.Do(req)
 	if e != nil {
-		return Binding{}, errors.New("无法安全连接平台，请检查地址、证书或网络")
+		return Binding{}, connectionError(e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Binding{}, fmt.Errorf("平台拒绝绑定（HTTP %d）", resp.StatusCode)
+		if resp.StatusCode == http.StatusConflict {
+			var result struct {
+				Error string `json:"error"`
+			}
+			if json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&result) == nil && result.Error == "invalid_or_expired_link" {
+				return Binding{}, ErrLink
+			}
+		}
+		return Binding{}, fmt.Errorf("%w（HTTP %d）", ErrRejected, resp.StatusCode)
 	}
 	var b Binding
 	if json.NewDecoder(io.LimitReader(resp.Body, 16384)).Decode(&b) != nil || b.Peer.Validate() != nil || b.DeviceID != id.ID || b.Peer.DeviceID == id.ID || b.Server != link.Server || b.FP != link.FP || !ValidTenant(b.TenantID) {
 		return Binding{}, ErrLink
 	}
 	return b, nil
+}
+
+// Do not forward network diagnostics or server-supplied strings to the operator.
+func connectionError(err error) error {
+	var timeout net.Error
+	var cert *tls.CertificateVerificationError
+	switch {
+	case errors.Is(err, ErrCertificate), errors.As(err, &cert):
+		return ErrCertificate
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		return ErrTimeout
+	default:
+		return ErrNetwork
+	}
 }

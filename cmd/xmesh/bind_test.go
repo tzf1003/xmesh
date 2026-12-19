@@ -79,30 +79,107 @@ func TestBindCLI(t *testing.T) {
 	}
 }
 
+func checkBindJSONFailure(t *testing.T, raw []byte, err error, code string) {
+	t.Helper()
+	var result map[string]any
+	if err == nil || err.Error() == "" || json.Unmarshal(raw, &result) != nil || len(result) != 3 ||
+		result["ok"] != false || result["code"] != code || result["error"] != err.Error() {
+		t.Fatalf("expected a JSON failure with code %s and the CLI diagnostic", code)
+	}
+}
+
 func TestBindCLIRequiresConsentAndRedactsErrors(t *testing.T) {
 	token := hostwire.NewToken()
 	link := hostwire.Link{Server: "https://example.test", FP: strings.Repeat("1", 64), Token: token}
 	for _, tc := range []struct {
 		args  []string
 		input string
+		code  string
 	}{
-		{[]string{link.URL()}, "n\n"},
-		{[]string{"--stdin"}, link.URL()},
-		{[]string{"--stdin", "--yes"}, link.URL() + "\n" + link.URL()},
-		{[]string{"--stdin", "--yes"}, strings.Repeat(token, 100)},
-		{[]string{"--yes=" + token}, ""},
-		{[]string{"--resume", link.URL()}, ""},
-		{[]string{"--yes", link.URL() + "&unexpected=" + token}, ""},
+		{[]string{link.URL()}, "n\n", "bind_failed"},
+		{[]string{"--stdin"}, link.URL(), "bind_failed"},
+		{[]string{"--stdin", "--yes"}, link.URL() + "\n" + link.URL(), "bind_link"},
+		{[]string{"--stdin", "--yes"}, strings.Repeat(token, 100), "bind_link"},
+		{[]string{"--yes=" + token}, "", "bind_failed"},
+		{[]string{"--resume", link.URL()}, "", "bind_failed"},
+		{[]string{"--yes", link.URL() + "&unexpected=" + token}, "", "bind_link"},
 	} {
 		dir := t.TempDir()
 		var out, prompt bytes.Buffer
-		err := bindCommand("bind", append(tc.args, "--state-dir", dir, "--json"), strings.NewReader(tc.input), &out, &prompt)
-		var result map[string]any
-		if err == nil || json.Unmarshal(out.Bytes(), &result) != nil || result["ok"] != false || strings.Contains(out.String()+prompt.String()+err.Error(), token) {
+		args := append([]string{"--state-dir", dir, "--json"}, tc.args...)
+		err := bindCommand("bind", args, strings.NewReader(tc.input), &out, &prompt)
+		checkBindJSONFailure(t, out.Bytes(), err, tc.code)
+		if strings.Contains(out.String()+prompt.String()+err.Error(), token) {
 			t.Fatal("expected a redacted binding error")
 		}
 		if _, err := os.Stat(filepath.Join(dir, "identity-v2")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("created an identity before validation and confirmation")
 		}
+	}
+}
+
+func TestBindCLIPlatformFailures(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want error
+	}{
+		{"bind_rejected", hostwire.ErrRejected},
+		{"bind_link", hostwire.ErrLink},
+		{"bind_certificate", hostwire.ErrCertificate},
+		{"bind_network", hostwire.ErrNetwork},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			token := hostwire.NewToken()
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch tc.want {
+				case hostwire.ErrNetwork:
+					panic(http.ErrAbortHandler)
+				case hostwire.ErrCertificate:
+					t.Error("redemption reached a server with a mismatched pin")
+				case hostwire.ErrLink:
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_or_expired_link"})
+				default:
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": token, "code": "bind_timeout"})
+				}
+			}))
+			defer srv.Close()
+			link := hostwire.Link{Server: srv.URL, Token: token, FP: hostwire.Fingerprint(srv.Certificate())}
+			if tc.want == hostwire.ErrCertificate {
+				link.FP = strings.Repeat("0", 64)
+			}
+			args := []string{"--state-dir", t.TempDir(), "--stdin", "--yes"}
+			for _, machine := range []bool{false, true} {
+				if machine {
+					args = append(args, "--json")
+				}
+				var out, prompt bytes.Buffer
+				err := bindCommand("bind", args, strings.NewReader(link.URL()), &out, &prompt)
+				if err != tc.want || prompt.Len() != 0 || (!machine && out.Len() != 0) {
+					t.Fatal("expected only the local diagnostic")
+				}
+				if machine {
+					checkBindJSONFailure(t, out.Bytes(), err, tc.code)
+				}
+			}
+		})
+	}
+}
+
+func TestBindAndUnbindCLIStateFailures(t *testing.T) {
+	dir := t.TempDir()
+	var out, prompt bytes.Buffer
+	err := bindCommand("bind", []string{"--state-dir", dir, "--resume", "--json"}, nil, &out, &prompt)
+	checkBindJSONFailure(t, out.Bytes(), err, "bind_state")
+	// A directory in place of the relay lock simulates a local filesystem error.
+	if err := os.MkdirAll(filepath.Join(dir, "hosted", "relay.lock"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	err = bindCommand("unbind", []string{"--state-dir", dir, "--json"}, nil, &out, &prompt)
+	checkBindJSONFailure(t, out.Bytes(), err, "bind_state")
+	if prompt.Len() != 0 || strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "已移除") {
+		t.Fatal("expected a local diagnostic about the removed binding")
 	}
 }

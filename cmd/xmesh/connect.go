@@ -134,7 +134,7 @@ func (opts connectOptions) run(ctx context.Context, in io.Reader, out io.Writer,
 		return err
 	}
 	if binding.DeviceID == "" {
-		bindCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		bindCtx, cancel := context.WithTimeout(ctx, 48*time.Second)
 		binding, err = hostclient.Bind(bindCtx, node.state, link, node.cfg.Node.Name)
 		cancel()
 		if err != nil {

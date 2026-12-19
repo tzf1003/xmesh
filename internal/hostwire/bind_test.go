@@ -1,6 +1,7 @@
 package hostwire
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
@@ -243,5 +244,30 @@ func TestRedeemValidatesReturnedBinding(t *testing.T) {
 	response.Store(nil)
 	if _, err := Redeem(t.Context(), link, local, "agent"); err == nil || redirects.Load() != 0 {
 		t.Fatal("redemption must stop at an HTTP redirect")
+	}
+}
+
+func TestRedemptionErrorsAreClassifiedAndRedacted(t *testing.T) {
+	id := bindingIdentity(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		if r.TLS.ServerName == DeviceSNI {
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_or_expired_link"})
+		}
+	}))
+	defer srv.Close()
+	link := Link{Server: srv.URL, Token: NewToken(), FP: Fingerprint(srv.Certificate())}
+	if _, err := Redeem(t.Context(), link, id, "agent"); !errors.Is(err, ErrLink) {
+		t.Fatalf("expired: %v", err)
+	}
+	link.FP = strings.Repeat("0", 64)
+	if _, err := Redeem(t.Context(), link, id, "agent"); !errors.Is(err, ErrCertificate) {
+		t.Fatalf("wrong key: %v", err)
+	}
+	for _, tc := range []struct{ err, want error }{{context.DeadlineExceeded, ErrTimeout}, {errors.New("private"), ErrNetwork}, {ErrCertificate, ErrCertificate}} {
+		wrapped := fmt.Errorf("confidential: %w", tc.err)
+		if got := connectionError(wrapped); got != tc.want {
+			t.Fatalf("got %v, want %v", got, tc.want)
+		}
 	}
 }

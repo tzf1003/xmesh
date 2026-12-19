@@ -29,6 +29,32 @@ xmesh unbind [--state-dir 目录] [--json]
 请先核对平台地址和证书指纹。自动化调用请通过标准输入传入链接，--yes 表示已经确认。
 平台会话使用本机 agent.authz 对 tag:ingress 的授权。解绑仅移除本机的连接授权。`
 
+var (
+	errBindArgs     = errors.New("绑定参数无效，请运行 xmesh bind --help 查看用法")
+	errBindCanceled = errors.New("已取消绑定")
+	errBindTarget   = errors.New("请使用 --state-dir 指定要操作的节点")
+	errBindDir      = errors.New("请使用 --state-dir 指定节点状态目录")
+)
+
+// main prints the returned error to stderr, even for --json.
+func bindFailure(err error) (code string, safe error) {
+	if err == nil {
+		return "", nil
+	}
+	switch {
+	case errors.Is(err, errBindArgs):
+		return "bind_failed", errBindArgs
+	case errors.Is(err, errBindCanceled):
+		return "bind_failed", errBindCanceled
+	case errors.Is(err, errBindTarget):
+		return "bind_state", errBindTarget
+	case errors.Is(err, errBindDir):
+		return "bind_state", errBindDir
+	default:
+		return hostclient.BindingFailure(err)
+	}
+}
+
 func bindCommand(op string, args []string, in io.Reader, out, prompt io.Writer) error {
 	args, machine := stripFlag(args, "json")
 	b, err := bindAction(op, args, in, prompt)
@@ -36,24 +62,25 @@ func bindCommand(op string, args []string, in io.Reader, out, prompt io.Writer) 
 		fmt.Fprintln(out, bindUsage)
 		return nil
 	}
+	code, safeErr := bindFailure(err)
 	if machine {
-		result := map[string]any{"ok": err == nil}
-		if err == nil {
+		result := map[string]any{"ok": safeErr == nil}
+		if safeErr == nil {
 			result["tenant_id"], result["device_id"] = b.TenantID, b.DeviceID
 		} else {
-			result["error"] = err.Error()
+			result["error"], result["code"] = safeErr.Error(), code
 		}
 		if e := json.NewEncoder(out).Encode(result); e != nil {
 			return errors.New("无法输出绑定结果")
 		}
-	} else if err == nil {
+	} else if safeErr == nil {
 		if op == "unbind" {
 			fmt.Fprintln(out, "已移除本机平台绑定")
 		} else {
 			fmt.Fprintf(out, "设备 %s 已绑定到租户 %s\n", b.DeviceID, b.TenantID)
 		}
 	}
-	return err
+	return safeErr
 }
 
 func bindAction(op string, args []string, in io.Reader, prompt io.Writer) (hostwire.Binding, error) {
@@ -73,17 +100,16 @@ func bindAction(op string, args []string, in io.Reader, prompt io.Writer) (hostw
 			args = append(args[1:], args[0]) // also accept bind URL --state-dir ...
 		}
 	}
-	invalid := errors.New("绑定参数无效，请运行 xmesh bind --help 查看用法")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return empty, flag.ErrHelp
 		}
-		return empty, invalid
+		return empty, errBindArgs
 	}
 	var link hostwire.Link
 	if op == "unbind" || resume {
 		if flags.NArg() != 0 || stdin {
-			return empty, invalid
+			return empty, errBindArgs
 		}
 	} else {
 		var raw string
@@ -97,7 +123,7 @@ func bindAction(op string, args []string, in io.Reader, prompt io.Writer) (hostw
 		case !stdin && flags.NArg() == 1:
 			raw = flags.Arg(0)
 		default:
-			return empty, invalid
+			return empty, errBindArgs
 		}
 		var err error
 		link, err = hostwire.ParseLink(raw)
@@ -119,10 +145,10 @@ func bindAction(op string, args []string, in io.Reader, prompt io.Writer) (hostw
 		switch strings.ToLower(strings.TrimSpace(line)) {
 		case "y", "yes":
 		default:
-			return empty, errors.New("已取消绑定")
+			return empty, errBindCanceled
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 48*time.Second)
 	defer cancel()
 	if op == "unbind" {
 		return hostclient.Unbind(ctx, stateDir)
@@ -139,7 +165,7 @@ func bindTarget(dir, name string) (string, string, error) {
 	if dir == "" && name == "" {
 		endpoints, err := control.Discover()
 		if err != nil || len(endpoints) > 1 {
-			return "", "", errors.New("请使用 --state-dir 指定要操作的节点")
+			return "", "", errBindTarget
 		}
 		if len(endpoints) == 1 {
 			dir = endpoints[0].Dir
@@ -165,7 +191,7 @@ func bindTarget(dir, name string) (string, string, error) {
 		var err error
 		dir, err = app.StateDir(name)
 		if err != nil {
-			return "", "", errors.New("请使用 --state-dir 指定节点状态目录")
+			return "", "", errBindDir
 		}
 	}
 	return dir, name, nil

@@ -661,7 +661,8 @@ func (m *Manager) connect(p *peerLink, plan dialPlan) {
 
 // dialKind tries to open a carrier on one kind of path and reports whether the dial has done its work.
 // A zero budget takes the kind's own: LAN waits for discovery, Tailnet 5 seconds, a direct address 8, and Cloudflare, which
-// works with no inbound address but adds latency, 15.
+// works with no inbound address but adds latency, 15. The hosted relay can
+// need two WSS handshakes, inner TLS and the device handshake.
 func (m *Manager) dialKind(ctx context.Context, p *peerLink, kind device.PathKind, budget time.Duration, plan dialPlan) bool {
 	switch kind {
 	case device.LAN:
@@ -677,7 +678,7 @@ func (m *Manager) dialKind(ctx context.Context, p *peerLink, kind device.PathKin
 			paths = append(paths, *p.relay)
 		}
 		p.mu.Unlock()
-		return m.connectPaths(ctx, p, paths, kind, cmp.Or(budget, 15*time.Second), plan)
+		return m.connectPaths(ctx, p, paths, kind, cmp.Or(budget, 40*time.Second), plan)
 	case device.Cloudflare:
 		return m.connectPaths(ctx, p, m.candidates(p.id), kind, cmp.Or(budget, 15*time.Second), plan)
 	}

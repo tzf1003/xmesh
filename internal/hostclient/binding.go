@@ -28,12 +28,50 @@ const (
 )
 
 var (
-	errState   = errors.New("无法读写设备绑定状态，请检查状态目录和文件权限")
-	errChanged = errors.New("本机绑定已变更，本次操作已取消")
-	errResume  = errors.New("缺少有效的绑定收据，请使用绑定链接重试")
-	errBusy    = errors.New("设备正在绑定，请稍后重试")
-	errPending = errors.New("已有待恢复的绑定收据，请运行 xmesh bind --resume 或先解绑")
+	errState        = errors.New("无法读写设备绑定状态，请检查状态目录和文件权限")
+	errChanged      = errors.New("本机绑定已变更，本次操作已取消")
+	errResume       = errors.New("缺少有效的绑定收据，请使用绑定链接重试")
+	errBusy         = errors.New("设备正在绑定，请稍后重试")
+	errPending      = errors.New("已有待恢复的绑定收据，请运行 xmesh bind --resume 或先解绑")
+	errPublish      = errors.New("绑定收据已保存，请检查状态目录后运行 xmesh bind --resume")
+	errRelayTimeout = errors.New("本地绑定已移除，等待中继断开超时")
+	errRelayState   = errors.New("本地绑定已移除，无法确认中继是否断开，请检查状态目录和文件权限")
 )
+
+// BindingFailure returns a stable code and a local diagnostic for the CLI.
+// Match through wrappers, but never display the wrapper or an unknown cause.
+func BindingFailure(err error) (code string, safe error) {
+	if err == nil {
+		return "", nil
+	}
+	for _, known := range [...]struct {
+		cause error
+		code  string
+	}{
+		{hostwire.ErrTimeout, "bind_timeout"},
+		{hostwire.ErrNetwork, "bind_network"},
+		{hostwire.ErrCertificate, "bind_certificate"},
+		{hostwire.ErrLink, "bind_link"},
+		{hostwire.ErrRejected, "bind_rejected"},
+		{hostwire.ErrProof, "bind_rejected"},
+		{errBusy, "bind_busy"},
+		{errState, "bind_state"},
+		{errResume, "bind_state"},
+		{errPending, "bind_pending"},
+		{errPublish, "bind_pending"},
+		{errChanged, "bind_changed"},
+		{errRelayTimeout, "bind_timeout"},
+		{errRelayState, "bind_state"},
+	} {
+		if errors.Is(err, known.cause) {
+			return known.code, known.cause
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "bind_timeout", errors.New("本机绑定操作超时，请稍后重试")
+	}
+	return "bind_failed", errors.New("绑定操作失败")
+}
 
 // Generation distinguishes even a rapid unbind/rebind to the same tenant.
 type record struct {
@@ -101,13 +139,20 @@ func ensureHostedDir(dir string) error {
 	return nil
 }
 
+func stateFailure(err, fallback error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return fallback
+}
+
 func lockState(ctx context.Context, dir string) (*os.File, error) {
 	if err := ensureHostedDir(dir); err != nil {
 		return nil, errState
 	}
 	lock, err := filelock.Acquire(ctx, filepath.Join(dir, "binding.lock"))
 	if err != nil {
-		return nil, errState
+		return nil, stateFailure(err, errState)
 	}
 	return lock, nil
 }
@@ -121,11 +166,11 @@ func lockBind(ctx context.Context, dir string) (*os.File, error) {
 	try, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
 	op, err := filelock.Acquire(try, filepath.Join(dir, bindLock))
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return nil, errBusy
 	}
 	if err != nil {
-		return nil, errState
+		return nil, stateFailure(err, errState)
 	}
 	return op, nil
 }
@@ -182,7 +227,7 @@ func Bind(ctx context.Context, stateDir string, link hostwire.Link, name string)
 	defer op.Close()
 	id, err := device.LoadIdentity(ctx, stateDir)
 	if err != nil {
-		return empty, errState
+		return empty, stateFailure(err, errState)
 	}
 	pending := record{Generation: rand.Text(), Binding: hostwire.Binding{Server: link.Server, FP: link.FP, DeviceID: id.ID}}
 	if err := prepareReceipt(ctx, dir, pending); err != nil {
@@ -214,7 +259,7 @@ func Bind(ctx context.Context, stateDir string, link hostwire.Link, name string)
 
 func publish(dir string, r record) (hostwire.Binding, error) {
 	if err := atomicfile.Replace(filepath.Join(dir, receiptFile), filepath.Join(dir, bindingFile)); err != nil {
-		return hostwire.Binding{}, errors.New("绑定收据已保存，请检查状态目录后运行 xmesh bind --resume")
+		return hostwire.Binding{}, errPublish
 	}
 	return r.Binding, nil
 }
@@ -237,7 +282,7 @@ func Resume(ctx context.Context, stateDir string) (hostwire.Binding, error) {
 	}
 	id, err := device.LoadIdentity(ctx, stateDir)
 	if err != nil || r.DeviceID != id.ID {
-		return hostwire.Binding{}, errResume
+		return hostwire.Binding{}, stateFailure(err, errResume)
 	}
 	if active {
 		return r.Binding, nil
@@ -263,8 +308,11 @@ func Unbind(ctx context.Context, stateDir string) (hostwire.Binding, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	relay, err := filelock.Acquire(ctx, filepath.Join(dir, runtimeLock))
+	if errors.Is(err, context.DeadlineExceeded) {
+		return hostwire.Binding{}, errRelayTimeout
+	}
 	if err != nil {
-		return hostwire.Binding{}, errors.New("本地绑定已移除，等待中继断开超时")
+		return hostwire.Binding{}, errRelayState
 	}
 	relay.Close()
 	if !r.valid() {

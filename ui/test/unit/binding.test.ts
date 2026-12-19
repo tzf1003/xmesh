@@ -29,7 +29,7 @@ function fixture(overrides: Partial<Deps> = {}) {
     t, clipboard: async () => link, target: async () => target,
     postConnect: async () => assert.fail("direct binding must stay local until CLI confirmation"),
     confirm: async prompt => { prompts.push(prompt); return true; },
-    run: async command => { commands.push(command); return true; },
+    run: async command => { commands.push(command); return { ok: true }; },
     ...overrides,
   });
   return { binding, prompts, commands };
@@ -272,7 +272,7 @@ test("unbind confirms the selected state directory without accessing the clipboa
 
 test("clipboard, control, prompt and CLI failures expose only static messages", async () => {
   const fail = async (): Promise<never> => { throw new Error(link); };
-  for (const overrides of [{ clipboard: fail }, { target: fail }, { confirm: fail }, { run: fail }, { run: async () => false }]) {
+  for (const overrides of [{ clipboard: fail }, { target: fail }, { confirm: fail }, { run: fail }, { run: async () => ({ ok: false as const }) }]) {
     const result = await fixture(overrides).binding.request("paste");
     assert.ok(!result.ok);
     assert.ok([t("binding.unavailable"), t("binding.failed")].includes(result.error.message));
@@ -338,7 +338,7 @@ test("bundled CLI receives exact argv and the complete link on stdin, with bound
   const bin = path.join(resources, "bin", "xmesh");
   const stateDir = path.join(resources, "state with spaces");
   const bind = { op: "bind" as const, stateDir, link };
-  assert.equal(await runBindingCli(bind, resources), false);
+  assert.deepEqual(await runBindingCli(bind, resources), { ok: false });
   fs.mkdirSync(path.dirname(bin));
   const fake = (code: string) => fs.writeFileSync(bin, `#!/usr/bin/env node\n${code}\n`, { mode: 0o700 });
   const digest = createHash("sha256").update(link).digest("hex");
@@ -348,11 +348,45 @@ test("bundled CLI receives exact argv and the complete link on stdin, with bound
     if (JSON.stringify(args) !== JSON.stringify(expected)) process.exit(2);
     if (bind ? require("node:crypto").createHash("sha256").update(input).digest("hex") !== "${digest}" : input.length !== 0) process.exit(3);
     console.log(JSON.stringify(bind ? {ok:true, tenant_id:"tenant", device_id:"device"} : {ok:true}));`);
-  assert.equal(await runBindingCli(bind, resources), true);
-  assert.equal(await runBindingCli({ op: "unbind", stateDir }, resources), true);
+  assert.deepEqual(await runBindingCli(bind, resources), { ok: true });
+  assert.deepEqual(await runBindingCli({ op: "unbind", stateDir }, resources), { ok: true });
   for (const code of ["console.log('{}')", "console.log('not JSON')", "console.log('{\"ok\":true}')", "console.log(' '.repeat(70000))",
     'process.stderr.write(require("node:fs").readFileSync(0)); process.exitCode = 1']) {
     fake(code);
-    assert.equal(await runBindingCli(bind, resources), false);
+    assert.deepEqual(await runBindingCli(bind, resources), { ok: false });
   }
+});
+
+test("nonzero packaged CLI codes map to local bilingual messages and never expose stdout", { skip: process.platform === "win32" }, async context => {
+  const resources = fs.mkdtempSync(path.join(os.tmpdir(), "binding-cli-code-"));
+  context.after(() => fs.rmSync(resources, { recursive: true, force: true }));
+  const bin = path.join(resources, "bin", "xmesh");
+  const bind = { op: "bind" as const, stateDir: target.stateDir, link };
+  fs.mkdirSync(path.dirname(bin));
+  const codes = [
+    ["bind_timeout", "binding.timeout"], ["bind_network", "binding.network"],
+    ["bind_certificate", "binding.certificate"], ["bind_link", "binding.linkExpired"],
+    ["bind_rejected", "binding.rejected"], ["bind_busy", "binding.inProgress"],
+    ["bind_state", "binding.stateFailed"], ["bind_pending", "binding.pending"],
+    ["bind_changed", "binding.stateChanged"],
+  ] as const;
+  for (const [code, messageKey] of codes) {
+    fs.writeFileSync(bin, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:false,code:${JSON.stringify(code)},error:${JSON.stringify(link)}})); process.exitCode=7;\n`, { mode: 0o700 });
+    const direct = await runBindingCli({ op: "bind", stateDir: target.stateDir, link }, resources);
+    assert.deepEqual(direct, { ok: false, messageKey });
+    for (const locale of ["zh", "en"] as const) {
+      const local = translator(locale);
+      const result = await fixture({ t: local, run: command => runBindingCli(command, resources) }).binding.request("paste");
+      assert.deepEqual(result, { ok: false, error: { code: "cli_failed", message: local(messageKey) } });
+      assert.doesNotMatch(JSON.stringify(result), /bind_|xmesh:\/\/|xmb1_/);
+      assert.ok(!JSON.stringify(result).includes(link));
+      assert.doesNotMatch(local(messageKey), /bind_|xmesh:\/\/|xmb1_/);
+    }
+  }
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:false,code:"future_code",error:${JSON.stringify(link)}})); process.exitCode=7;\n`, { mode: 0o700 });
+  assert.deepEqual(await runBindingCli(bind, resources), { ok: false });
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:false,error:${JSON.stringify(link)}})); process.exitCode=7;\n`, { mode: 0o700 });
+  assert.deepEqual(await runBindingCli(bind, resources), { ok: false });
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:false,code:"bind_network",error:${JSON.stringify(link)}}));\n`, { mode: 0o700 });
+  assert.deepEqual(await runBindingCli(bind, resources), { ok: false });
 });

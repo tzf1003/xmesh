@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ConfigResponse } from "../shared/control";
+import type { MessageKey } from "../shared/i18n";
 import { parseInstanceId, type DataResult } from "../shared/ipc";
 import { requestPairing, type ConnectDeps } from "./binding-connect";
 import { parseBindingLink, parseConnectLink } from "./binding-link";
@@ -10,28 +11,55 @@ import type { ShellController } from "./controller";
 import { discoverInstances } from "./discovery";
 
 type Command = { op: "bind"; stateDir: string; link: string } | { op: "unbind"; stateDir: string };
+type CliResult = { ok: true } | { ok: false; messageKey?: MessageKey };
+
+const bindFailures = new Map<string, MessageKey>([
+  ["bind_timeout", "binding.timeout"],
+  ["bind_network", "binding.network"],
+  ["bind_certificate", "binding.certificate"],
+  ["bind_link", "binding.linkExpired"],
+  ["bind_rejected", "binding.rejected"],
+  ["bind_busy", "binding.inProgress"],
+  ["bind_state", "binding.stateFailed"],
+  ["bind_pending", "binding.pending"],
+  ["bind_changed", "binding.stateChanged"],
+]);
+
+function bindingFailureKey(value: unknown): MessageKey | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value) ||
+      (value as { ok?: unknown }).ok !== false || typeof (value as { code?: unknown }).code !== "string") return;
+  return bindFailures.get((value as { code: string }).code);
+}
 
 /** Only the installed binary may receive a link. Discard all subprocess diagnostics and raw JSON. */
-export async function runBindingCli(command: Command, resources = process.resourcesPath): Promise<boolean> {
+export async function runBindingCli(command: Command, resources = process.resourcesPath): Promise<CliResult> {
+  const failed = { ok: false } as const;
   const bin = bundledXmesh(resources);
-  if (!bin || !path.isAbsolute(bin) || !path.isAbsolute(command.stateDir)) return false;
+  if (!bin || !path.isAbsolute(bin) || !path.isAbsolute(command.stateDir)) return failed;
   const args = [command.op, "--state-dir", command.stateDir];
   if (command.op === "bind") args.push("--stdin", "--yes");
   args.push("--json");
-  return new Promise<boolean>(resolve => {
+  return new Promise<CliResult>(resolve => {
     let inputFailed = false;
     const child = execFile(bin, args, { windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024, encoding: "utf8" }, (error, stdout) => {
-      if (error || inputFailed) return resolve(false);
+      if (inputFailed) return resolve(failed);
+      // Only a normal nonzero exit can report a reason. Discard partial output from interrupted processes.
+      if (error && (error.killed || error.signal || typeof error.code !== "number" || error.code <= 0)) return resolve(failed);
       try {
-        const result = JSON.parse(stdout);
-        resolve(result?.ok === true && (command.op === "unbind" ||
-          [result.tenant_id, result.device_id].every(id => typeof id === "string" && id.trim() !== "")));
-      } catch { resolve(false); }
+        const result = JSON.parse(stdout) as { ok?: unknown; code?: unknown; tenant_id?: unknown; device_id?: unknown };
+        if (error) {
+          const messageKey = bindingFailureKey(result);
+          return resolve(messageKey ? { ok: false, messageKey } : failed);
+        }
+        const ok = result?.ok === true && (command.op === "unbind" ||
+          [result.tenant_id, result.device_id].every(id => typeof id === "string" && id.trim() !== ""));
+        resolve({ ok });
+      } catch { resolve(failed); }
     });
     // Keep the operation busy until the child exits, including when the input pipe closes early.
     child.stdin?.on("error", () => { inputFailed = true; });
     child.stdin?.end(command.op === "bind" ? command.link : undefined);
-  }).catch(() => false);
+  }).catch(() => failed);
 }
 
 interface BindingTarget {
@@ -96,7 +124,7 @@ export async function waitForBindingNode(controller: ShellController, timeoutMs 
 interface BindingDeps extends ConnectDeps {
   target(bind: boolean): Promise<BindingTarget | undefined>;
   clipboard(): Promise<string>;
-  run(command: Command): Promise<boolean>;
+  run(command: Command): Promise<CliResult>;
 }
 
 /** One review at a time. A later activation cannot replace the link under a pending confirmation. */
@@ -139,8 +167,8 @@ export class DesktopBinding {
         confirmLabel: t(bind ? "binding.confirm" : "binding.unbind"), cancelLabel: t("dialog.cancel") });
       if (!accepted) return { ok: true, data: null };
       if (!isDeepStrictEqual(target, await this.deps.target(bind))) return failure("changed", t("binding.changed"));
-      const ok = await this.deps.run(link ? { op: "bind", stateDir: target.stateDir, link } : { op: "unbind", stateDir: target.stateDir });
-      if (!ok) return failure("cli_failed", t(bind ? "binding.failed" : "binding.unbindFailed"));
+      const result = await this.deps.run(link ? { op: "bind", stateDir: target.stateDir, link } : { op: "unbind", stateDir: target.stateDir });
+      if (!result.ok) return failure("cli_failed", t(result.messageKey ?? (bind ? "binding.failed" : "binding.unbindFailed")));
       return { ok: true, data: t(bind ? "binding.bound" : "binding.unbound", { node: target.node }) };
     } catch {
       return failure("unavailable", t("binding.unavailable"));

@@ -248,7 +248,7 @@ async function start(): Promise<void> {
     },
     run: TEST_MODE ? async command => {
       calls.push({ op: command.op, arg: command.stateDir });
-      return !answers.cliFails;
+      return { ok: !answers.cliFails };
     } : runBindingCli,
   });
   const serviceIdentity = (target: KernelTarget): string => target.serviceNode ?? target.instance?.manifest.node ?? kernelConfigNode(target);

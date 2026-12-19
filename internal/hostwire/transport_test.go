@@ -108,3 +108,73 @@ func TestDeviceUpgradeUnavailableKeepsOriginalRequest(t *testing.T) {
 		t.Fatal("direct delivery count")
 	}
 }
+
+func TestDeviceHandshakeRetryStopsBeforeRedemption(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		drop            string
+		attempts, posts int32
+		success         bool
+	}{
+		{"edge temporarily unavailable", "upgrade", 2, 1, true},
+		{"upgrade closed before inner TLS", "handshake", 2, 1, true},
+		{"upgrade unavailable twice", "both", 2, 0, false},
+		{"response lost after POST", "response", 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, edge := bindingIdentity(t), bindingIdentity(t)
+			var attempts, posts atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != DevicePath || r.Method != http.MethodGet {
+					t.Error("unexpected direct request")
+					w.WriteHeader(400)
+					return
+				}
+				n := attempts.Add(1)
+				if tc.drop == "both" || (tc.drop == "upgrade" && n == 1) {
+					w.WriteHeader(502)
+					return
+				}
+				ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{DeviceProtocol}})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer ws.CloseNow()
+				if tc.drop == "handshake" && n == 1 {
+					return
+				}
+				raw := websocket.NetConn(r.Context(), ws, websocket.MessageBinary)
+				secure := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{*edge.TLSCertificate()}, ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13})
+				req, err := http.ReadRequest(bufio.NewReader(secure))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				data, err := io.ReadAll(req.Body)
+				req.Body.Close()
+				if err != nil || req.Method != "POST" || string(data) != "once" {
+					t.Error("bad retry body")
+					return
+				}
+				posts.Add(1)
+				if tc.drop != "response" {
+					io.WriteString(secure, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+				}
+			}))
+			defer srv.Close()
+			link := Link{Server: srv.URL, FP: Fingerprint(edge.TLSCertificate().Leaf)}
+			tr := link.Transport(id)
+			tr.wrapped = link.through(srv.Client(), id)
+			defer tr.CloseIdleConnections()
+			req, _ := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/v1/bootstrap/redeem", strings.NewReader("once"))
+			res, err := tr.RoundTrip(req)
+			if res != nil {
+				res.Body.Close()
+			}
+			if (err == nil) != tc.success || (err == nil && res.StatusCode != 204) || attempts.Load() != tc.attempts || posts.Load() != tc.posts {
+				t.Fatalf("attempts %d, posts %d, error %v", attempts.Load(), posts.Load(), err)
+			}
+		})
+	}
+}
