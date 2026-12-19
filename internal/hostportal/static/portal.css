@@ -195,6 +195,7 @@ progress::-webkit-progress-bar { background: #edf2f6; }
 progress::-webkit-progress-value { border-radius: 10px; background: var(--bar); }
 progress::-moz-progress-bar { border-radius: 10px; background: var(--bar); }
 .traffic { display: grid; grid-template-columns: 1fr 1fr; padding-block: 18px; margin: 24px 0 20px; border-block: 1px solid var(--line); }
+#traffic-hint { grid-column: 1/-1; margin: 0 0 12px; color: var(--text); }
 .traffic div { font-size: 13px; color: var(--muted); }
 .traffic div + div { padding-left: 22px; border-left: 1px solid var(--line); }
 .traffic .icon { width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; }

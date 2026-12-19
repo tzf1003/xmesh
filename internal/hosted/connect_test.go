@@ -349,7 +349,7 @@ func TestConnectSharesBootstrapLimitsAndRetriesFailedIssue(t *testing.T) {
 		if err := p.reg.redeem(owner.TenantID, hash, doc, limit); err != nil {
 			t.Fatal(err)
 		}
-		if len(p.reg.list(owner.TenantID)) == limit {
+		if len(p.reg.list(owner.TenantID)) == int(limit) {
 			break
 		}
 	}

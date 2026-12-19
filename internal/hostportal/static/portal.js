@@ -120,18 +120,29 @@ function setSignup(enabled) {
   notice('auth-error');
 }
 
-function signOut(reason) {
-  account = selectedID = null;
-  knownDevices.clear();
+function resetOverview({ keepData = false } = {}) {
   clearTimeout(pairingPoll);
-  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  $('binding').close();
+  $('connect').close();
   clearBinding();
+  for (const id of ['add', 'first-device', 'renew', 'launch', 'approve-code', 'checkout', 'portal']) $(id).disabled = true;
+  if (keepData) return;
+  selectedID = null;
+  knownDevices.clear();
+  $('revoke').close();
+  $('oauth').close();
   $('devices').replaceChildren();
   $('overview').hidden = true;
-  $('add').disabled = $('launch').disabled = true;
   for (const id of ['device-stats', 'plan', 'period', 'device-count', 'request-count', 'rx', 'tx']) $(id).textContent = '';
   for (const bar of document.querySelectorAll('progress')) bar.removeAttribute('value');
-  for (const id of ['mcp-url', 'account-email', 'avatar', 'updated', 'revoke-name', 'revoke-id', 'toast', 'console-error', 'billing-error']) notice(id);
+  for (const id of ['mcp-url', 'updated', 'revoke-name', 'revoke-id', 'toast', 'console-error', 'billing-error']) notice(id);
+}
+
+function signOut(reason) {
+  account = null;
+  resetOverview();
+  notice('account-email');
+  notice('avatar');
   $('credentials').reset();
   setSignup(false);
   notice('auth-error', reason);
@@ -143,7 +154,7 @@ function signOut(reason) {
 // a successful revocation or the next account's state.
 let busy = false;
 async function perform(button, errorTarget, operation) {
-  if (busy) return;
+  if (busy || button.disabled) return;
   busy = true;
   notice(errorTarget);
   button.setAttribute('aria-busy', 'true');
@@ -266,12 +277,29 @@ function bytes(value) {
   return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ${units[i]}`;
 }
 
-function meter(type, value, max) {
-  $(`${type}-count`).textContent = `${count.format(value)} / ${count.format(max)}`;
+function validUsage(usage) {
+  if (!usage || !text(usage.period) || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(usage.period) ||
+      typeof usage.checkout_enabled !== 'boolean' || typeof usage.portal_enabled !== 'boolean' ||
+      ![usage.requests, usage.rx_bytes, usage.tx_bytes].every(n => Number.isInteger(n) && n >= 0)) return false;
+  if (usage.plan === 'unlimited') {
+    return usage.device_limit === -1 && usage.request_limit === -1 && usage.checkout_enabled === false;
+  }
+  return (usage.plan === 'free' || usage.plan === 'pro') &&
+    [usage.device_limit, usage.request_limit].every(n => Number.isInteger(n) && n > 0);
+}
+
+function meter(type, value, max, unlimited) {
+  $(`${type}-count`).textContent = `${count.format(value)} / ${unlimited ? '不限额' : count.format(max)}`;
   const bar = $(`${type}-meter`);
-  bar.max = Math.max(1, max);
+  bar.hidden = unlimited;
+  bar.classList.toggle('full', !unlimited && value >= max);
+  if (unlimited) {
+    bar.removeAttribute('max');
+    bar.removeAttribute('value');
+    return;
+  }
+  bar.max = max;
   bar.value = Math.min(value, max);
-  bar.classList.toggle('full', value >= max);
 }
 
 function render(data) {
@@ -281,11 +309,10 @@ function render(data) {
     return;
   }
   const { usage, devices } = data;
-  const validUsage = usage && text(usage.plan) && text(usage.period) &&
-    ['requests', 'device_limit', 'request_limit', 'rx_bytes', 'tx_bytes'].every(k => Number.isFinite(usage[k]) && usage[k] >= 0);
-  if (!validUsage || !Array.isArray(devices) || devices.some(d => !d || !text(d.device_id) || typeof d.online !== 'boolean')) {
-    throw new APIError('设备或用量数据不完整，请稍后刷新。');
+  if (!validUsage(usage) || !Array.isArray(devices) || devices.some(d => !d || !text(d.device_id) || typeof d.online !== 'boolean')) {
+    throw new APIError('设备或用量数据无效。');
   }
+  const unlimited = usage.plan === 'unlimited';
   knownDevices = new Set(devices.map(d => d.device_id));
   const rows = devices.map(deviceRow);
   const online = devices.filter(d => d.online).length;
@@ -294,22 +321,25 @@ function render(data) {
   $('device-stats').textContent = `${online} 台在线 · 共 ${devices.length} 台`;
   $('plan').textContent = usage.plan;
   $('period').textContent = usage.period;
-  meter('device', devices.length, usage.device_limit);
-  meter('request', usage.requests, usage.request_limit);
+  meter('device', devices.length, usage.device_limit, unlimited);
+  meter('request', usage.requests, usage.request_limit, unlimited);
+  $('traffic-hint').hidden = !unlimited;
   $('rx').textContent = bytes(usage.rx_bytes);
   $('tx').textContent = bytes(usage.tx_bytes);
-  $('checkout').disabled = usage.checkout_enabled !== true;
-  $('portal').disabled = usage.portal_enabled !== true;
-  $('billing-hint').hidden = !$('checkout').disabled || !$('portal').disabled;
+  $('checkout').hidden = unlimited;
+  $('checkout').disabled = !usage.checkout_enabled;
+  $('portal').disabled = !usage.portal_enabled;
+  $('portal').hidden = unlimited && !usage.portal_enabled;
+  $('billing-hint').hidden = unlimited || usage.checkout_enabled || usage.portal_enabled;
   notice('billing-error');
   const validMCP = data.mcp_url === `${location.origin}/t/${account.tenant_id}/mcp`;
   notice('mcp-url', validMCP ? data.mcp_url : '专属地址暂不可用，请检查服务配置。');
   $('copy-mcp').disabled = !validMCP;
-  const full = devices.length >= usage.device_limit;
-  $('launch').disabled = false;
+  const full = !unlimited && devices.length >= usage.device_limit;
+  $('launch').disabled = $('approve-code').disabled = false;
   $('connect-full').hidden = !full;
   $('approve-form').hidden = $('connect-guide').hidden = full;
-  $('add').disabled = $('first-device').disabled = full;
+  $('add').disabled = $('first-device').disabled = $('renew').disabled = full;
   $('limit-hint').hidden = !full;
   $('add').title = full ? '已达设备上限，请撤销闲置设备或升级套餐' : '';
   $('overview').hidden = false;
@@ -322,10 +352,14 @@ async function refresh() {
   $('refresh').setAttribute('aria-busy', 'true');
   notice('console-error');
   if ($('overview').hidden) notice('updated', '正在读取设备状态…');
+  let data;
   try {
-    return render(await api('overview'));
+    data = await api('overview');
+    return render(data);
   } catch (error) {
     if (error.status === 401) return signOut('登录已过期，请重新登录。');
+    // A failed fetch can leave the previous figures visible, never its permissions.
+    resetOverview({ keepData: !data });
     const empty = $('overview').hidden;
     if (empty) notice('updated', '加载失败');
     notice('console-error', `${message(error)}${empty ? '' : ' 当前显示上次更新的数据。'} 请点击「刷新状态」重试。`);

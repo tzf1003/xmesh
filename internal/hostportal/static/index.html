@@ -107,9 +107,10 @@
             <label for="device-meter">设备数 <strong id="device-count"></strong></label>
             <progress id="device-meter"></progress>
             <p id="limit-hint" hidden>设备数已达上限，撤销闲置设备或升级套餐后可继续添加。</p>
-            <label for="request-meter">MCP 请求 <strong id="request-count"></strong></label>
+            <label for="request-meter">MCP 月请求数 <strong id="request-count"></strong></label>
             <progress id="request-meter"></progress>
             <div class="traffic">
+              <p id="traffic-hint" hidden>流量不限额</p>
               <div><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#down"/></svg>接收流量<strong id="rx"></strong></div>
               <div><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#up"/></svg>发送流量<strong id="tx"></strong></div>
             </div>

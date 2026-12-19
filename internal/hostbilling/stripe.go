@@ -169,7 +169,7 @@ func hostedURL(raw, host string) bool {
 
 func (s *Store) checkout(ctx context.Context, a *account, email string) (string, error) {
 	c := s.stripe
-	if a.Subscription != "" {
+	if a.Subscription != "" || s.unlimited[a.Tenant] {
 		return "", errConflict
 	}
 	if a.Customer == "" {

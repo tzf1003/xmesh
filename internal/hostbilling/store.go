@@ -17,23 +17,43 @@ import (
 
 	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/filelock"
+	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/privdir"
 )
 
 // ErrQuotaExceeded is returned before dispatch when the monthly budget is spent.
 var ErrQuotaExceeded = errors.New("monthly request quota exceeded")
 
+// Unlimited is the explicit wire value for an uncapped quota. A zero limit
+// still denies admission, including when the usage snapshot is unavailable.
+const Unlimited = -1
+
+type DeviceLimit int
+
+// Allows checks the zero-based position of an existing or prospective device.
+func (l DeviceLimit) Allows(index int) bool {
+	return index >= 0 && (l == Unlimited || index < int(l))
+}
+
+// Eligible returns the size of the oldest eligible prefix of the registry.
+func (l DeviceLimit) Eligible(count int) int {
+	if l == Unlimited {
+		return count
+	}
+	return min(count, max(0, int(l)))
+}
+
 // Usage exposes only the current UTC month's counters and effective limits.
 type Usage struct {
-	Plan            string `json:"plan"`
-	Period          string `json:"period"`
-	DeviceLimit     int    `json:"device_limit"`
-	RequestLimit    int64  `json:"request_limit"`
-	Requests        int64  `json:"requests"`
-	RxBytes         int64  `json:"rx_bytes"`
-	TxBytes         int64  `json:"tx_bytes"`
-	CheckoutEnabled bool   `json:"checkout_enabled"`
-	PortalEnabled   bool   `json:"portal_enabled"`
+	Plan            string      `json:"plan"`
+	Period          string      `json:"period"`
+	DeviceLimit     DeviceLimit `json:"device_limit"`
+	RequestLimit    int64       `json:"request_limit"`
+	Requests        int64       `json:"requests"`
+	RxBytes         int64       `json:"rx_bytes"`
+	TxBytes         int64       `json:"tx_bytes"`
+	CheckoutEnabled bool        `json:"checkout_enabled"`
+	PortalEnabled   bool        `json:"portal_enabled"`
 }
 
 type counters struct {
@@ -45,9 +65,10 @@ type counters struct {
 
 // Store shares persistent metering and payment state across local processes.
 type Store struct {
-	dir    string
-	stripe *stripeClient
-	now    func() time.Time
+	dir       string
+	stripe    *stripeClient
+	unlimited map[string]bool
+	now       func() time.Time
 	// Serialize local contenders before taking the inter-process file lock.
 	meters [256]sync.Mutex
 }
@@ -61,11 +82,39 @@ func Open(dir, issuer string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlimited, err := unlimitedTenants(os.Getenv("XMESH_UNLIMITED_TENANTS_FILE"))
+	if err != nil {
+		return nil, err
+	}
 	path := filepath.Join(dir, "hostbilling")
 	if err := privdir.Ensure(path); err != nil {
 		return nil, err
 	}
-	return &Store{dir: path, stripe: stripe, now: time.Now}, nil
+	return &Store{dir: path, stripe: stripe, unlimited: unlimited, now: time.Now}, nil
+}
+
+// Operators provision exact tenant IDs at startup. Match by the same digest as
+// the meter so account names and changing subscriptions never select a grant.
+func unlimitedTenants(path string) (map[string]bool, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read XMESH_UNLIMITED_TENANTS_FILE")
+	}
+	grants := make(map[string]bool)
+	for line := range strings.Lines(string(raw)) {
+		id := strings.TrimSpace(line)
+		if id == "" {
+			continue
+		}
+		if !hostwire.ValidTenant(id) {
+			return nil, errors.New("invalid tenant ID in XMESH_UNLIMITED_TENANTS_FILE")
+		}
+		grants[tenantKey(id)] = true
+	}
+	return grants, nil
 }
 
 // Tenant IDs are opaque. Only their fixed-length digests enter paths and Stripe.
@@ -106,6 +155,10 @@ func (s *Store) usage(key string, c counters, now time.Time) (Usage, error) {
 			u.Plan, u.DeviceLimit, u.RequestLimit = "pro", 20, 1_000_000
 		}
 	}
+	if s.unlimited[key] {
+		u.Plan, u.DeviceLimit, u.RequestLimit = "unlimited", Unlimited, Unlimited
+		u.CheckoutEnabled = false
+	}
 	return u, nil
 }
 
@@ -131,8 +184,11 @@ func (s *Store) Admit(tenantID string) error {
 		if err != nil {
 			return err
 		}
-		if c.Requests >= u.RequestLimit {
+		if u.RequestLimit != Unlimited && c.Requests >= u.RequestLimit {
 			return ErrQuotaExceeded
+		}
+		if c.Requests == math.MaxInt64 {
+			return errors.New("request counter overflow")
 		}
 		c.Requests++
 		return nil

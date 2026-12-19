@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/device"
+	"github.com/tzf1003/xmesh/internal/hostbilling"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 )
 
@@ -53,7 +54,7 @@ func issueInvite(t *testing.T, r *registry, tenantID string) string {
 
 // Release all callers together. Each uses a separate key, so an idempotent
 // receipt for the winner cannot mask a second successful enrollment.
-func concurrentRedeems(t *testing.T, r *registry, hashes []string, limit int, rejected error) (accepted, refused []int) {
+func concurrentRedeems(t *testing.T, r *registry, hashes []string, limit hostbilling.DeviceLimit, rejected error) (accepted, refused []int) {
 	t.Helper()
 	start := make(chan struct{})
 	results := make([]error, len(hashes))
@@ -88,7 +89,7 @@ func TestRegistryConcurrentSingleUse(t *testing.T) {
 	for i := range hashes {
 		hashes[i] = hash
 	}
-	winners, _ := concurrentRedeems(t, r, hashes, len(hashes), errInvalid)
+	winners, _ := concurrentRedeems(t, r, hashes, hostbilling.DeviceLimit(len(hashes)), errInvalid)
 	if len(winners) != 1 {
 		t.Fatalf("one invite admitted %d distinct devices", len(winners))
 	}

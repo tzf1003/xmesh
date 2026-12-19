@@ -60,7 +60,7 @@ func (v *view) refresh(ctx context.Context, up *mcp.ServerSession) {
 	v.refreshMu.Lock()
 	devices := v.tenant.devices()
 	limit := v.tenant.billing.Snapshot(v.tenant.id).DeviceLimit
-	pending, retired := v.schedule(devices[:min(len(devices), limit)], up)
+	pending, retired := v.schedule(devices[:limit.Eligible(len(devices))], up)
 	v.refreshMu.Unlock()
 	for _, b := range retired {
 		_ = b.Close()

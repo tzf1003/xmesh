@@ -406,7 +406,7 @@ type bootstrapInvite struct {
 func (p *Platform) issueBootstrap(t *tenant, pairing *connectSession) (bootstrapInvite, error) {
 	t.enrollment.Lock()
 	defer t.enrollment.Unlock()
-	if len(p.reg.list(t.id)) >= p.usage.Snapshot(t.id).DeviceLimit {
+	if !p.usage.Snapshot(t.id).DeviceLimit.Allows(len(p.reg.list(t.id))) {
 		return bootstrapInvite{}, errLimit
 	}
 	// Tenant initialization, enrollment and quota lookup can outlive the code.

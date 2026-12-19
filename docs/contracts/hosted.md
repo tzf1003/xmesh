@@ -76,7 +76,26 @@
 1. 概览的 `mcp_url` 为 `O/t/<tenant>/mcp`。平台按路径选择已存在的租户，未知租户返回 `404 unknown_tenant`。每个租户使用独立 OAuth 服务、MCP HTTP 会话空间、设备目录和中继管理器。登录时必须再次核对邮箱所属租户。
 2. MCP 会话空闲超时 15 分钟。SDK 身份绑定租户、`client_id`、授权族和排序后的有效 scope。刷新保留授权族，收窄 scope 后须重新建立会话。工具目录按授权过滤，调用时复核设备 ID、信任代际、登记、scope、参数和准入。显示别名只用于展示和匹配工具权限，目标连接始终按本租户的设备 ID 选择。
 3. `devices` 只含本租户已登记且有对应信任的设备。`name` 为租户内别名，`online` 包含 `online` 与 `unstable`，`bound_at` 为登记时间。在线时 `last_seen` 为当前时间，离线时使用进程最近观察值，未知为 `null`。
-4. `usage.period` 按 UTC 月 `YYYY-MM`。free 默认 2 台设备、每月 10000 次请求，pro 为 20 台、1000000 次。`tools/call` 先按租户扣请求预算，准入失败返回工具错误 `quota_unavailable`。`rx_bytes` 和 `tx_bytes` 累计参数与结果的字节数，`checkout_enabled`、`portal_enabled` 表示相应操作是否可用。读取计量失败时可能返回全零用量结构，禁止将零上限解释成无限制。
+4. `tools/call` 分发前按租户检查配额，准入失败返回工具错误 `quota_unavailable`。每次准入成功后 `requests` 加一，包括随后返回工具错误的调用。`rx_bytes` 和 `tx_bytes` 分别累计参数与结果的字节数。流量只计量，不设月流量上限。三项计数均为非负整数。
 5. 平台可在绑定、中继、工具调用进行额外准入。计量事件仅含租户、设备、追踪 ID、工具组、长度、耗时和失败标志等元数据。设备侧继续执行 `agent.authz`、路径、命令、沙箱与配额规则，见 [CTR-AUTHZ-01](oauth-authz.md#ctr-authz-01)。
+
+### 套餐与用量
+
+`GET /v1/overview` 的 `usage` 返回当前生效的套餐。`period` 为 UTC 自然月 `YYYY-MM`，`checkout_enabled` 和 `portal_enabled` 分别表示能否发起结账和打开 Stripe 客户门户。
+
+| `plan` | `device_limit` | `request_limit` | 含义 |
+| --- | ---: | ---: | --- |
+| `free` | 2 | 10000 | 默认基础套餐 |
+| `pro` | 20 | 1000000 | 订阅生效时的基础套餐 |
+| [`unlimited`](schemas/examples/hosted-overview-unlimited.json) | -1 | -1 | 设备数和月请求数不限，`checkout_enabled=false` |
+| `""` | 0 | 0 | 计量读取失败，`period` 为空串，三项计数为零，两个支付开关均为 `false` |
+
+只有 `unlimited` 可以使用 `-1`，且两项上限必须同时为 `-1`。基础套餐的两项上限均为正整数。读取计量失败时，平台拒绝新增设备和工具调用。
+
+`xmesh-server` 启动时可通过 `XMESH_UNLIMITED_TENANTS_FILE` 指定服务端私有的只读文本文件。每行去除首尾空白，跳过空行，其余每行必须是一个符合 `hostwire.ValidTenant` 的完整租户 ID（`^t-[a-f0-9]{12,64}$`）。文件读取失败或任一 ID 非法时启动失败。未设置变量、文件为空或只含空白行时，所有租户使用基础套餐。
+
+平台仅对完整 ID 精确匹配的租户应用 `unlimited`。单次请求和传输大小限制、速率保护、OAuth scope 及[每租户最多 16 个待使用绑定链接](bootstrap.md#ctr-boot-01)仍生效。匹配期间禁止新建 Checkout 会话。`portal_enabled` 仍由 Stripe 是否启用和租户是否已绑定客户决定。已有订阅按原约定续费，不自动取消。
+
+文件或环境变量变更在重启后生效。移除匹配后按届时的订阅状态恢复 `free` 或 `pro`，保留当月用量和全部设备登记。若已达到恢复后的月请求上限，平台拒绝后续工具调用。设备超额时优先允许最早登记的设备。
 
 [托管 Schema](schemas/hosted.schema.json) 覆盖账号、概览、OAuth 发现元数据、撤销和通用成功响应。租户与 URL 一致性、会话有效性和用量归属由运行时验证。实现入口见 [main.go](../../cmd/xmesh-server/main.go)、[server.go](../../internal/hosted/server.go)、[edge.go](../../internal/hosted/edge.go) 与 [http.go](../../internal/hostaccount/http.go)。

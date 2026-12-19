@@ -19,6 +19,10 @@ const usage = {
   plan: 'pro', device_limit: 3, request_limit: 9000, requests: 1200,
   rx_bytes: 2048, tx_bytes: 1024 ** 2, period: '2026-01', checkout_enabled: true, portal_enabled: false,
 };
+const unlimited = {
+  ...usage, plan: 'unlimited', device_limit: -1, request_limit: -1, requests: 1_000_001,
+  checkout_enabled: false, portal_enabled: true,
+};
 const overview = { ...identity, mcp_url: mcp, devices: [device], usage };
 const anonymous = { status: 401, json: { error: 'unauthenticated' } };
 const fields = `token=xmb1_${randomBytes(32).toString('base64url')}&fp=${'a'.repeat(64)}`;
@@ -229,6 +233,174 @@ test('billing follows returned HTTPS destinations and respects updated limits', 
   await page.waitForURL(`${payment}/portal`);
 });
 
+test('unlimited keeps usage, binding, pairing and subscription management available beyond Pro limits', async t => {
+  const snapshot = length => ({ json: {
+    ...overview, usage: unlimited, devices: Array.from({ length }, (_, i) => ({
+      ...device, name: `设备 ${i + 1}`, device_id: `dev-${(i + 1).toString(16).padStart(64, '0')}`,
+    })),
+  } });
+  const { page, calls, routes } = await fixture(t, {
+    overview: snapshot(21),
+    bootstrap: { status: 201, json: { url: deepLink, expires_at: new Date(Date.now() + 60000).toISOString() } },
+    'connect/approve': { json: { ok: true } },
+    'billing/portal': { json: { url: `${payment}/portal` } },
+  });
+  await page.goto(origin);
+  await expect(page.locator('#plan')).toHaveText('unlimited');
+  await expect(page.locator('#period')).toHaveText(unlimited.period);
+  await expect(page.locator('#devices li')).toHaveCount(21);
+  await expect(page.locator('#device-count')).toHaveText('21 / 不限额');
+  await expect(page.locator('#request-count')).toHaveText('1,000,001 / 不限额');
+  await expect(page.locator('#traffic-hint')).toBeVisible();
+  await expect(page.locator('#traffic-hint')).toHaveText('流量不限额');
+  await expect(page.locator('#rx')).toHaveText('2 KiB');
+  await expect(page.locator('#tx')).toHaveText('1 MiB');
+  await expect(page.locator('progress:visible')).toHaveCount(0);
+  await expect(page.locator('#limit-hint')).toBeHidden();
+  await expect(page.locator('#checkout')).toBeHidden();
+  await expect(page.locator('#checkout')).toBeDisabled();
+  await expect(page.locator('#billing-hint')).toBeHidden();
+  await checkWidths(page);
+
+  await page.click('#add');
+  await expect(page.locator('#binding')).toBeVisible();
+  await expect(page.locator('#copy-bind')).toBeEnabled();
+  routes.overview = snapshot(22);
+  await page.click('#check-bind');
+  await expect(page.locator('#device-count')).toHaveText('22 / 不限额');
+  await page.click('#launch');
+  await expect(page.locator('#connect-full')).toBeHidden();
+  await expect(page.locator('#connect-guide')).toBeVisible();
+  await page.fill('#device-code', 'ABCDE-FGHJK');
+  await page.click('#approve-code');
+  await expect(page.locator('#launch-done')).toBeVisible();
+  routes.overview = snapshot(23);
+  await page.click('#launch-refresh');
+  await expect(page.locator('#device-count')).toHaveText('23 / 不限额');
+  await page.click('#portal');
+  await page.waitForURL(`${payment}/portal`);
+  assert.ok(calls.includes('bootstrap') && calls.includes('connect/approve') && calls.includes('billing/portal'));
+});
+
+test('refresh switches between full, unlimited and ordinary plans in the same console', async t => {
+  const full = { ...usage, plan: 'free', device_limit: 1, request_limit: 1000 };
+  const { page, routes } = await fixture(t, { overview: { json: { ...overview, usage: full } } });
+  await page.goto(origin);
+  await expect(page.locator('progress.full')).toHaveCount(2);
+  await expect(page.locator('#limit-hint')).toBeVisible();
+  routes.overview = { json: { ...overview, usage: { ...unlimited, portal_enabled: false } } };
+  await page.click('#refresh');
+  await expect(page.locator('#device-count')).toHaveText('1 / 不限额');
+  await expect(page.locator('progress.full, progress[value], progress[max], progress:visible')).toHaveCount(0);
+  await expect(page.locator('#limit-hint')).toBeHidden();
+  await expect(page.locator('#add')).toBeEnabled();
+  await expect(page.locator('#add')).toHaveAttribute('title', '');
+  await expect(page.locator('.billing button:visible, #billing-hint:visible')).toHaveCount(0);
+  await page.click('#launch');
+  await expect(page.locator('#approve-form')).toBeVisible();
+  await expect(page.locator('#connect-full')).toBeHidden();
+  await page.click('#connect .close');
+
+  routes.overview = { json: { ...overview, usage: full } };
+  await page.click('#refresh');
+  await expect(page.locator('#plan')).toHaveText('free');
+  await expect(page.locator('#device-count')).toHaveText('1 / 1');
+  await expect(page.locator('#request-count')).toHaveText('1,200 / 1,000');
+  await expect(page.locator('progress.full:visible')).toHaveCount(2);
+  await expect(page.locator('#request-meter')).toHaveAttribute('value', '1000');
+  await expect(page.locator('#traffic-hint')).toBeHidden();
+  await expect(page.locator('#limit-hint')).toBeVisible();
+  await expect(page.locator('#add')).toBeDisabled();
+  await expect(page.locator('#checkout')).toBeVisible();
+  await expect(page.locator('#checkout')).toBeEnabled();
+  await expect(page.locator('#portal')).toBeVisible();
+  await expect(page.locator('#portal')).toBeDisabled();
+  await page.click('#launch');
+  await expect(page.locator('#connect-full')).toBeVisible();
+  await expect(page.locator('#approve-form')).toBeHidden();
+  await page.click('#connect .close');
+
+  routes.overview = { json: overview };
+  await page.click('#refresh');
+  await expect(page.locator('#device-meter')).toHaveAttribute('max', '3');
+  await expect(page.locator('#request-meter')).toHaveAttribute('value', '1200');
+  await expect(page.locator('progress.full')).toHaveCount(0);
+  await expect(page.locator('#add')).toBeEnabled();
+});
+
+test('overview rejects inconsistent plans, limits, counters and billing flags', async t => {
+  const { page, routes } = await fixture(t);
+  for (const invalid of [
+    { ...unlimited, device_limit: 20, request_limit: 1_000_000 },
+    { ...unlimited, device_limit: 20 }, { ...unlimited, request_limit: 1_000_000 },
+    { ...unlimited, device_limit: 0, request_limit: 0 }, { ...unlimited, device_limit: '-1' },
+    { ...unlimited, request_limit: -2 }, { ...unlimited, plan: 'pro' }, { ...unlimited, plan: 'free' },
+    { ...unlimited, checkout_enabled: true }, { ...unlimited, checkout_enabled: 'false' },
+    { ...unlimited, checkout_enabled: undefined }, { ...unlimited, portal_enabled: 1 },
+    { ...unlimited, requests: -1 }, { ...unlimited, rx_bytes: -1 }, { ...unlimited, tx_bytes: -1 },
+    { ...usage, plan: 'unknown' }, { ...usage, period: '2026-13' }, { ...usage, checkout_enabled: null },
+    ...['free', 'pro'].flatMap(plan => ['device_limit', 'request_limit'].flatMap(key =>
+      [-1, 0, 1.5].map(value => ({ ...usage, plan, [key]: value })))),
+  ]) {
+    routes.overview = { json: { ...overview, usage: invalid } };
+    await page.goto(origin);
+    await expect(page.locator('#console-error'), JSON.stringify(invalid)).toContainText('设备或用量数据');
+    await expect(page.locator('#overview')).toBeHidden();
+    await expect(page.locator('#add')).toBeDisabled();
+    await expect(page.locator('#launch')).toBeDisabled();
+  }
+});
+
+test('invalid refresh locks previous device and billing actions until a valid overview arrives', async t => {
+  const { page, routes } = await fixture(t, { overview: { json: { ...overview, devices: [], usage: unlimited } } });
+  await page.goto(origin);
+  await expect(page.locator('#portal')).toBeEnabled();
+  await expect(page.locator('#first-device')).toBeEnabled();
+  for (const invalid of [
+    { ...unlimited, checkout_enabled: true }, { ...usage, request_limit: 0 },
+    { plan: '', period: '', device_limit: 0, request_limit: 0, requests: 0, rx_bytes: 0, tx_bytes: 0,
+      checkout_enabled: false, portal_enabled: false },
+  ]) {
+    routes.overview = { json: { ...overview, usage: invalid } };
+    await page.click('#refresh');
+    await expect(page.locator('#console-error')).toContainText('设备或用量数据');
+    await expect(page.locator('#overview')).toBeHidden();
+    for (const id of ['add', 'first-device', 'renew', 'launch', 'approve-code', 'checkout', 'portal']) {
+      await expect(page.locator(`#${id}`)).toBeDisabled();
+    }
+    routes.overview = { json: overview };
+    await page.click('#refresh');
+    await expect(page.locator('#overview')).toBeVisible();
+    await expect(page.locator('#add')).toBeEnabled();
+    await expect(page.locator('#launch')).toBeEnabled();
+    await expect(page.locator('#approve-code')).toBeEnabled();
+    await expect(page.locator('#checkout')).toBeEnabled();
+  }
+});
+
+test('invalid usage during pairing polling closes an active binding link', async t => {
+  const { page, routes } = await fixture(t, {
+    overview: { json: { ...overview, usage: unlimited } },
+    'connect/approve': { json: { ok: true } },
+    bootstrap: { status: 201, json: { url: deepLink, expires_at: new Date(Date.now() + 60000).toISOString() } },
+  });
+  await page.clock.install();
+  await page.goto(origin);
+  await page.click('#launch');
+  await page.fill('#device-code', 'ABCDE-FGHJK');
+  await page.click('#approve-code');
+  await expect(page.locator('#launch-done')).toBeVisible();
+  await page.click('#connect .close');
+  await page.click('#add');
+  await expect(page.locator('#copy-bind')).toBeEnabled();
+  routes.overview = { json: { ...overview, usage: { ...unlimited, request_limit: 0 } } };
+  await page.clock.fastForward(2600);
+  await expect(page.locator('#console-error')).toContainText('设备或用量数据');
+  await expect(page.locator('#binding')).toBeHidden();
+  await expect(page.locator('#copy-bind')).toBeDisabled();
+  await expect(page.locator('#add')).toBeDisabled();
+});
+
 test('unreachable API, timeout, recovery, billing guard and expired session', async t => {
   const { page, routes } = await fixture(t, { me: 'offline' });
   await page.clock.install();
@@ -250,6 +422,10 @@ test('unreachable API, timeout, recovery, billing guard and expired session', as
   await request;
   await page.clock.fastForward(13000);
   await expect(page.locator('#console-error')).toContainText('API 响应超时');
+  await expect(page.locator('#console-error')).toContainText('上次更新的数据');
+  await expect(page.locator('#overview')).toBeVisible();
+  await expect(page.locator('#add')).toBeDisabled();
+  await expect(page.locator('#checkout')).toBeDisabled();
   routes.overview = anonymous;
   await page.click('#refresh');
   await expect(page.locator('#auth-error')).toContainText('登录已过期');

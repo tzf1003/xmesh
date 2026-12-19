@@ -67,6 +67,7 @@ if "date-time" not in FormatChecker.checkers:
     "hosted-credentials.json": "hosted.schema.json",
     "hosted-ok.json": "hosted.schema.json",
     "hosted-overview.json": "hosted.schema.json",
+    "hosted-overview-unlimited.json": "hosted.schema.json",
     "hosted-protected-resource.json": "hosted.schema.json",
     "hosted-revoke.json": "hosted.schema.json",
 }
@@ -101,6 +102,9 @@ if "date-time" not in FormatChecker.checkers:
     "invalid/hosted-tenant-override.json": "hosted.schema.json",
     "invalid/hosted-unscoped-mcp.json": "hosted.schema.json",
     "invalid/hosted-usage.json": "hosted.schema.json",
+    "invalid/hosted-free-unlimited-limits.json": "hosted.schema.json",
+    "invalid/hosted-unlimited-checkout.json": "hosted.schema.json",
+    "invalid/hosted-unlimited-mixed-limits.json": "hosted.schema.json",
 }
 
 

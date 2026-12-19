@@ -53,7 +53,10 @@ func Test_CTRBOOT01_ExampleProof(t *testing.T) {
 
 // conformance: CTR-HOSTED-01 CTR-BOOT-01 CTR-RELAY-01
 func TestHostedWireSchemas(t *testing.T) {
-	for _, key := range []string{"XMESH_SIGNUP_CODE", "XMESH_STRIPE_SECRET_KEY", "XMESH_STRIPE_WEBHOOK_SECRET", "XMESH_STRIPE_PRICE_ID"} {
+	for _, key := range []string{
+		"XMESH_SIGNUP_CODE", "XMESH_UNLIMITED_TENANTS_FILE",
+		"XMESH_STRIPE_SECRET_KEY", "XMESH_STRIPE_WEBHOOK_SECRET", "XMESH_STRIPE_PRICE_ID",
+	} {
 		t.Setenv(key, "")
 	}
 	compiler := jsonschema.NewCompiler()

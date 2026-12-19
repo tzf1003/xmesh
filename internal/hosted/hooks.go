@@ -56,7 +56,7 @@ type usageKey struct{}
 func (t *tenant) inPlan(id string) bool {
 	limit := t.billing.Snapshot(t.id).DeviceLimit
 	for i, entry := range t.reg.list(t.id) {
-		if i >= limit {
+		if !limit.Allows(i) {
 			break
 		}
 		if entry.Document.DeviceID == id {

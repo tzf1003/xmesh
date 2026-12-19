@@ -502,6 +502,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 | --- | --- |
 | [命令启动](hosted.md#用一条命令接入设备) | 桌面协议 `xmesh://connect` 和独立前台命令 `xmesh connect` 复用同源配对与本机确认。平台可通过 `--client-dir` 分发版本文件 |
 | [本地模式和工具目录](contracts/hosted.md) | `xmesh-server --local` 使用回环 HTTPS 与持久化证书。有效绑定的节点可主动连接平台。`--surface` 默认 `full`，支持按设备前缀、`unified` 合并工具、`compact` 通用调用三种方式 |
+| [套餐与用量](contracts/hosted.md#套餐与用量) | `xmesh-server` 启动时读取可选的 `XMESH_UNLIMITED_TENANTS_FILE`。精确匹配的租户解除设备数和月请求数上限，保留计量和已有订阅。移除匹配并重启后按当前基础套餐准入，保留用量与设备登记。见[部署配置](hosted.md#配额与支付) |
 | [Bootstrap](contracts/bootstrap.md) | 短期链接、SPKI 确认、设备签名、原子登记、同设备 60 秒恢复、收据发布与解绑。`TestRegistryRejectsDamagedEnrollmentsOnRestart` 检查损坏登记拒绝加载 |
 | [Server Relay](contracts/relay.md) | 浏览器与设备共用 TLS 入口。设备通过 SNI `device.xmesh.invalid` 请求 mTLS，实际拨号和 Host 保持平台地址。中继使用 WSS，子协议 `xmesh-link-v2`。启用 `--device-websocket` 后，可在 HTTPS 反代的 `xmesh-mtls-v1` 二进制流内完成设备 mTLS、兑换和中继。设备直连路径与 `mesh.mode: relay` 配置拒绝规则保持原样 |
 | [OAuth](contracts/oauth-authz.md) | 每租户一个发行者与 MCP 资源。缺省 `devices:read sys:* fs:read:*`，登录页展示资源、权限和回调，要求主动同意。托管页面仅允许本次已注册的单一合法 HTTPS 回调源，自托管的 HTTPS 回调 CSP 保持原策略 |

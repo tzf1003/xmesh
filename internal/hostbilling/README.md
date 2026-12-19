@@ -6,12 +6,23 @@
 | --- | ---: | ---: |
 | `free` | 2 | 10,000 |
 | `pro` | 20 | 1,000,000 |
+| `unlimited` | -1 | -1 |
 
-请求分发前调用一次 `Admit(tenantID)`。成功时计入一次请求，超过上限返回 `ErrQuotaExceeded`。完成后用 `Record(tenantID, rx, tx)` 累加收发字节，按调用时的月份入账。`Snapshot(tenantID)` 返回控制台使用的 `Usage`，设备绑定方检查 `DeviceLimit`。读取失败时快照上限为零，准入返回错误。
+请求分发前调用一次 `Admit(tenantID)`。成功时计入一次请求，当前套餐为 `free` 或 `pro` 且月额度用尽时返回 `ErrQuotaExceeded`。完成后用 `Record(tenantID, rx, tx)` 累加收发字节，按调用时的月份入账。所有套餐的流量都只计量。
+
+`Snapshot(tenantID)` 返回控制台使用的 `Usage`。仅 `unlimited` 的 `device_limit` 与 `request_limit` 同时为 `-1`。读取失败时返回零值快照，两个上限为零，准入返回错误。
+
+## 指定租户的不限额配置
+
+`xmesh-server` 启动时，`Open` 从可选环境变量 `XMESH_UNLIMITED_TENANTS_FILE` 指定的服务端私有只读文本文件加载租户。每行去除首尾空白，跳过空行，其余每行须为一个通过 `hostwire.ValidTenant` 校验的租户 ID。文件读取失败或任一 ID 非法时 `Open` 返回错误，服务启动失败。未设置变量或文件为空（含只有空白行）时，所有租户使用基础套餐。
+
+仅完整 ID 精确匹配的租户使用 `unlimited`。`Admit` 仍持久化请求计数，`Record` 照常记录字节。设备绑定和工具目录使用 `DeviceLimit.Allows` 和 `DeviceLimit.Eligible` 判断可用设备。单次大小限制、速率保护、OAuth scope、待使用绑定链接数上限和设备侧策略继续执行。
+
+匹配期间 `checkout_enabled=false`，服务端拒绝新建 Checkout 会话。`portal_enabled` 仍取决于 Stripe 是否启用以及租户是否已绑定客户。配置不会自动取消已有订阅，订阅事件继续更新基础套餐。修改文件或环境变量后重启服务生效。移除匹配后按当时的订阅状态恢复 `free` 或 `pro`，当月已用额度和设备登记全部保留。
 
 ## 支付配置
 
-默认仅启用 `free`。启用在线计费时，使用控制台的 HTTPS 源作为 `issuer`，通过服务端密钥管理注入以下三个环境变量，再启动服务。配置缺项时 `Open` 返回错误。
+基础套餐默认为 `free`。启用在线计费时，使用控制台的 HTTPS 源作为 `issuer`，通过服务端密钥管理注入以下三个环境变量，再启动服务。配置缺项时 `Open` 返回错误。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -28,7 +39,7 @@
   - `checkout.session.completed`、`checkout.session.expired`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed`
   - `customer.subscription.created`、`customer.subscription.updated`、`customer.subscription.deleted`、`customer.subscription.paused`、`customer.subscription.resumed`
 
-结账完成后，服务端核对会话、租户摘要、客户、订阅及价格，按 Stripe 返回的最新 `active` 订阅授予 Pro。立即取消、暂停收款、欠费或有效期届满时恢复免费额度。预约取消时，权益截止时间取 `cancel_at` 与订阅项 `current_period_end` 中较早者。已绑定订阅的用户通过门户管理续费，避免重复购买。事件 ID 与订阅状态一起原子保存，Stripe 查询失败返回 5xx 供重试。
+结账完成后，服务端核对会话、租户摘要、客户、订阅及价格，按 Stripe 返回的最新 `active` 订阅将基础套餐设为 Pro。立即取消、暂停收款、欠费或有效期届满时基础套餐恢复为 Free。预约取消时，权益截止时间取 `cancel_at` 与订阅项 `current_period_end` 中较早者。已绑定订阅的用户通过门户管理续费，避免重复购买。事件 ID 与订阅状态一起原子保存，Stripe 查询失败返回 5xx 供重试。
 
 ## 本地验证
 

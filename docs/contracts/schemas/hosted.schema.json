@@ -16,6 +16,7 @@
     "DeviceID": {"type": "string", "pattern": "^dev-[0-9a-f]{64}$"},
     "Email": {"type": "string", "format": "email", "maxLength": 254},
     "Count": {"type": "integer", "minimum": 0},
+    "BillingMonth": {"type": "string", "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])$", "maxLength": 7},
     "Issuer": {"type": "string", "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?/t/t-[0-9a-f]{12,64}$"},
     "MCP": {"type": "string", "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?/t/t-[0-9a-f]{12,64}/mcp$"},
     "Endpoint": {"type": "string", "pattern": "^https://(?:[A-Za-z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::[1-9][0-9]{0,4})?/t/t-[0-9a-f]{12,64}/oauth/(authorize|token|register)$"},
@@ -86,26 +87,44 @@
       "additionalProperties": false,
       "required": ["plan", "period", "device_limit", "request_limit", "requests", "rx_bytes", "tx_bytes", "checkout_enabled", "portal_enabled"],
       "properties": {
-        "plan": {"enum": ["free", "pro", ""]},
-        "period": {"type": "string", "pattern": "^(?:[0-9]{4}-(?:0[1-9]|1[0-2]))?$"},
-        "device_limit": {"$ref": "#/$defs/Count"},
-        "request_limit": {"$ref": "#/$defs/Count"},
+        "plan": {"type": "string"},
+        "period": {"type": "string"},
+        "device_limit": {"type": "integer"},
+        "request_limit": {"type": "integer"},
         "requests": {"$ref": "#/$defs/Count"},
         "rx_bytes": {"$ref": "#/$defs/Count"},
         "tx_bytes": {"$ref": "#/$defs/Count"},
         "checkout_enabled": {"type": "boolean"},
         "portal_enabled": {"type": "boolean"}
       },
-      "if": {"properties": {"plan": {"const": ""}}},
-      "then": {
-        "description": "读取计量失败时的零值快照",
-        "properties": {
-          "period": {"const": ""}, "device_limit": {"const": 0}, "request_limit": {"const": 0},
-          "requests": {"const": 0}, "rx_bytes": {"const": 0}, "tx_bytes": {"const": 0},
-          "checkout_enabled": {"const": false}, "portal_enabled": {"const": false}
+      "oneOf": [
+        {
+          "properties": {
+            "plan": {"enum": ["free", "pro"]},
+            "period": {"$ref": "#/$defs/BillingMonth"},
+            "device_limit": {"minimum": 1},
+            "request_limit": {"minimum": 1}
+          }
+        },
+        {
+          "properties": {
+            "plan": {"const": "unlimited"},
+            "period": {"$ref": "#/$defs/BillingMonth"},
+            "device_limit": {"const": -1},
+            "request_limit": {"const": -1},
+            "checkout_enabled": {"const": false}
+          }
+        },
+        {
+          "description": "读取计量失败时的零值快照",
+          "properties": {
+            "plan": {"const": ""}, "period": {"const": ""},
+            "device_limit": {"const": 0}, "request_limit": {"const": 0},
+            "requests": {"const": 0}, "rx_bytes": {"const": 0}, "tx_bytes": {"const": 0},
+            "checkout_enabled": {"const": false}, "portal_enabled": {"const": false}
+          }
         }
-      },
-      "else": {"properties": {"period": {"minLength": 7}}}
+      ]
     },
     "Overview": {
       "type": "object",

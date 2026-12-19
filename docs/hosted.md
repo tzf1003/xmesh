@@ -85,6 +85,21 @@ agent:
 
 ## 配额与支付
 
-用量按 UTC 自然月累计。Free 默认 2 台设备和每月 10,000 次工具调用，Pro 默认 20 台和 1,000,000 次。一次 `tools/call` 准入计一次，包含返回工具错误的调用。字节量表示参数及结果 JSON 大小。降级时保留设备登记，优先允许最早绑定的设备，用户可撤销多余设备。
+用量按 UTC 自然月累计。基础套餐默认为 Free，允许 2 台设备和每月 10,000 次工具调用。Pro 允许 20 台和每月 1,000,000 次。一次 `tools/call` 准入计一次，包含返回工具错误的调用。流量按参数及结果 JSON 的字节数计量，不设月流量上限。
 
-默认只启用 Free。使用 Stripe 时，通过密钥管理同时注入 `XMESH_STRIPE_SECRET_KEY`、`XMESH_STRIPE_PRICE_ID`、`XMESH_STRIPE_WEBHOOK_SECRET`，为 `https://域名/v1/billing/webhook` 配置 Checkout 和订阅事件，启用 Customer Portal。详细事件、取消和重试规则随服务端包的 `billing.md` 提供，仓库原文在 `internal/hostbilling/README.md`。正式启用前请在自己的 Stripe 测试账户完成购买、续费、取消和退款核对，测试与生产环境分开保存状态。
+### 为指定租户解除设备数和月请求数上限
+
+1. 从目标租户登录后的 `GET /v1/me` 或 `GET /v1/overview` 响应中取得 `tenant_id`。在服务端私有目录准备文本文件，仅授予服务进程读取权限。文件应放在 `--client-dir` 和其他公开下载目录之外。
+2. 每行填写一个完整 ID，例如 `t-0123456789abcdef0123456789abcdef`。服务端去除每行首尾空白并忽略空行，只精确匹配 `t-` 后接 12 至 64 位小写十六进制字符的 ID。邮箱、通配符和注释都会导致校验失败。
+3. 在 `xmesh-server` 的运行环境中设置 `XMESH_UNLIMITED_TENANTS_FILE=/etc/xmesh-server/unlimited-tenants.txt`，将路径换成实际文件路径。服务在启动时读取文件，读取失败或任一行的 ID 非法都会导致启动失败。未设置变量、空文件或只有空白行时，所有租户沿用基础套餐。
+4. 重启 `xmesh-server`，用目标租户核对[概览](contracts/schemas/examples/hosted-overview-unlimited.json)中的 `usage`。`plan` 应为 `unlimited`，`device_limit` 和 `request_limit` 均为 `-1`，`checkout_enabled` 为 `false`。
+
+请求和字节数继续累计。单次请求和传输大小限制、速率保护、OAuth scope、设备侧策略和每租户 16 个待使用绑定链接的上限仍生效。
+
+**已有 Stripe 订阅不会自动取消。** 已绑定的客户仍可按原条件进入管理门户。如需停止续费，请在门户单独取消订阅。
+
+增删 ID 或更改环境变量后都需重启服务。移除 ID 后，租户按当时的订阅状态恢复 Free 或 Pro，当月用量和全部设备登记保留。若当月请求数已达到恢复后的上限，后续调用会受限。设备超额时优先允许最早绑定的设备，用户可在控制台撤销多余设备。
+
+### Stripe 订阅
+
+使用 Stripe 时，通过密钥管理同时注入 `XMESH_STRIPE_SECRET_KEY`、`XMESH_STRIPE_PRICE_ID`、`XMESH_STRIPE_WEBHOOK_SECRET`，为 `https://域名/v1/billing/webhook` 配置 Checkout 和订阅事件，启用 Customer Portal。详细事件、取消和重试规则随服务端包的 `billing.md` 提供，仓库原文在 `internal/hostbilling/README.md`。正式启用前请在自己的 Stripe 测试账户完成购买、续费、取消和退款核对，测试与生产环境分开保存状态。

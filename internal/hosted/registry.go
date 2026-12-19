@@ -14,6 +14,7 @@ import (
 
 	"github.com/tzf1003/xmesh/internal/atomicfile"
 	"github.com/tzf1003/xmesh/internal/device"
+	"github.com/tzf1003/xmesh/internal/hostbilling"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 )
 
@@ -157,7 +158,7 @@ func (r *registry) list(tenant string) []registration {
 	})
 	return a
 }
-func (r *registry) redeem(tenant, hash string, doc device.Document, limit int) error {
+func (r *registry) redeem(tenant, hash string, doc device.Document, limit hostbilling.DeviceLimit) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now().UTC()
@@ -180,7 +181,7 @@ func (r *registry) redeem(tenant, hash string, doc device.Document, limit int) e
 	if _, ok := devices[doc.DeviceID]; ok {
 		return errConflict
 	}
-	if len(devices) >= limit {
+	if !limit.Allows(len(devices)) {
 		return errLimit
 	}
 	devices[doc.DeviceID] = registration{doc, now}

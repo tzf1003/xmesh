@@ -1,5 +1,11 @@
 xmesh __TAG__ connects selected workspaces to local MCP clients, other devices and cloud agents.
 
+## Hosted workspaces
+
+- Deploy `xmesh-server` on Linux (amd64 or arm64) using the [hosted setup guide](https://github.com/tzf1003/xmesh/blob/__TAG__/docs/hosted.md). The server archives include setup and billing instructions.
+- Open the hosted console to pair an installed desktop app or copy a command that starts a read-only client. Review the account and workspace on the device before confirming. Devices can connect through an HTTPS reverse proxy using a pinned, mutually authenticated connection inside WebSocket.
+- Manage devices, OAuth access and monthly usage per workspace. Operators can grant selected tenants unlimited devices and monthly requests. Traffic is metered, and device permissions and rate limits still apply.
+
 ## Install and connect
 
 Use the [versioned install page](https://tzf1003.github.io/xmesh/versions/__TAG__/) to select Windows/macOS and amd64/arm64, download the desktop installer, or copy a version-pinned Agent prompt. Open the installed application, choose purpose/workspace/permissions/clients, review the setup plan and verify a real client request.
