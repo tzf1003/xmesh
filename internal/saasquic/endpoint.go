@@ -162,7 +162,13 @@ func (e *Endpoint) expireUnused(now time.Time) {
 	var expired []*Conn
 	e.mu.Lock()
 	for c := range e.active {
-		if c.streams == 0 && now.Sub(c.idleSince) >= maxUnused {
+		limit := maxUnused
+		if c.retired {
+			// Stream.Close queues FIN. Allow one idle interval for delivery
+			// and retransmission even if keepalives prevent QUIC timeout.
+			limit = quicIdleTimeout
+		}
+		if c.streams == 0 && now.Sub(c.idleSince) >= limit {
 			delete(e.active, c)
 			expired = append(expired, c)
 		}

@@ -67,7 +67,7 @@ func (e *Endpoint) Dial(ctx context.Context, peerID string, candidates []string)
 		// The remote agent dispatches streams only on its accepted sessions.
 		// Keep inbound sessions owned by the local Accept loop.
 		for c, outbound := range e.active {
-			if outbound && c.peer == peerID && c.q.Context().Err() == nil && slices.Contains(list, udpAddress(c.q.RemoteAddr())) {
+			if outbound && !c.retired && c.peer == peerID && c.q.Context().Err() == nil && slices.Contains(list, udpAddress(c.q.RemoteAddr())) {
 				e.mu.Unlock()
 				return c, nil
 			}

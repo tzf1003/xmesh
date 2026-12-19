@@ -3,11 +3,15 @@ const paths = new Map(Object.entries({
   lan: '直连 · 局域网', ipv6: '直连 · IPv6', udp: '直连 · UDP', relay: '云端中继 · WSS',
   https: '兼容模式 · HTTPS', connecting: '连接中', offline: '目标离线',
 }));
+const qualities = new Map(Object.entries({
+  healthy: '良好', degraded: '下降', probing: '探测中', cooldown: '冷却中',
+}));
 const fallbackReasons = new Map(Object.entries({
   timeout: '连接超时', direct_timeout: '直连超时', udp_blocked: 'UDP 受限', stun_failed: '地址发现失败',
   no_candidates: '暂无可用直连地址', direct_failed: '直连未成功', direct_unavailable: '直连暂不可用',
   relay_only: '仅使用中继', target_offline: '目标离线', network_changed: '网络已变更',
   probing: '正在探测直连路径', udp_unavailable: 'UDP 暂不可用', link_lost: '直连已中断',
+  weak_network: '直连网络质量不佳', setup_timeout: '直连票据确认超时', stream_stalled: '数据传输停滞超时',
   local_device: '目标为本机', capacity: '直连数量已达上限', agent_unavailable: '目标设备暂不可用', relay_unavailable: '中继暂不可用',
 }));
 const runnerLabels = new Map(Object.entries({
@@ -114,6 +118,47 @@ function localEndpoint(value) {
   return match && Number(match[1]) <= 65535 ? value : '';
 }
 
+const validCount = n => Number.isSafeInteger(n) && n >= 0;
+const milliseconds = n => `${n} ms`;
+const latency = n => n === 0 ? '<1 ms' : milliseconds(n);
+const duration = n => n < 1000 ? milliseconds(n) : `${n / 1000} 秒`;
+
+function sampledLoss(pct, packets) {
+  if (!validCount(packets)) return '—';
+  if (!packets) return '未采样';
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return '—';
+  let loss = pct.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  if (pct > 0 && pct < 0.01) loss = '<0.01';
+  if (pct > 99.99 && pct < 100) loss = '>99.99';
+  return `${loss}% · ${packets.toLocaleString('zh-CN')} 包`;
+}
+
+function metric(id, value, format = n => n.toLocaleString('zh-CN')) {
+  $(`connector-${id}`).textContent = validCount(value) ? format(value) : '—';
+}
+
+function renderHealth(info, active, notice) {
+  const quality = active && qualities.has(info.quality) ? info.quality : '';
+  const retry = quality === 'cooldown' && validCount(info.retry_after_ms) ? info.retry_after_ms : null;
+  $('connector-health').hidden = !quality && !validCount(info.timeouts) && !validCount(info.stall_ms);
+  $('connector-health').dataset.state = quality;
+  $('connector-quality').textContent = retry === 0 ? '待重试' : qualities.get(quality) || '—';
+  notice('connector-retry', retry ? `上报时冷却剩余 ${duration(retry)}` : '');
+  metric('stall', active && info.stall_ms ? info.stall_ms : null, duration);
+  metric('timeouts', info.timeouts);
+
+  // A failed initial probe also reports zeroes, but has no latency measurement.
+  const measured = quality === 'healthy' || quality === 'degraded';
+  const sample = measured || (quality && [info.quic_rtt_ms, info.jitter_ms, info.sampled_packets].some(n => validCount(n) && n > 0));
+  metric('quic-rtt', sample ? info.quic_rtt_ms : null, latency);
+  metric('jitter', sample ? info.jitter_ms : null, latency);
+  $('connector-loss').textContent = quality ? sampledLoss(info.loss_pct, info.sampled_packets) : '—';
+
+  // The last QUIC sample can outlive the direct route.
+  const direct = measured && ['lan', 'ipv6', 'udp'].includes(info.path);
+  return direct && validCount(info.quic_rtt_ms) ? `　RTT ${latency(info.quic_rtt_ms)}` : '';
+}
+
 export function setupAgent({ api, message, notice, renderTime, bytes, signOut }) {
   const dialog = $('agent'), confirmation = $('agent-confirm');
   const tabs = [...$('agent-tabs').querySelectorAll('[role=tab]')];
@@ -134,17 +179,17 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut })
     $('connector-details').hidden = !path;
     $('connector-empty').hidden = !!path;
     notice('connector-path', path);
-    const rtt = Number.isSafeInteger(info.rtt_ms) && info.rtt_ms >= 0 && !['connecting', 'offline'].includes(info.path);
-    notice('device-path', path ? `连接器 · ${path}${rtt ? `　${info.rtt_ms} ms` : ''}` : '');
+    const active = !!path && !['connecting', 'offline'].includes(info.path);
+    const summary = renderHealth(info, active, notice);
+    notice('device-path', path ? `连接器 · ${path}${summary}` : '');
     $('device-path').dataset.state = $('connector-path').dataset.state = path ? info.path : '';
     const url = localEndpoint(info.url);
     $('connector-url').textContent = url || '暂不可用';
     $('copy-connector-url').hidden = !url;
-    const metric = (id, value, format = n => n.toLocaleString('zh-CN')) => {
-      $(`connector-${id}`).textContent = Number.isSafeInteger(value) && value >= 0 ? format(value) : '—';
-    };
-    metric('connect', info.connect_ms, n => `${n} ms`);
-    metric('rtt', rtt ? info.rtt_ms : null, n => `${n} ms`);
+    // The relay comes online before the first ticket. Older agents omit stall_ms.
+    const connected = active && info.stall_ms !== 0;
+    metric('connect', connected ? info.connect_ms : null, milliseconds);
+    metric('rtt', connected ? info.rtt_ms : null, milliseconds);
     $('connector-backup').textContent = ['wss', 'https'].includes(info.backup) ? info.backup.toUpperCase() : '—';
     metric('direct', info.direct_bytes, bytes);
     metric('relay', info.relay_bytes, bytes);
@@ -412,6 +457,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut })
       if (!active(session)) return;
       if (!validStatus(result)) {
         $('agent-tabs').hidden = $('agent-body').hidden = true;
+        renderConnector();
         return feedback('', '设备状态不完整，请检查客户端版本后刷新。');
       }
       const receipt = receipts[session.accepted];
@@ -432,7 +478,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut })
       const detail = unsupported ? '当前版本暂不支持设备管理，请升级平台和 SaaS 客户端后刷新。' : errors.get(error.code) || message(error);
       if (reading || unsupported || ['unknown_device', 'agent_unavailable', 'revision_conflict'].includes(error.code)) {
         $('agent-tabs').hidden = $('agent-body').hidden = true;
-        notice('device-path');
+        renderConnector();
       }
       const prefix = session.accepted ? `${receipts[session.accepted]}，状态尚未同步。` : '';
       feedback('', prefix + detail);

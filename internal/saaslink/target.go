@@ -152,6 +152,8 @@ func (t *Target) serve(conn net.Conn, caller, path string) {
 	if err := t.n.Redeem(a.ctx, claims.Session, path, ""); err != nil {
 		if errors.Is(err, ErrQuota) {
 			_, _ = conn.Write([]byte{2})
+		} else if errors.Is(err, saaswire.ErrTicket) {
+			_, _ = conn.Write([]byte{0})
 		}
 		return
 	}

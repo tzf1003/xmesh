@@ -199,9 +199,18 @@
             <code id="connector-url" dir="ltr"></code>
             <button id="copy-connector-url"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
           </div>
-          <dl class="metrics">
+          <dl class="metrics" id="connector-health" hidden>
+            <div><dt>最近直连质量</dt><dd id="connector-quality"></dd></div>
+            <div><dt>停滞超时阈值</dt><dd id="connector-stall"></dd></div>
+            <div><dt>累计超时次数</dt><dd id="connector-timeouts"></dd></div>
+            <div><dt>最近直连 RTT</dt><dd id="connector-quic-rtt"></dd></div>
+            <div><dt>直连抖动</dt><dd id="connector-jitter"></dd></div>
+            <div><dt>直连丢包率 · 采样</dt><dd id="connector-loss"></dd></div>
+          </dl>
+          <p id="connector-diagnostics"><span id="connector-reason" hidden></span><span id="connector-retry" hidden></span></p>
+          <dl class="metrics" id="connector-usage">
             <div><dt>建连耗时</dt><dd id="connector-connect"></dd></div>
-            <div><dt>往返时间 RTT</dt><dd id="connector-rtt"></dd></div>
+            <div><dt>票据确认耗时</dt><dd id="connector-rtt"></dd></div>
             <div><dt>云端备用连接</dt><dd id="connector-backup"></dd></div>
             <div><dt>直连流量</dt><dd id="connector-direct"></dd></div>
             <div><dt>中继流量</dt><dd id="connector-relay"></dd></div>
@@ -210,7 +219,6 @@
             <div><dt>接收流量</dt><dd id="connector-rx"></dd></div>
             <div><dt>发送流量</dt><dd id="connector-tx"></dd></div>
           </dl>
-          <p id="connector-reason" hidden></p>
           <p id="connector-trace" hidden></p>
         </div>
         <div class="section-title"><h3>启用本地连接器</h3></div>

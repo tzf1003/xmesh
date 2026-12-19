@@ -151,7 +151,10 @@ func sendTicket(c net.Conn, t saaswire.Ticket) error {
 		return err
 	}
 	var ack [1]byte
-	if _, err = io.ReadFull(c, ack[:]); err != nil || ack[0] != 1 {
+	if _, err = io.ReadFull(c, ack[:]); err != nil {
+		return err
+	}
+	if ack[0] != 1 {
 		if ack[0] == 2 {
 			return ErrQuota
 		}

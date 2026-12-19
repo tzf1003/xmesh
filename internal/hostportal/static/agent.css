@@ -28,7 +28,7 @@
 #agent-title { flex: none; color: var(--teal); font-weight: 600; }
 #agent-id { margin: 0; padding-left: 10px; border-left: 1px solid #c9dcd9; line-height: 1.2; }
 #agent-name { margin-top: 3px; font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#device-path { font-size: 12px; line-height: 1.5; margin-top: 4px; color: var(--teal); }
+#device-path { font-size: 12px; line-height: 1.5; margin-top: 4px; color: var(--teal); overflow-wrap: anywhere; }
 #device-path::before { content: ''; display: inline-block; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 #agent-refresh, #agent-restart, .pi-toolbar button { font-size: 13px; min-height: 35px; padding: 0 11px; white-space: nowrap; }
 #agent button .icon { width: 16px; height: 16px; }
@@ -98,9 +98,13 @@
 .local-endpoint { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 #connector-url { user-select: all; font-size: 14px; color: var(--ink); }
 #copy-connector-url { margin-left: auto; font-size: 13px; min-height: 34px; padding: 0 10px; }
-.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 16px; gap: 16px; border-radius: 12px; background: #f4f8fa; }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 12px 0; padding: 12px 16px; gap: 10px 16px; border-radius: 12px; background: #f4f8fa; }
 .metrics dt { color: var(--muted); font-size: 12px; }
-.metrics dd { font-size: 16px; margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.metrics dd { font-size: 15px; margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#connector-health[data-state=""] > div:nth-child(n+4) { display: none; }
+#connector-health[data-state=healthy] #connector-quality { color: var(--teal); }
+#connector-health:is([data-state=degraded], [data-state=cooldown]) #connector-quality, #connector-retry { color: #8c5a15; }
+#connector-diagnostics { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 #connector-trace { margin-top: 4px; font-family: ui-monospace, monospace; }
 #agent-connector .command-box { margin: 13px 0 0; }
 
@@ -182,9 +186,9 @@
 }
 @media (max-width: 540px) {
   #agent-tabs button .icon { display: none; }
-  .metrics { grid-template-columns: 1fr 1fr; }
-  .metrics > div:nth-child(3) { grid-column: 1/-1; display: flex; align-items: center; gap: 12px; }
-  .metrics > div:nth-child(3) dd { margin: 0; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; gap: 10px; }
+  #connector-usage > div:nth-child(3) { grid-column: 1/-1; display: flex; align-items: center; gap: 12px; }
+  #connector-usage > div:nth-child(3) dd { margin: 0; }
   .local-endpoint > span { width: 100%; }
 }
 @media (min-width: 701px) and (max-height: 790px) {

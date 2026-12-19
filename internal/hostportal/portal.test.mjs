@@ -684,9 +684,11 @@ test('connector status separates actual path from policy and copies only the loc
   await page.setViewportSize({ width: 1360, height: 920 });
   await page.click('#agent-refresh');
   await expect(page.locator('#connector-path')).toHaveText('直连 · 局域网');
-  await expect(page.locator('#device-path')).toHaveText('连接器 · 直连 · 局域网　2 ms');
+  await expect(page.locator('#device-path')).toHaveText('连接器 · 直连 · 局域网');
+  await expect(page.locator('#connector-health')).toBeHidden();
+  await expect(page.locator('#connector-usage dt').nth(1)).toHaveText('票据确认耗时');
   await expect(page.locator('#connector-url')).toHaveText(status.connector.url);
-  await expect(page.locator('.metrics dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MiB', '2 KiB', '1', '0', '2 KiB', '1 MiB']);
+  await expect(page.locator('#connector-usage dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MiB', '2 KiB', '1', '0', '2 KiB', '1 MiB']);
   await expect(page.locator('#connector-trace')).toContainText(status.connector.trace_id);
   await capture(page, 'connector');
   await page.click('#copy-connector-url');
@@ -719,6 +721,57 @@ test('connector status separates actual path from policy and copies only the loc
   assert.ok(requests.every(request => request.action === 'status'));
 });
 
+test('connector distinguishes direct samples from ticket timing across path changes', async t => {
+  const { page, status } = await managed(t);
+  const link = status.connector = {
+    path: 'lan', quality: 'healthy', connect_ms: 145, rtt_ms: 91, quic_rtt_ms: 12, jitter_ms: 0,
+    sampled_packets: 0, loss_pct: 0, stall_ms: 8144, timeouts: 0, retry_after_ms: 0,
+  };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-connector');
+  const details = page.locator('#connector-health dd');
+  await expect(page.locator('#device-path')).toHaveText('连接器 · 直连 · 局域网　RTT 12 ms');
+  await expect(page.locator('#connector-rtt')).toHaveText('91 ms');
+  await expect(details).toHaveText(['良好', '8.144 秒', '0', '12 ms', '<1 ms', '未采样']);
+  await expect(page.locator('#connector-retry')).toBeHidden();
+  Object.assign(link, { quality: 'degraded', jitter_ms: 34, sampled_packets: 24, loss_pct: 100 / 12 });
+  await page.click('#agent-refresh');
+  await expect(details).toHaveText(['下降', '8.144 秒', '0', '12 ms', '34 ms', '8.33% · 24 包']);
+  await capture(page, 'connector-quality');
+  Object.assign(link, { path: 'relay', quality: 'cooldown', reason: 'weak_network', retry_after_ms: 14001, stall_ms: 16000, timeouts: 2 });
+  await page.click('#agent-refresh');
+  await expect(page.locator('#device-path')).toHaveText('连接器 · 云端中继 · WSS');
+  await expect(details).toHaveText(['冷却中', '16 秒', '2', '12 ms', '34 ms', '8.33% · 24 包']);
+  await expect(page.locator('#connector-reason')).toContainText('直连网络质量不佳');
+  await expect(page.locator('#connector-retry')).toHaveText('上报时冷却剩余 14.001 秒');
+  await checkWidths(page);
+  await capture(page, 'connector-cooldown-mobile');
+  Object.assign(link, { path: 'https', reason: 'setup_timeout', retry_after_ms: 0, quic_rtt_ms: 0, jitter_ms: 0, sampled_packets: 0, loss_pct: 0 });
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-reason')).toContainText('直连票据确认超时');
+  await expect(page.locator('#connector-retry')).toBeHidden();
+  await expect(details).toHaveText(['待重试', '16 秒', '2', '—', '—', '未采样']);
+  Object.assign(link, { quality: 'probing', reason: 'probing' });
+  await page.click('#agent-refresh');
+  await expect(details).toHaveText(['探测中', '16 秒', '2', '—', '—', '未采样']);
+  Object.assign(link, { path: 'udp', quality: 'cooldown', reason: 'stream_stalled', retry_after_ms: 500, sampled_packets: 64 });
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-reason')).toContainText('数据传输停滞超时');
+  await expect(page.locator('#connector-retry')).toHaveText('上报时冷却剩余 500 ms');
+  await expect(page.locator('#connector-loss')).toHaveText('0% · 64 包');
+  await expect(page.locator('#device-path')).toHaveText('连接器 · 直连 · UDP');
+  link.path = 'offline';
+  await page.click('#agent-refresh');
+  await expect(details).toHaveText(['—', '—', '2', '—', '—', '—']);
+  await expect(page.locator('#connector-quic-rtt')).toBeHidden();
+  await expect(page.locator('#connector-retry')).toBeHidden();
+  await expect(page.locator('#connector-connect, #connector-rtt')).toHaveText(['—', '—']);
+  status.connector = { path: 'relay', stall_ms: 0, rtt_ms: 0, connect_ms: 0, timeouts: 0 };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-connect, #connector-rtt')).toHaveText(['—', '—']);
+  await expect(page.locator('#connector-reason')).toBeHidden();
+});
+
 test('connector discards non-local endpoints, opaque diagnostics, extra fields and stale metrics', async t => {
   const { page, status } = await managed(t);
   const marker = 'untrusted-value';
@@ -726,6 +779,8 @@ test('connector discards non-local endpoints, opaque diagnostics, extra fields a
     url: `http://127.0.0.1:17689/mcp?value=${marker}`, path: 'relay', reason: marker, trace_id: marker,
     arguments: { text: marker }, key: marker, rx_bytes: -1, tx_bytes: marker, connect_ms: marker,
     direct_bytes: -1, relay_bytes: marker, backup: marker,
+    quality: marker, retry_after_ms: 12000, stall_ms: marker, timeouts: 1.5, quic_rtt_ms: marker, jitter_ms: -1,
+    loss_pct: marker, sampled_packets: 64,
   };
   await page.locator('.manage').nth(1).click();
   await page.click('#tab-connector');
@@ -735,10 +790,20 @@ test('connector discards non-local endpoints, opaque diagnostics, extra fields a
   await expect(page.locator('#connector-trace')).toBeHidden();
   await expect(page.locator('#connector-rx')).toHaveText('—');
   await expect(page.locator('#connector-backup, #connector-direct, #connector-relay')).toHaveText(['—', '—', '—']);
+  await expect(page.locator('#connector-health')).toHaveAttribute('data-state', '');
+  await expect(page.locator('#connector-retry')).toBeHidden();
   assert.ok(!(await page.content()).includes(marker));
+  Object.assign(status.connector, { quality: 'cooldown', loss_pct: 101, retry_after_ms: -2 });
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-health dd')).toHaveText(['冷却中', '—', '—', '—', '—', '—']);
+  await expect(page.locator('#connector-retry')).toBeHidden();
+  Object.assign(status.connector, { quality: 'healthy', loss_pct: 0, sampled_packets: Number.MAX_SAFE_INTEGER + 1 });
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-loss')).toHaveText('—');
   status.connector = { path: 'udp', url: `http://${marker}.invalid:17689/mcp` };
   await page.click('#agent-refresh');
   await expect(page.locator('#connector-path')).toHaveText('直连 · UDP');
+  await expect(page.locator('#connector-health')).toBeHidden();
   await expect(page.locator('#copy-connector-url')).toBeHidden();
   assert.ok(!(await page.content()).includes(marker));
   delete status.connector;

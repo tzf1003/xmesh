@@ -161,6 +161,7 @@ func exercise(t *testing.T, mode string) {
 	defer p.Close()
 	p.EnableDeviceWebSocket(cert)
 	var relays, polls, upgrades atomic.Int64
+	var stallRedeem atomic.Bool
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/private") {
 			relays.Add(1)
@@ -172,6 +173,20 @@ func exercise(t *testing.T, mode string) {
 			upgrades.Add(1)
 			if mode == "https" {
 				w.WriteHeader(403)
+				return
+			}
+		}
+		if stallRedeem.Load() && strings.HasSuffix(r.URL.Path, "/negotiate") {
+			raw, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			var signal saaswire.Signal
+			if json.Unmarshal(raw, &signal) == nil && signal.Op == "redeem" && signal.Path == "direct" && stallRedeem.CompareAndSwap(true, false) {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
 				return
 			}
 		}
@@ -377,6 +392,34 @@ func exercise(t *testing.T, mode string) {
 			t.Fatalf("recovery: %+v", status())
 		}
 		t.Logf("same_session=relay,direct,relay,relay,direct duplicate_write_replayed=false fallbacks=%d", status().Fallbacks)
+		// Lose the direct ticket acknowledgement before any business frame is sent.
+		stallRedeem.Store(true)
+		delayed := map[string]any{"device": "workstation", "tool": "fs_write", "request_id": "1123456789abcdef0123456789abcdef", "arguments": map[string]any{"path": "delayed.txt", "content": marker}}
+		begin := time.Now()
+		call(session, "tools_call", delayed, false)
+		elapsed := time.Since(begin)
+		m = status()
+		if stallRedeem.Load() || m.Path != "relay" || m.Fallbacks != 2 || m.Timeouts != 1 || m.Quality != "cooldown" || m.Reason != "setup_timeout" || m.RetryAfter <= 0 || m.RetryAfter > 15000 {
+			t.Fatalf("timeout fallback: %+v", m)
+		}
+		file := filepath.Join(opts[1].Workspace, "delayed.txt")
+		if data, err := os.ReadFile(file); err != nil || string(data) != marker {
+			t.Fatal("missing write after ticket timeout")
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if !has(call(session, "tools_call", delayed, false), "complete") {
+			t.Fatal("missing receipt")
+		}
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatal("replayed delayed write")
+		}
+		if !has(call(session, "tools_call", read, false), marker) || status().Path != "relay" || status().Fallbacks != 2 {
+			t.Fatal("unstable cooldown")
+		}
+		t.Logf("ticket_blackhole_ms=%d path=%s reason=%s cooldown_ms=%d duplicate_write_replayed=false", elapsed.Milliseconds(), m.Path, m.Reason, m.RetryAfter)
+
 	}
 	cloud := *client
 	cloud.Transport = authorized{client.Transport, login.bearer}

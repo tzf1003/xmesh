@@ -251,24 +251,16 @@ func (c *connector) forward(ctx context.Context, r *mcp.CallToolRequest, in quer
 			state.until = time.Now().Add(2 * time.Minute)
 		}()
 	}
-	link, err := c.caller.Open(ctx, token, d, op)
+	link, bridge, tools, err := c.prepare(ctx, token, d, op)
 	if errors.Is(err, saaslink.ErrQuota) {
 		return failure("quota_unavailable")
 	}
 	if err != nil {
 		return failure("agent_unavailable")
 	}
-	defer link.Close()
-	bridge, err := mcpmux.Connect(ctx, link.Transport(), mcpmux.Options{})
-	if err != nil {
-		return failure("agent_unavailable")
-	}
+	defer func() { link.CloseWithError(transportFailure(err)) }()
 	defer bridge.Close()
 	claims := link.Claims
-	tools, err := bridge.Tools(ctx)
-	if err != nil {
-		return failure("agent_unavailable")
-	}
 	list := []*mcp.Tool{}
 	allowed := false
 	for _, tool := range tools {
@@ -297,7 +289,10 @@ func (c *connector) forward(ctx context.Context, r *mcp.CallToolRequest, in quer
 	v.state = "unknown"
 	c.mu.Unlock()
 	reply, err := bridge.Call(mcpmux.WithTraceID(ctx, claims.Session), in.Tool, in.Arguments, mcpmux.Progress{Original: r.Params.GetProgressToken(), Send: r.Session.NotifyProgress})
-	if err != nil || reply == nil {
+	if err == nil && reply == nil {
+		err = saaslink.ErrOffline
+	}
+	if err != nil {
 		return answer(map[string]string{"error": "outcome_unknown", "request_id": in.Request, "trace_id": claims.Session}, true)
 	}
 	c.mu.Lock()
@@ -312,4 +307,44 @@ func (c *connector) forward(ctx context.Context, r *mcp.CallToolRequest, in quer
 	reply.Meta["xmesh/trace_id"] = claims.Session
 	reply.Meta["xmesh/request_id"] = in.Request
 	return reply, nil
+}
+
+// A peer can answer an RPC with an error over a perfectly healthy link.
+func transportFailure(err error) error {
+	if _, answered := mcpmux.ProtocolError(err); answered {
+		return nil
+	}
+	return err
+}
+
+// Only initialization and catalog lookup can move to a fresh ticket. The
+// tool call stays outside this loop, including when the reply is lost.
+func (c *connector) prepare(ctx context.Context, token string, d saaswire.Device, op string) (*saaslink.Link, *mcpmux.Bridge, []*mcp.Tool, error) {
+	for attempt := 0; ; attempt++ {
+		link, err := c.caller.Open(ctx, token, d, op)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		setup, stop := context.WithTimeout(ctx, link.SetupTimeout())
+		bridge, err := mcpmux.Connect(setup, link.Transport(), mcpmux.Options{})
+		var tools []*mcp.Tool
+		if err == nil {
+			tools, err = bridge.Tools(setup)
+		}
+		if err != nil && setup.Err() != nil {
+			err = setup.Err()
+		}
+		stop()
+		if err == nil {
+			return link, bridge, tools, nil
+		}
+		failure := transportFailure(err)
+		link.CloseWithError(failure)
+		if bridge != nil {
+			bridge.Close()
+		}
+		if attempt != 0 || !link.Direct() || ctx.Err() != nil || failure == nil {
+			return nil, nil, nil, err
+		}
+	}
 }

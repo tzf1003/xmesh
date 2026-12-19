@@ -14,7 +14,10 @@ import (
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
-const protocol = saaswire.PrivateProtocol
+const (
+	protocol        = saaswire.PrivateProtocol
+	quicIdleTimeout = 30 * time.Second
+)
 
 func verifiedID(cert *x509.Certificate) string {
 	if cert == nil {
@@ -61,7 +64,7 @@ func (e *Endpoint) tlsConfig(expected string, requested *atomic.Bool) *tls.Confi
 
 func quicConfig() *quic.Config {
 	return &quic.Config{
-		HandshakeIdleTimeout: 2 * time.Second, MaxIdleTimeout: 30 * time.Second,
+		HandshakeIdleTimeout: 2 * time.Second, MaxIdleTimeout: quicIdleTimeout,
 		MaxIncomingStreams: 64, MaxIncomingUniStreams: -1,
 		InitialStreamReceiveWindow: 32 << 10, InitialConnectionReceiveWindow: 256 << 10,
 	}
@@ -74,8 +77,36 @@ type Conn struct {
 	peer     string
 	endpoint *Endpoint
 	// Protected by endpoint.mu. Transport keepalives are independent of use.
+	retired   bool
 	streams   int
 	idleSince time.Time
+}
+
+// Quality describes the current path and connection-wide QUIC packet counts.
+// Jitter is the RTT mean deviation. Late ACKs can revise Lost downward.
+type Quality struct {
+	RTT, Jitter time.Duration
+	Sent, Lost  uint64
+	Closed      bool
+}
+
+// Quality returns a concurrent snapshot. Closed reports transport shutdown,
+// so a retired connection can still carry live streams.
+func (c *Conn) Quality() Quality {
+	stats := c.q.ConnectionStats()
+	return Quality{
+		RTT: stats.SmoothedRTT, Jitter: stats.MeanDeviation,
+		Sent: stats.PacketsSent, Lost: stats.PacketsLost,
+		Closed: c.q.Context().Err() != nil,
+	}
+}
+
+// Retire stops reuse and new streams. The endpoint keeps the connection
+// tracked until its last stream has closed and had time to drain.
+func (c *Conn) Retire() {
+	c.endpoint.mu.Lock()
+	c.retired = true
+	c.endpoint.mu.Unlock()
 }
 
 // PeerID is the verified public key identity to match against the stream ticket.
@@ -86,34 +117,51 @@ func (c *Conn) Path() string { return path(c.q.RemoteAddr().(*net.UDPAddr).AddrP
 // Open creates a bidirectional stream. Write the ticket first. QUIC makes the
 // stream visible to the peer on the first write.
 func (c *Conn) Open(ctx context.Context) (net.Conn, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return c.wrap(c.q.OpenStreamSync(ctx))
+	return c.stream(ctx, c.q.OpenStreamSync)
 }
 
 // Accept returns a raw stream. The caller must verify its ticket against
 // PeerID, the local device and tenant before dispatching any application data.
 func (c *Conn) Accept(ctx context.Context) (net.Conn, error) {
+	return c.stream(ctx, c.q.AcceptStream)
+}
+
+func (c *Conn) stream(ctx context.Context, acquire func(context.Context) (*quic.Stream, error)) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return c.wrap(c.q.AcceptStream(ctx))
-}
+	c.endpoint.mu.Lock()
+	retired := c.retired
+	c.endpoint.mu.Unlock()
+	if retired {
+		return nil, net.ErrClosed
+	}
 
-func (c *Conn) wrap(s *quic.Stream, err error) (net.Conn, error) {
+	// Acquisition can block on stream credit or a peer. Recheck retirement
+	// under the same lock as registration before handing the stream out.
+	s, err := acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	c.endpoint.mu.Lock()
-	defer c.endpoint.mu.Unlock()
-	if _, live := c.endpoint.active[c]; !live || c.q.Context().Err() != nil {
+	if _, live := c.endpoint.active[c]; !live || c.retired || c.q.Context().Err() != nil {
+		c.endpoint.mu.Unlock()
 		s.CancelRead(0)
 		s.CancelWrite(0)
 		return nil, net.ErrClosed
 	}
 	c.streams++
+	c.endpoint.mu.Unlock()
 	return &stream{Stream: s, conn: c}, nil
+}
+
+func (c *Conn) streamClosed() {
+	c.endpoint.mu.Lock()
+	defer c.endpoint.mu.Unlock()
+	c.streams--
+	if c.streams == 0 {
+		c.idleSince = time.Now()
+	}
 }
 
 // Close ends all streams on this connection. Close the stream alone to finish one call.
@@ -137,11 +185,7 @@ func (s *stream) Write(p []byte) (int, error) {
 
 func (s *stream) Close() (err error) {
 	s.once.Do(func() {
-		c := s.conn
-		c.endpoint.mu.Lock()
-		c.streams--
-		c.idleSince = time.Now()
-		c.endpoint.mu.Unlock()
+		defer s.conn.streamClosed()
 		s.CancelRead(0)
 		// A QUIC FIN must not race a running Write. If flow control is
 		// blocking it, abort that direction to honor net.Conn.Close.
