@@ -26,6 +26,14 @@ switch ($native) {
 }
 $name = "xmesh-saas-$Version-$platform.exe"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('xmesh-saas-' + [guid]::NewGuid())
+function Get-XMeshAssetDigest([string]$FilePath) {
+    $digest = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $inputStream = [System.IO.File]::OpenRead($FilePath)
+        try { return [System.BitConverter]::ToString($digest.ComputeHash($inputStream)).Replace('-', '').ToLowerInvariant() }
+        finally { $inputStream.Dispose() }
+    } finally { $digest.Dispose() }
+}
 function Get-Asset([string]$FileName, [long]$Limit) {
     $dest = Join-Path $work $FileName
     if ($Offline) {
@@ -52,11 +60,11 @@ try {
     $pin = $pins[$platform]
     if ($pin -cnotmatch '^[a-f0-9]{64}$') { throw 'Missing pinned Windows client.' }
     $exe = Get-Asset $name 536870912
-    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $pin) { throw 'Client SHA-256 mismatch.' }
+    if ((Get-XMeshAssetDigest $exe) -ne $pin) { throw 'Client SHA-256 mismatch.' }
     $expected = Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe'
     & $exe update --install --offline $work --version $Version | Out-Null
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $expected -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash -ne $pin) { throw 'Check the installed client path and version.' }
+        (Get-XMeshAssetDigest $expected) -ne $pin) { throw 'Check the installed client path and version.' }
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }
 Write-Output "xmesh-saas $Version  $expected"
 if (!$NoLaunch) {
