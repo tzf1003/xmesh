@@ -1,0 +1,58 @@
+# Use absolute host paths. The host TLS proxy connects to https://127.0.0.1:9443.
+name: xmesh-saas
+services:
+  server:
+    image: xmesh-saas-server:${XMESH_SAAS_VERSION:?set the verified release version}
+    pull_policy: never
+    build:
+      context: ${XMESH_SERVER_CONTEXT:?set the server-context output path}
+      network: none
+      args:
+        VERSION: ${XMESH_SAAS_VERSION}
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:9443:9443/tcp"
+    command:
+      - --listen
+      - ":9443"
+      - --issuer
+      - ${XMESH_ISSUER:?set the public HTTPS origin}
+      - --cert
+      - /tls/fullchain.pem
+      - --key
+      - /tls/key.pem
+      - --device-websocket
+      - --saas-client-dir
+      - /saas
+      - --state-dir
+      - /state
+      - --scopes
+      - "devices:read sys:* fs:read:*"
+    environment:
+      - XMESH_SIGNUP_CODE
+    volumes:
+      - type: bind
+        source: ${XMESH_STATE_DIR:?set a private server state directory}
+        target: /state
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${XMESH_SAAS_DIR:?set the export-portal output path}
+        target: /saas
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${XMESH_TLS_DIR:?set the directory with fullchain.pem and key.pem}
+        target: /tls
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${XMESH_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}
+        target: /etc/ssl/certs/ca-certificates.crt
+        read_only: true
+        bind: {create_host_path: false}

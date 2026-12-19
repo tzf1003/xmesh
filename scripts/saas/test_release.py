@@ -1,0 +1,157 @@
+"""Offline release, installer and portal tests, with disposable signing keys."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+import release
+
+VERSION = 'v0.1.0-saas.1'
+WINDOWS = sys.platform == 'win32'
+
+
+def run(*argv, env=None, success=True):
+    proc = subprocess.run(argv, capture_output=True, env=env, timeout=300)
+    if (proc.returncode == 0) != success:
+        raise AssertionError(f'{Path(argv[0]).name}: unexpected exit {proc.returncode}\n{proc.stderr.decode(errors="replace")}')
+    return proc.stdout.decode(errors='replace')
+
+
+def keypair(path):
+    run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', path)
+    return path.with_suffix('.pub')
+
+
+class ReleaseChecks(unittest.TestCase):
+    def test_dependencies(self):
+        release.check_deps(release.CONNECTOR | {'github.com/tailscale/go-winio'}, release.CONNECTOR)
+        for path in ['tailscale.com/net/tsaddr', 'github.com/tailscale/wireguard-go/device',
+                     'golang.zx2c4.com/wireguard/windows', 'golang.zx2c4.com/wintun', 'gvisor.dev/gvisor/pkg/tcpip',
+                     'github.com/tzf1003/xmesh/internal/mesh']:
+            with self.assertRaises(ValueError):
+                release.check_deps([path], set())
+        for path in release.CONNECTOR:
+            with self.assertRaises(ValueError):
+                release.check_deps(release.CONNECTOR - {path}, release.CONNECTOR)
+
+    def test_release_identity(self):
+        release.validate(VERSION, release.GITHUB)
+        for v in ['v0.1.0', 'saas-' + VERSION, VERSION + '/..', 'v0.1.0-saas.01']:
+            with self.assertRaises(ValueError):
+                release.validate(v, release.GITHUB)
+        for url in ['http://example.org', 'https://example.org:65536', 'https://bad..label', 'https://a/b/..', 'https://example.org/?q=abc', "https://a/'id'"]:
+            with self.assertRaises(ValueError):
+                release.validate(VERSION, url)
+
+    def test_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            dist, out = work / 'dist', work / 'saas'
+            dist.mkdir()
+            pub = keypair(work / 'key')
+            other = keypair(work / 'other')
+            doc = dict(schema_version=1, product='xmesh-saas', channel='saas', version=VERSION, tag='saas-' + VERSION,
+                       clients={}, servers={}, installers={})
+            for target in release.TARGETS:
+                file = dist / release.client(VERSION, target)
+                file.write_bytes(target.encode())
+                doc['clients'][target] = release.record(file)
+            for name in release.INSTALLERS:
+                file = dist / name
+                file.write_bytes(name.encode())
+                doc['installers'][name] = release.record(file)
+            manifest = dist / release.MANIFEST
+            manifest.write_bytes(json.dumps(doc).encode())
+            run('ssh-keygen', '-Y', 'sign', '-n', release.NAMESPACE, '-f', work / 'key', manifest)
+            command = [sys.executable, '-B', release.HERE / 'release.py', 'export-portal', '--version', VERSION,
+                       '--input', dist, '--out', out, '--public-key']
+            run(*command, other, success=False)
+            run(*command, shutil.copy(pub, dist), success=False)
+            file.write_bytes(b'tampered')
+            run(*command, pub, success=False)
+            self.assertFalse(out.exists())
+            file.write_bytes(file.name.encode())
+            run(*command, pub)
+            run(*command, pub, success=False)
+            index = json.loads((out / 'manifest.json').read_bytes())
+            self.assertEqual(set(out.iterdir()), {out / VERSION, out / 'manifest.json'})
+            self.assertEqual(index, dict(version=VERSION, sha256={k: v['sha256'] for k, v in doc['clients'].items()}))
+            for target, digest in index['sha256'].items():
+                name = 'xmesh-saas-' + target + ('.exe' if target.startswith('windows-') else '')
+                self.assertEqual(hashlib.sha256((out / VERSION / name).read_bytes()).hexdigest(), digest)
+
+
+class NativeInstall(unittest.TestCase):
+    def test_signed_install_and_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            home, raw = root / 'user home', root / 'build'
+            home.mkdir()
+            env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home / '.config'),
+                       APPDATA=str(home / 'AppData'), LOCALAPPDATA=str(home / 'Local'))
+            cli = (home / 'Local/Programs/xmesh-saas/xmesh-saas.exe' if WINDOWS else home / '.local/bin/xmesh-saas')
+            cli.parent.mkdir(parents=True)
+            classic = cli.with_name('xmesh.exe' if WINDOWS else 'xmesh')
+            classic.write_bytes(b'classic')
+            target = '-'.join(run('go', 'env', 'GOOS', 'GOARCH').split())
+            pub = keypair(root / 'key')
+            tool = [sys.executable, '-B', release.HERE / 'release.py']
+            for v in ('v0.1.0-saas.0', VERSION):
+                dist = root / v
+                flags = ['--version', v, '--public-key', pub]
+                run(*tool, 'build', *flags, '--target', target, '--out', raw)
+                run(*tool, 'package', *flags, '--partial', '--input', raw, '--sign-key', root / 'key', '--out', dist)
+                run(*tool, 'verify', *flags, '--input', dist)
+                if v == VERSION:
+                    run(*tool, 'package', *flags, '--partial', '--input', raw, '--sign-key',
+                        keypair(root / 'unexpected').with_suffix(''), '--out', root / 'bad', success=False)
+                    self.assertFalse((root / 'bad').exists())
+                client = dist / release.client(v, target)
+                if target.startswith('linux-'):
+                    name = release.server(v, target)
+                    with tarfile.open(dist / (name + '.tar.gz')) as archive:
+                        self.assertEqual(archive.getnames(), [name + '/xmesh-server'])
+                        self.assertEqual(archive.getmembers()[0].mode, 0o755)
+                    image = root / ('image-' + v)
+                    run(*tool, 'server-context', *flags, '--input', dist, '--out', image)
+                    self.assertEqual(run(image / name, 'version').strip(), 'xmesh-server ' + v)
+                if WINDOWS:
+                    install = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', dist / 'install-saas.ps1',
+                               '-Offline', dist, '-Version', v, '-NoLaunch']
+                else:
+                    install = ['bash', dist / 'install-saas.sh', '--offline', dist, '--version', v, '--no-launch']
+                if v != VERSION:
+                    previous = install
+                    run(*install, env=env)
+                    self.assertEqual(run(cli, 'version', env=env).strip(), 'xmesh-saas ' + v)
+                    continue
+                run(cli, 'update', '--offline', dist, '--check', env=env)
+                with client.open('ab') as stream:
+                    stream.write(b'!')
+                run(cli, 'update', '--offline', dist, env=env, success=False)
+                run(*install, env=env, success=False)
+                self.assertIn('v0.1.0-saas.0', run(cli, 'version', env=env))
+                shutil.copyfile(raw / client.name, client)
+                run(cli, 'update', '--offline', dist, env=env)
+                run(*previous, env=env, success=False)
+                run(*install, env=env)
+                self.assertEqual(run(cli, 'version', env=env).strip(), 'xmesh-saas ' + v)
+                self.assertEqual(release.record(cli)['sha256'], release.record(client)['sha256'])
+                self.assertEqual(classic.read_bytes(), b'classic')
+                cmd = [*tool, 'commands', *flags, '--input', dist, '--migrate', '--server']
+                sh, ps = run(*cmd, 'https://mesh.example.com').splitlines()
+                for line, script, option in [(sh, 'install-saas.sh', '--migrate'), (ps, 'install-saas.ps1', '-Migrate')]:
+                    self.assertIn('/saas-' + VERSION + '/' + script, line)
+                    self.assertIn(release.record(dist / script)['sha256'], line)
+                    self.assertIn(option, line)
+                run(*cmd, "https://example.org/'", success=False)
+
+
+if __name__ == '__main__':
+    unittest.main()

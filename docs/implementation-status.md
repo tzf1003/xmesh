@@ -2,6 +2,10 @@
 
 本文件记录代码与验证状态；规范行为仍以契约和[符合性矩阵](conformance.md)为准。
 
+## SaaS 独立分支
+
+[单角色 Agent](saas.md)支持管理、热重启、CI 绑定、Pi、独立安装更新和迁移。本地连接器在操作边界切换中继和 QUIC，支持 HTTPS 兼容通道。协议与状态窗口见[私有连接契约](contracts/saas-private.md)。验证覆盖隔离的 IPv4、IPv6 内网和回环，公网跨 NAT、远端模型与实际 CI 作业需要部署环境验收。控制面使用单实例持久卷。
+
 ## 2026-10-15 实现范围
 
 | 范围 | 已实现行为 |
@@ -496,7 +500,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 
 ## 2026-12-18 独立平台与 P0 契约
 
-[架构约束](constraints/architecture.md#con-arch-02)允许一个 Go 模块提供 `xmesh` 和 `xmesh-server` 两个入口。节点保留 Agent、本机 Gateway、设备配对和单主体 Ingress。平台按账号隔离租户目录、身份、OAuth、会话与用量。设备执行和资源仲裁仍在 Agent。
+[架构约束](constraints/architecture.md#con-arch-02)允许一个 Go 模块提供 `xmesh`、`xmesh-saas` 和 `xmesh-server` 三个入口。经典节点保留 Agent、本机 Gateway、设备配对和单主体 Ingress。平台按账号隔离租户目录、身份、OAuth、会话与用量。设备执行和资源仲裁仍在 Agent。
 
 | 范围 | 实现边界与验证入口 |
 | --- | --- |

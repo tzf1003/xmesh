@@ -50,7 +50,7 @@ func sourceFiles(t *testing.T, root string) []string {
 	return files
 }
 
-// The desktop kernel and the hosted server share a single Go module.
+// Both clients and the hosted server share a single Go module.
 // conformance: CON-ARCH-02
 func Test_CONARCH02_ClientAndServer(t *testing.T) {
 	root := repositoryRoot(t)
@@ -102,19 +102,19 @@ func Test_CONARCH02_ClientAndServer(t *testing.T) {
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
-	if len(dirs) != 2 || dirs[0] != "cmd/xmesh" || dirs[1] != "cmd/xmesh-server" {
-		t.Fatalf("expected client and server package main directories, found %v", dirs)
+	if len(dirs) != 3 || dirs[0] != "cmd/xmesh" || dirs[1] != "cmd/xmesh-saas" || dirs[2] != "cmd/xmesh-server" {
+		t.Fatalf("expected both clients and server package main directories, found %v", dirs)
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "cmd"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || entries[0].Name() != "xmesh" || entries[1].Name() != "xmesh-server" {
+	if len(entries) != 3 || entries[0].Name() != "xmesh" || entries[1].Name() != "xmesh-saas" || entries[2].Name() != "xmesh-server" {
 		names := []string{}
 		for _, entry := range entries {
 			names = append(names, entry.Name())
 		}
-		t.Fatalf("cmd/ must contain the client and hosted server, found %v", names)
+		t.Fatalf("cmd/ must contain both clients and the hosted server, found %v", names)
 	}
 	if len(cgo) != 0 {
 		t.Fatalf("non-test sources must not import \"C\" (cgo breaks single-source cross-compilation): %v", cgo)
@@ -175,6 +175,11 @@ func Test_CONARCH02_CrossCompile(t *testing.T) {
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("go build for %s/%s failed: %v\n%s", target.goos, target.goarch, err, output)
 			}
+			saas := exec.Command(goTool, "build", "-trimpath", "-o", out+"-saas", "./cmd/xmesh-saas")
+			saas.Dir, saas.Env = root, cmd.Env
+			if output, err := saas.CombinedOutput(); err != nil {
+				t.Fatalf("build SaaS Agent for %s/%s: %v\n%s", target.goos, target.goarch, err, output)
+			}
 			if target.goos == "linux" {
 				server := exec.Command(goTool, "build", "-trimpath", "-o", out+"-server", "./cmd/xmesh-server")
 				server.Dir, server.Env = root, cmd.Env
@@ -186,5 +191,31 @@ func Test_CONARCH02_CrossCompile(t *testing.T) {
 				t.Fatal("binary not produced:", err)
 			}
 		})
+	}
+}
+
+// conformance: CON-ARCH-02
+func Test_CONARCH02_SaaSAgentDependencies(t *testing.T) {
+	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-deps", "./cmd/xmesh-saas")
+	cmd.Dir = repositoryRoot(t)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list SaaS dependencies: %v\n%s", err, output)
+	}
+	agent := false
+	for dep := range strings.FieldsSeq(string(output)) {
+		name, ok := strings.CutPrefix(dep, "github.com/tzf1003/xmesh/internal/")
+		if !ok {
+			continue
+		}
+		switch name {
+		case "role/agent":
+			agent = true
+		case "app", "mesh", "mdns", "connectivity", "role/gateway", "role/ingress", "hosted", "hostaccount", "hostbilling", "hostportal":
+			t.Errorf("SaaS client must only run the Agent role, found %s", name)
+		}
+	}
+	if !agent {
+		t.Error("missing device Agent")
 	}
 }

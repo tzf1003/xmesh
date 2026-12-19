@@ -14,7 +14,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tzf1003/xmesh/internal/audit"
-	"github.com/tzf1003/xmesh/internal/computer"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/cwd"
 	"github.com/tzf1003/xmesh/internal/device"
@@ -30,24 +29,6 @@ type connectNode struct {
 	state string
 	cfg   *config.Config
 }
-
-// The default desktop client sends a disconnect RPC on Close even when
-// computer tools are disabled. A connect node never owns a desktop session.
-type connectNoDesktop struct{}
-
-func (connectNoDesktop) Info(context.Context) (computer.Info, error) {
-	return computer.Info{}, errors.ErrUnsupported
-}
-func (connectNoDesktop) Capture(context.Context, computer.CaptureRequest) (computer.Frame, error) {
-	return computer.Frame{}, errors.ErrUnsupported
-}
-func (connectNoDesktop) Execute(context.Context, computer.Execution) (computer.ActionResult, error) {
-	return computer.ActionResult{}, errors.ErrUnsupported
-}
-func (connectNoDesktop) Release(context.Context, computer.Execution) error {
-	return errors.ErrUnsupported
-}
-func (connectNoDesktop) Close() error { return nil }
 
 func (opts connectOptions) prepareNode(out io.Writer) (*connectNode, error) {
 	home, err := os.UserHomeDir()
@@ -148,7 +129,7 @@ func (n *connectNode) serve(ctx context.Context, binding hostwire.Binding, out i
 		return err
 	}
 	defer log.Close()
-	a, err := agent.New(config.Static(n.cfg), agent.WithComputerProvider(connectNoDesktop{}))
+	a, err := agent.New(config.Static(n.cfg), agent.WithoutDesktop())
 	if err != nil {
 		return err
 	}

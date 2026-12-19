@@ -18,6 +18,7 @@ var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-
 // A dedicated, read-only release directory is mounted by the operator. Keep the
 // verified files open so even an atomic release switch cannot mix two versions.
 type Downloads struct {
+	prefix   string
 	manifest []byte
 	files    map[string]download
 }
@@ -35,6 +36,15 @@ func (d *Downloads) Close() {
 }
 
 func OpenDownloads(dir string) (*Downloads, error) {
+	return openDownloads(dir, "/client/", "xmesh-", releaseVersion)
+}
+
+// OpenSaaSDownloads only exposes the dedicated Agent channel. The publisher
+// signature is verified when preparing this read-only mirror.
+func OpenSaaSDownloads(dir string) (*Downloads, error) {
+	return openDownloads(dir, "/saas/", "xmesh-saas-", regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-saas\.(0|[1-9][0-9]*)$`))
+}
+func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -50,10 +60,10 @@ func OpenDownloads(dir string) (*Downloads, error) {
 		SHA256  map[string]string `json:"sha256"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
-	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !releaseVersion.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
+	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !version.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
 		return nil, errors.New("invalid client manifest")
 	}
-	d := &Downloads{manifest: raw, files: map[string]download{}}
+	d := &Downloads{prefix: prefix, manifest: raw, files: map[string]download{}}
 	success := false
 	defer func() {
 		if !success {
@@ -61,12 +71,15 @@ func OpenDownloads(dir string) (*Downloads, error) {
 		}
 	}()
 	for target, sum := range manifest.SHA256 {
-		name := "xmesh-" + target
+		name := stem + target
 		switch target {
 		case "darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64":
 		case "windows-arm64", "windows-amd64":
 			name += ".exe"
 		case "mac-dmg":
+			if prefix != "/client/" {
+				return nil, errors.New("desktop downloads require the desktop channel")
+			}
 			name = "xmesh-mac-arm64.dmg"
 		default:
 			return nil, errors.New("unknown client platform")
@@ -80,7 +93,7 @@ func OpenDownloads(dir string) (*Downloads, error) {
 		if err != nil {
 			return nil, err
 		}
-		d.files["/client/"+filepath.ToSlash(path)] = download{file, info, sum}
+		d.files[prefix+filepath.ToSlash(path)] = download{file, info, sum}
 		h := sha256.New()
 		if n, err := io.Copy(h, file); err != nil || n != info.Size() || hex.EncodeToString(h.Sum(nil)) != sum {
 			return nil, fmt.Errorf("client checksum mismatch for %s", target)
@@ -104,7 +117,7 @@ func (d *Downloads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.URL.Path == "/client/manifest.json" {
+	if r.URL.Path == d.prefix+"manifest.json" {
 		h.Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
 			w.Write(d.manifest)

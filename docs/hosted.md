@@ -2,6 +2,12 @@
 
 `xmesh-server` 在一个 HTTPS 端口上提供账号控制台、OAuth 授权、租户 MCP 和设备中继。客户端 `xmesh` 保留本地 Agent、可选 Gateway、离线配对和原有网络路径。两端应使用含 `bind` 与 `xmesh-server` 的同一版构建。可以先用隔离验收验证整条链路。
 
+## SaaS Agent 与反向代理
+
+[SaaS 客户端](saas.md)使用独立签名通道。按[发行手册](../scripts/saas/README.md)导出已验签的六平台客户端，给服务添加 `--saas-client-dir /saas` 只读挂载。`--client-dir` 可同时为经典客户端提供下载。确保反向代理保留 Host、WebSocket Upgrade 和子协议，对 `/v1/device-poll` 的普通 HTTPS POST 禁用缓存与响应缓冲，读超时应覆盖长轮询。启用 `--device-websocket` 同时提供两条设备通道。浏览器端可在 Cloudflare 边缘使用 HTTP/3，回源使用经过证书验证的 HTTPS。
+
+默认平台的自动模式会后台尝试 `stun.xs2api.com:3478`。公网 STUN 需要独立的 DNS 直连记录和 UDP 服务，建议部署在独立主机。自建平台通过 `--stun 主机:端口` 显式指定。见 [STUN 运维](../internal/saasstun/README.md)和[私有连接契约](contracts/saas-private.md)。STUN 不可达时仍能使用局域网候选和中继。
+
 ## 在开发机验证
 
 在仓库根目录执行下列命令，需要 `go.mod` 指定的 Go 版本和 Python 3.11 或更新版本。验收适用于 macOS、Linux。

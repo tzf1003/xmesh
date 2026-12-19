@@ -1,0 +1,435 @@
+// Command xmesh-saas starts the single-role managed Agent.
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/cwd"
+	"github.com/tzf1003/xmesh/internal/filelock"
+	"github.com/tzf1003/xmesh/internal/hostclient"
+	"github.com/tzf1003/xmesh/internal/hostwire"
+	"github.com/tzf1003/xmesh/internal/privdir"
+	"github.com/tzf1003/xmesh/internal/saasagent"
+	"github.com/tzf1003/xmesh/internal/saasdaemon"
+	"github.com/tzf1003/xmesh/internal/saaslogin"
+	"github.com/tzf1003/xmesh/internal/saasmigrate"
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+var version = "v0.1.0-saas.1"
+
+const usage = `XMesh SaaS · Agent
+  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly]
+  xmesh-saas connect --server https://平台域名 --migrate [--source 原状态目录]
+  xmesh-saas connector enable [--server https://xs2api.com] [--workspace 目录] [--migrate]
+  xmesh-saas connector status|disable|stdio [--server https://xs2api.com]
+  xmesh-saas status
+  xmesh-saas disconnect --server https://平台域名
+  xmesh-saas update
+  xmesh-saas version
+
+首次连接请在控制台输入配对码，在本机确认所属账号、工作区与管理权限。
+--route private-direct|relay          自动连接或仅云端中继
+--stun 主机:端口                       指定 UDP 地址发现服务
+--readonly                            锁定工作区为只读
+--bind-stdin                          从标准输入读取平台绑定链接，随后确认
+--migrate                             从已停止的旧版导入，保留原安装与备份
+按 Ctrl+C 停止本次运行。disconnect 清除本机平台授权，平台设备登记由账号在控制台撤销。`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+type options struct {
+	command                         string
+	server, workspace, source, stun string
+	migrate, readOnly, stdin        bool
+	route                           hostwire.Route
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprintln(out, usage)
+		return nil
+	}
+	if args[0] == "connector" {
+		if len(args) < 2 {
+			return errors.New("请指定 connector enable、status、disable 或 stdio")
+		}
+		switch args[1] {
+		case "enable", "run", "disable", "status", "stdio":
+		default:
+			return errors.New("连接器操作无效")
+		}
+		args = args[1:]
+	} else if args[0] == "run" || args[0] == "enable" || args[0] == "disable" || args[0] == "stdio" {
+		return errors.New("请使用 connector 子命令")
+	}
+	switch args[0] {
+	case "version", "--version":
+		fmt.Fprintln(out, "xmesh-saas", version)
+		return nil
+	case "update":
+		return updateCommand(ctx, args[1:])
+	case "connect", "disconnect", "enable", "status", "disable", "stdio", "run":
+	default:
+		return errors.New("请运行 xmesh-saas --help 查看用法")
+	}
+	o := options{command: args[0]}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&o.server, "server", "https://xs2api.com", "")
+	if args[0] == "connect" || args[0] == "enable" {
+		flags.StringVar(&o.workspace, "workspace", "", "")
+		flags.StringVar(&o.source, "source", "", "")
+		flags.BoolVar(&o.migrate, "migrate", false, "")
+		flags.BoolVar(&o.readOnly, "readonly", false, "")
+		flags.BoolVar(&o.stdin, "bind-stdin", false, "")
+		flags.StringVar(&o.route.Kind, "route", "private-direct", "")
+		flags.StringVar(&o.stun, "stun", "", "")
+	}
+	err := flags.Parse(args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(out, usage)
+		return nil
+	}
+	o.server = strings.TrimSuffix(strings.ToLower(o.server), "/")
+	if err != nil || flags.NArg() != 0 || !hostwire.ValidOrigin(o.server) || o.source != "" && !o.migrate {
+		return errors.New("请检查 HTTPS 平台地址和选项，详见 xmesh-saas --help")
+	}
+	if args[0] == "connect" || args[0] == "enable" {
+		switch o.route.Kind {
+		case "auto", "private-direct", "relay":
+		default:
+			return errors.New("请指定有效的连接方式")
+		}
+	}
+	root, err := os.UserConfigDir()
+	if err != nil || !filepath.IsAbs(root) || os.MkdirAll(root, 0700) != nil {
+		return errors.New("无法打开用户配置目录")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	base := filepath.Join(root, "xmesh-saas")
+	if err := ensurePrivate(base); err != nil {
+		return err
+	}
+	hash := sha256.Sum256([]byte(o.server))
+	state := filepath.Join(base, fmt.Sprintf("%x", hash[:16]))
+	switch o.command {
+	case "status":
+		return showStatus(ctx, state, o.server, out)
+	case "stdio":
+		return stdio(ctx, state, o.server)
+	case "disable":
+		if err := saasdaemon.Disable(ctx, o.server, state); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "连接器后台启动已关闭。已保留设备绑定和钥匙串授权。")
+		return nil
+	}
+	acquire, stop := context.WithTimeout(ctx, 250*time.Millisecond)
+	lock, err := filelock.Acquire(acquire, state+".lock")
+	stop()
+	if err != nil {
+		return errors.New("此平台的 SaaS Agent 正在运行，请先停止当前实例")
+	}
+	defer func() {
+		if lock != nil {
+			lock.Close()
+		}
+	}()
+	reader := bufio.NewReaderSize(in, 4096)
+	if args[0] == "disconnect" {
+		if err := privdir.Verify(state); err != nil {
+			return errors.New("未找到当前平台的本机授权")
+		}
+		if !confirm(ctx, reader, out, "清除 "+o.server+" 在此设备的本机授权？") {
+			return errors.New("已取消")
+		}
+		if entry, err := readConsent(state, o.server); err == nil {
+			if _, e := os.Stat(filepath.Join(state, "connector-settings.json")); e == nil {
+				if e = saaslogin.Forget(o.server, entry.Tenant); e != nil {
+					return e
+				}
+				os.Remove(filepath.Join(state, "connector-settings.json"))
+			}
+		}
+		if _, err := hostclient.Unbind(ctx, state); err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(state, "consent.json")); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		fmt.Fprintln(out, "本机授权已清除，请在控制台撤销对应的设备登记。")
+		return nil
+	}
+	if o.migrate {
+		result, err := saasmigrate.Import(ctx, o.source, state, o.server)
+		if err != nil {
+			return err
+		}
+		if o.workspace == "" {
+			o.workspace = result.Workspace
+		}
+		fmt.Fprintln(out, "已导入旧版节点，原安装与迁移备份已保留。后续启动可省略 --migrate。")
+	}
+	if err := ensurePrivate(state); err != nil {
+		return err
+	}
+	for _, p := range []string{"identity-v2", "hosted"} {
+		if st, err := os.Lstat(filepath.Join(state, p)); err == nil && !st.IsDir() || err != nil && !os.IsNotExist(err) {
+			return errors.New("设备状态路径无效")
+		}
+	}
+	release, err := saasmigrate.LockSource(ctx, state)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	if err := o.connect(ctx, root, state, reader, out); err != nil {
+		return err
+	}
+	if o.command != "enable" {
+		return nil
+	}
+	release()
+	release = nil
+	lock.Close()
+	lock = nil
+	if err := saasdaemon.Enable(ctx, o.server, state); err != nil {
+		return err
+	}
+	return waitConnected(ctx, state, o.server, out)
+}
+
+func ensurePrivate(dir string) error {
+	if st, err := os.Lstat(dir); err == nil {
+		if !st.IsDir() || privdir.Verify(dir) != nil {
+			return errors.New("需要私有状态目录")
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return privdir.Ensure(dir)
+}
+
+// Only the local terminal sets the workspace ceiling and the read-only lock.
+// No credential is stored in this separate consent receipt.
+type consent struct {
+	Server    string `json:"server"`
+	Tenant    string `json:"tenant"`
+	Device    string `json:"device"`
+	Pin       string `json:"pin"`
+	Workspace string `json:"workspace"`
+	ReadOnly  bool   `json:"readonly"`
+}
+
+func workspace(raw, root string) (string, error) {
+	bad := errors.New("请选择真实、独立的工作目录，避开用户主目录、磁盘根目录及应用状态目录")
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return "", bad
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return "", bad
+	}
+	if raw == "" {
+		raw = filepath.Join(home, "XMesh Share")
+		if err := os.Mkdir(raw, 0700); err != nil && !os.IsExist(err) {
+			return "", bad
+		}
+	}
+	st, err := os.Lstat(raw)
+	if err != nil || !st.IsDir() {
+		return "", bad
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", bad
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil || !hostclient.Printable(real) || strings.Contains(real, "$HOME") || strings.Contains(real, "%USERPROFILE%") || filepath.Dir(real) == real || cwd.Within(home, real) || cwd.Within(real, root) || cwd.Within(root, real) {
+		return "", bad
+	}
+	return real, nil
+}
+
+func (o options) connect(ctx context.Context, root, state string, in *bufio.Reader, out io.Writer) error {
+	var b hostwire.Binding
+	var prev consent
+	var err error
+	receipt := filepath.Join(state, "consent.json")
+	if raw, e := os.ReadFile(receipt); e == nil {
+		if !saaswire.Decode(raw, &prev) || prev.Server != o.server {
+			return errors.New("本机授权记录无效")
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	if o.command == "run" {
+		data, e := os.ReadFile(filepath.Join(state, "connector-settings.json"))
+		var settings connectorSettings
+		if e != nil || !saaswire.Decode(data, &settings) || (settings.Route != "private-direct" && settings.Route != "relay") || prev.Device == "" {
+			return errors.New("连接器需要重新启用")
+		}
+		o.route.Kind = settings.Route
+		o.stun = settings.STUN
+	}
+	// Private deployments opt in with their own discovery endpoint.
+	if o.server == "https://xs2api.com" && o.route.Kind != "relay" && o.stun == "" {
+		o.stun = "stun.xs2api.com:3478"
+	}
+	if o.workspace == "" {
+		o.workspace = prev.Workspace
+		if o.workspace == "" {
+			migrated, err := saasmigrate.Inspect(state)
+			if err != nil {
+				return err
+			}
+			o.workspace = migrated.Workspace
+		}
+	}
+	work, err := workspace(o.workspace, root)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"receipt.json", "binding.json"} {
+		if _, err := os.Lstat(filepath.Join(state, "hosted", name)); os.IsNotExist(err) {
+			continue
+		}
+		wait, stop := context.WithTimeout(ctx, 5*time.Second)
+		b, err = hostclient.Resume(wait, state)
+		stop()
+		if err != nil || b.Server != o.server {
+			return errors.New("无法验证本机绑定，请核对平台地址和设备身份")
+		}
+		break
+	}
+	label, _ := os.Hostname()
+	label = strings.Trim(regexp.MustCompile(`[^a-z0-9-]+`).ReplaceAllString(strings.ToLower(label), "-"), "-")
+	if label == "" {
+		label = "xmesh"
+	}
+	label = label[:min(len(label), 55)] + "-saas"
+	fmt.Fprintf(out, "XMesh SaaS · Agent %s\n平台 %s\n工作区 %s\n", version, o.server, work)
+	pin := b.FP
+	var link hostwire.Link
+	if o.command == "run" && (b.DeviceID == "" || prev.Device != b.DeviceID || prev.Tenant != b.TenantID || prev.Pin != b.FP) {
+		return errors.New("连接器授权已失效")
+	}
+	if b.DeviceID == "" {
+		if o.stdin {
+			line, e := in.ReadSlice('\n')
+			if e != nil {
+				return errors.New("请从标准输入提供一行完整的绑定链接")
+			}
+			link, err = hostwire.ParseLink(strings.TrimSpace(string(line)))
+		} else {
+			var email string
+			link, email, err = hostclient.PairCode(ctx, o.server, out, nil)
+			if err == nil {
+				fmt.Fprintln(out, "授权邮箱", email)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if link.Server != o.server {
+			return hostwire.ErrLink
+		}
+		pin = link.FP
+	} else if o.stdin {
+		return errors.New("设备已有绑定，请先核对当前平台登记")
+	} else {
+		fmt.Fprintln(out, "已登记的租户", b.TenantID)
+	}
+	if prev.ReadOnly {
+		o.readOnly = true
+	}
+	next := consent{Server: o.server, Workspace: work, ReadOnly: o.readOnly, Pin: pin, Tenant: b.TenantID, Device: b.DeviceID}
+	if next != prev || b.DeviceID == "" {
+		mode := "读写"
+		if o.readOnly {
+			mode = "只读"
+		}
+		fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、绑定本机允许的 CI 仓库。OAuth 授权的客户端可在工作区内%s文件和查看系统信息。\n", pin, mode)
+		if !confirm(ctx, in, out, "确认此平台及工作区授权？") {
+			return errors.New("已取消连接")
+		}
+		if b.DeviceID == "" {
+			wait, stop := context.WithTimeout(ctx, 48*time.Second)
+			b, err = hostclient.Bind(wait, state, link, label)
+			stop()
+			if err != nil {
+				_, safe := hostclient.BindingFailure(err)
+				return safe
+			}
+			next.Tenant = b.TenantID
+			next.Device = b.DeviceID
+		}
+		if err := saasagent.WritePrivate(receipt, next); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(out, "设备 %s\n", b.DeviceID)
+	if o.route.Kind == "auto" {
+		o.route.Kind = "private-direct"
+	}
+	if o.command == "enable" {
+		if _, err := saaslogin.Login(ctx, b.Server, b.TenantID, out); err != nil {
+			return err
+		}
+		return saasagent.WritePrivate(filepath.Join(state, "connector-settings.json"), connectorSettings{Route: o.route.Kind, STUN: o.stun})
+	}
+	var login saasagent.Login
+	if o.command == "run" {
+		login, err = saaslogin.Restore(b.Server, b.TenantID)
+		if err != nil {
+			return err
+		}
+	}
+	return saasagent.Run(ctx, saasagent.Options{Login: login, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Route: o.route, Output: out})
+}
+
+func confirm(ctx context.Context, in *bufio.Reader, out io.Writer, text string) bool {
+	fmt.Fprint(out, text, " [y/N] ")
+	answer := make(chan bool, 1)
+	go func() {
+		raw, err := in.ReadSlice('\n')
+		value := strings.ToLower(strings.TrimSpace(string(raw)))
+		answer <- err == nil && (value == "y" || value == "yes")
+	}()
+	select {
+	case <-ctx.Done():
+		return false
+	case yes := <-answer:
+		return yes && ctx.Err() == nil
+	}
+}

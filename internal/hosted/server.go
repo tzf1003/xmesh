@@ -37,6 +37,7 @@ type Options struct {
 	Admission                AdmissionHook
 	Usage                    UsageEmitter
 	Clients                  http.Handler
+	SaaSClients              http.Handler
 }
 type Platform struct {
 	opts      Options
@@ -59,6 +60,7 @@ type attempt struct {
 }
 
 type tenant struct {
+	results    commandResults
 	id         string
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -73,6 +75,9 @@ type tenant struct {
 	usage      UsageEmitter
 	edge       http.Handler
 	enrollment sync.Mutex
+	agents     map[string]*agentChannel
+	auth       *oauth.Server
+	leases     map[string]*lease
 	seen       sync.Map
 }
 
@@ -151,6 +156,8 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.HandleFunc("POST /v1/connect/poll", p.connectDevice)
 	mux.HandleFunc("POST /v1/connect/approve", p.manage)
 	mux.HandleFunc("POST /v1/revoke", p.manage)
+	mux.HandleFunc("POST /v1/agent", p.manage)
+	mux.HandleFunc("GET /v1/relay/{tenant}/agent", p.agentRelay)
 	mux.HandleFunc("POST /v1/bootstrap/redeem", p.redeem)
 	mux.HandleFunc("GET /v1/relay/{tenant}/mesh/v2/link", p.relay)
 	mux.HandleFunc("/t/{tenant}/{rest...}", p.tenantHTTP)
@@ -160,6 +167,12 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	if o.Clients != nil {
 		mux.Handle("/client/", o.Clients)
 	}
+	if o.SaaSClients != nil {
+		mux.Handle("/saas/", o.SaaSClients)
+	}
+	mux.HandleFunc("POST /v1/agent/result", p.manage)
+	mux.HandleFunc("POST /v1/relay/{tenant}/negotiate", p.negotiate)
+	mux.HandleFunc("GET /v1/relay/{tenant}/private", p.privateRelay)
 	mux.Handle("/", hostportal.Handler())
 	p.connect = newConnectStore(ctx)
 	success = true
@@ -260,6 +273,8 @@ func (p *Platform) getTenant(id string) (*tenant, error) {
 		cancel()
 		return nil, e
 	}
+	t.auth = authorizer
+	t.leases = make(map[string]*lease)
 	t.edge = authorizer.Handler(t.mcpHandler())
 	p.tenants[id] = t
 	return t, nil
@@ -465,6 +480,10 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 201, invite)
+	case "/v1/agent/result":
+		t.agentResult(w, r)
+	case "/v1/agent":
+		t.manageAgent(w, r)
 	case "/v1/revoke":
 		var in struct {
 			ID string `json:"device_id"`
@@ -482,6 +501,11 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 				reject(w, 500, "storage_unavailable")
 			}
 			return
+		}
+		t.closeLeasesLocked(in.ID)
+		if ch := t.agents[in.ID]; ch != nil {
+			delete(t.agents, in.ID)
+			ch.cancel()
 		}
 		if e = t.reconcile(p.ctx); e != nil {
 			t.links.DisablePath(device.ServerRelay)

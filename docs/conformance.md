@@ -17,7 +17,7 @@
 
 | 内容 | 位置 |
 | --- | --- |
-| CON-ARCH-02 双入口和交叉编译 | `Test_CONARCH02_ClientAndServer` 检查模块和命令目录，`Test_CONARCH02_HostedServerDependencies` 检查服务端传递依赖。`XMESH_TEST_CROSSBUILD=1` 时 `Test_CONARCH02_CrossCompile` 构建节点六个目标及服务端 Linux amd64、arm64 |
+| CON-ARCH-02 命令入口和交叉编译 | `Test_CONARCH02_ClientAndServer` 检查模块和命令目录，`Test_CONARCH02_HostedServerDependencies` 和 `Test_CONARCH02_SaaSAgentDependencies` 检查服务端与独立 Agent 的传递依赖。`XMESH_TEST_CROSSBUILD=1` 时 `Test_CONARCH02_CrossCompile` 构建节点六个目标及服务端 Linux amd64、arm64 |
 | 门 1、门 2 的进程级冒烟 | `scripts/smoke_local.py`（L1 与 `--pat`）、`scripts/smoke_backend.py`，在 `go.yml` 三个系统的矩阵里运行 |
 | 门 3 的 tailnet 互联（仅直连路径） | `headscale.yml`：一次性 Headscale、两个 tsnet 节点互调、`Test_TailnetPeerConnectivity` |
 | 门 4 的 OAuth 协议路径 | `headscale.yml` 里的 `scripts/oauth_client.py`：动态注册、PKCE、登录、`tools/list`、`exec_run`；证明协议，不证明 claude.ai 的展示 |

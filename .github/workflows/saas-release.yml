@@ -1,0 +1,152 @@
+name: XMesh SaaS release
+on:
+  push:
+    tags: ['saas-v*.*.*-saas.*']
+
+permissions:
+  contents: read
+concurrency:
+  group: saas-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOFLAGS: -mod=readonly
+
+jobs:
+  build:
+    if: github.repository == 'tzf1003/xmesh' && github.ref_type == 'tag' && vars.XMESH_SAAS_PUBLISHER_KEY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        goos: [darwin, linux, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - name: Check SaaS tag
+        run: |
+          [[ $GITHUB_REF_NAME =~ ^saas-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-saas\.(0|[1-9][0-9]*)$ ]]
+          echo "VERSION=${GITHUB_REF_NAME#saas-}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+          cache: npm
+          cache-dependency-path: packages/saas-pi/package-lock.json
+      - name: Build embedded Pi worker
+        run: |
+          npm ci --prefix packages/saas-pi
+          npm run build --prefix packages/saas-pi
+          test -s internal/saaspi/assets/worker.cjs.gz
+          gzip -t internal/saaspi/assets/worker.cjs.gz
+      - name: Check connector, QUIC, keyring and runtime network dependencies
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          go list -deps ./cmd/xmesh-saas ./cmd/xmesh-server | python3 scripts/saas/release.py check-deps
+      - name: Build SaaS Agent and matching Linux server
+        env:
+          PUBLISHER: ${{ vars.XMESH_SAAS_PUBLISHER_KEY }}
+          TARGET: ${{ matrix.goos }}-${{ matrix.goarch }}
+        run: |
+          printf '%s\n' "$PUBLISHER" > "$RUNNER_TEMP/publisher.pub"
+          python3 scripts/saas/release.py build --version "$VERSION" --public-key "$RUNNER_TEMP/publisher.pub" --target "$TARGET" --out raw
+      - name: Run native checks and isolated installation tests
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          XMESH_PI_REQUIRE_BUNDLE: '1'
+        run: |
+          test "$(raw/xmesh-saas-${VERSION}-linux-amd64 version)" = "xmesh-saas $VERSION"
+          test "$(raw/xmesh-server-${VERSION}-linux-amd64 version)" = "xmesh-server $VERSION"
+          go test -count=1 -race ./internal/saasupdate ./cmd/xmesh-saas ./cmd/xmesh-server
+          go test -count=1 -run TestEmbeddedPi ./internal/saaspi
+          python3 -B -m unittest discover -s scripts/saas
+      - uses: actions/upload-artifact@v4
+        with:
+          name: saas-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: raw/*
+          if-no-files-found: error
+          retention-days: 2
+
+  native-install:
+    needs: build
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+          cache: npm
+          cache-dependency-path: packages/saas-pi/package-lock.json
+      - run: npm ci --prefix packages/saas-pi
+      - run: npm run build --prefix packages/saas-pi
+      - run: python -B -m unittest discover -s scripts/saas
+
+  publish:
+    needs: [build, native-install]
+    environment: saas-release
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: saas-*
+          path: raw
+          merge-multiple: true
+      - name: Package and sign the release manifest
+        env:
+          PUBLISHER: ${{ vars.XMESH_SAAS_PUBLISHER_KEY }}
+          SIGNING_KEY: ${{ secrets.XMESH_SAAS_SIGNING_KEY }}
+        run: |
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/saas.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          printf '%s\n' "$PUBLISHER" > "$RUNNER_TEMP/publisher.pub"
+          python3 scripts/saas/release.py package --version "${GITHUB_REF_NAME#saas-}" --input raw --out dist --public-key "$RUNNER_TEMP/publisher.pub" --sign-key "$key"
+      - name: Verify all assets and export a test hostportal directory
+        run: |
+          python3 scripts/saas/release.py export-portal --version "${GITHUB_REF_NAME#saas-}" --public-key "$RUNNER_TEMP/publisher.pub" --input dist --out "$RUNNER_TEMP/saas-portal"
+          XMESH_SAAS_PORTAL_TEST_DIR="$RUNNER_TEMP/saas-portal" go test -count=1 ./scripts/saas
+      - name: Smoke-test the verified Linux server image
+        run: |
+          version="${GITHUB_REF_NAME#saas-}"
+          python3 scripts/saas/release.py server-context --version "$version" --public-key "$RUNNER_TEMP/publisher.pub" --input dist --out "$RUNNER_TEMP/saas-image"
+          docker build --network none --build-arg VERSION="$version" -t "xmesh-saas-server:$version" "$RUNNER_TEMP/saas-image"
+          test "$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true "xmesh-saas-server:$version" version)" = "xmesh-server $version"
+      - name: Publish independent SaaS prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease --latest=false \
+            --title "XMesh SaaS ${GITHUB_REF_NAME#saas-}" \
+            --notes 'XMesh SaaS Agent, connector and Linux server. Verify saas-manifest.json.sig using the approved SaaS publisher key before installation.'

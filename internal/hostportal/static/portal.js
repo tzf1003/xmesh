@@ -1,5 +1,6 @@
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
+import { setupAgent } from './agent.js';
 
 const $ = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false });
@@ -34,9 +35,10 @@ const messages = new Map(Object.entries({
 }));
 
 class APIError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -44,9 +46,12 @@ function message(error) {
   return error instanceof APIError ? error.message : '处理响应时出错，请刷新后重试。';
 }
 
-async function api(path, body) {
+async function api(path, body, { signal, timeoutMs = 12000 } = {}) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, timeoutMs);
   try {
     const init = {
       signal: controller.signal, mode: 'same-origin', credentials: 'same-origin',
@@ -67,9 +72,11 @@ async function api(path, body) {
     } catch {
       // Report the HTTP status even if a proxy returned a non-JSON error page.
     }
-    if (!response.ok || data?.error) {
+    const completed = path === 'agent/result' && data?.state === 'complete';
+    const management = path === 'agent' || path === 'agent/result';
+    if (!response.ok || (data?.error && !completed) || (management && response.status !== 200)) {
       const fallback = response.status >= 500 ? 'API 服务暂时不可用' : '请求失败';
-      throw new APIError(messages.get(data?.error) || `${fallback}（HTTP ${response.status}），请稍后重试。`, response.status);
+      throw new APIError(messages.get(data?.error) || `${fallback}（HTTP ${response.status}），请稍后重试。`, response.status, data?.error);
     }
     if (!raw && (path === 'logout' || path === 'revoke')) return;
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new APIError('API 返回的内容无效，请检查服务状态。');
@@ -79,6 +86,7 @@ async function api(path, body) {
     throw new APIError(controller.signal.aborted ? 'API 响应超时，请检查网络后重试。' : '无法连接 API，请检查网络或服务状态。');
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -122,10 +130,12 @@ function setSignup(enabled) {
 
 function resetOverview({ keepData = false } = {}) {
   clearTimeout(pairingPoll);
+  agent.close();
+  for (const button of $('devices').querySelectorAll('.manage')) button.disabled = true;
   $('binding').close();
   $('connect').close();
   clearBinding();
-  for (const id of ['add', 'first-device', 'renew', 'launch', 'approve-code', 'checkout', 'portal']) $(id).disabled = true;
+  for (const id of ['add', 'first-device', 'renew', 'launch', 'connector-open', 'approve-code', 'checkout', 'portal']) $(id).disabled = true;
   if (keepData) return;
   selectedID = null;
   knownDevices.clear();
@@ -140,6 +150,7 @@ function resetOverview({ keepData = false } = {}) {
 
 function signOut(reason) {
   account = null;
+  agent.clearRequests();
   resetOverview();
   notice('account-email');
   notice('avatar');
@@ -241,6 +252,8 @@ function renderTime(element, raw) {
   element.title = date.toLocaleString('zh-CN', { hour12: false });
 }
 
+const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut });
+
 function deviceRow(device) {
   const row = $('device-row').content.firstElementChild.cloneNode(true);
   const name = device.name || device.device_id;
@@ -254,7 +267,21 @@ function deviceRow(device) {
   const times = row.querySelectorAll('time');
   renderTime(times[0], device.last_seen);
   renderTime(times[1], device.bound_at);
-  const button = row.querySelector('button');
+  const manage = row.querySelector('.manage');
+  function updateControl() {
+    const lookup = !device.online && agent.hasPending(id);
+    manage.disabled = !device.online && !lookup;
+    manage.querySelector('span').textContent = lookup ? '查询结果' : '管理';
+    manage.setAttribute('aria-label', lookup ? `查询 ${name} 的操作结果` : `管理 ${name}`);
+    manage.title = manage.disabled ? '设备上线后可管理' : '';
+  }
+  updateControl();
+  manage.addEventListener('click', () => {
+    if (busy || manage.disabled) return;
+    if (!device.online) $('agent').addEventListener('close', updateControl, { once: true });
+    agent.open(id, name, code.textContent, device.online);
+  });
+  const button = row.querySelector('.revoke');
   button.setAttribute('aria-label', `撤销 ${name} 的绑定`);
   button.addEventListener('click', () => {
     if (busy) return;
@@ -336,7 +363,7 @@ function render(data) {
   notice('mcp-url', validMCP ? data.mcp_url : '专属地址暂不可用，请检查服务配置。');
   $('copy-mcp').disabled = !validMCP;
   const full = !unlimited && devices.length >= usage.device_limit;
-  $('launch').disabled = $('approve-code').disabled = false;
+  $('launch').disabled = $('connector-open').disabled = $('approve-code').disabled = false;
   $('connect-full').hidden = !full;
   $('approve-form').hidden = $('connect-guide').hidden = full;
   $('add').disabled = $('first-device').disabled = $('renew').disabled = full;
@@ -376,7 +403,7 @@ function followLaunch() {
   const before = knownDevices, owner = account, deadline = Date.now() + 120000;
   const check = async () => {
     if (account !== owner || Date.now() >= deadline) return;
-    if (!busy && !document.hidden) {
+    if (!busy && !document.hidden && !$('agent').open) {
       let devices;
       await perform($('refresh'), 'console-error', async () => { devices = await refresh(); });
       if (!devices || account !== owner) return;
@@ -434,6 +461,7 @@ $('confirm-revoke').addEventListener('click', event => perform(event.currentTarg
   cancel.disabled = true;
   try {
     await api('revoke', { device_id: selectedID });
+    agent.clearRequests(selectedID);
     $('revoke').close();
     toast('已撤销设备绑定');
     await refresh();

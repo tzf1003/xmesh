@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1040,5 +1041,17 @@ func (s *Server) sweep() {
 		if !limit.LockedUntil.IsZero() && !limit.LockedUntil.After(now) {
 			delete(s.login, key)
 		}
+	}
+}
+
+// AccessCheck rechecks the original grant at session redemption without retaining a bearer token.
+func (s *Server) AccessCheck(r *http.Request, grant Token) func() bool {
+	_, value, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	key := digest(value)
+	return func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		t, ok := s.access[key]
+		return ok && t.ClientID == grant.ClientID && t.Family == grant.Family && t.Expires.After(s.now()) && slices.Equal(t.Scopes, grant.Scopes)
 	}
 }

@@ -37,7 +37,9 @@ MCP_PACKAGES = {
 }
 KNOWN_PACKAGES = (NETWORK_PACKAGES | WINDOWS_PACKAGES | L2_PACKAGES
                   | COMPUTER_PACKAGES | MCP_PACKAGES | {"ci", "onboarding", "hostaccount", "hostbilling", "hosted",
-                                                   "hostportal", "hostclient", "hostwire"})
+                                                   "hostportal", "hostclient", "hostwire", "saasagent", "saasci",
+                                                   "saasdaemon", "saaslink", "saaslogin", "saasmigrate", "saaspi",
+                                                   "saaspoll", "saasquic", "saasstun", "saasupdate", "saaswire"})
 WORKFLOW_SUITES = {
     "headscale.yml": ("headscale",),
     "ui.yml": ("ui",),
@@ -47,6 +49,7 @@ WORKFLOW_SUITES = {
     "windows-diagnostics.yml": ("windows_native", "l2_unix"),
     "ui-package.yml": ("ui", "computer"),
     "pages.yml": (),
+    "saas-release.yml": ("go", "ui"),
 }
 
 
@@ -71,7 +74,7 @@ def select(paths, full=False):
             selected.update(dict.fromkeys(SUITES, True))
         if matches("*.go", "cmd/*", "internal/*", "meshadmin/*", "api/*",
                    "testdata/*", "examples/*", "docs/contracts/schemas/*",
-                   "scripts/smoke*.py", "scripts/accept*.py", "scripts/accept_hosted_browser.cjs"):
+                   "packages/saas-pi/*", "scripts/saas/*", "scripts/smoke*.py", "scripts/accept*.py", "scripts/accept_hosted_browser.cjs"):
             selected["go"] = True
         if path.startswith("internal/"):
             package = path.split("/")[1]

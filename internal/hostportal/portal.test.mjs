@@ -60,8 +60,11 @@ async function fixture(t, responses = {}) {
       faults.push('unexpected request destination');
       return route.abort();
     }
-    if (path === '/client/manifest.json') {
-      return route.fulfill(routes.manifest || { status: 404 });
+    if (path === '/client/manifest.json' || path === '/saas/manifest.json') {
+      if (request.method() !== 'GET' || (await request.allHeaders()).cookie) faults.push('manifest request');
+      const response = path.startsWith('/saas/') ? routes.saas : routes.manifest;
+      if (typeof response === 'function') return response(route);
+      return route.fulfill(response || { status: 404 });
     }
     if (path.startsWith('/v1/')) {
       const name = path.slice(4);
@@ -71,7 +74,7 @@ async function fixture(t, responses = {}) {
       if (request.method() !== (post ? 'POST' : 'GET') || (post &&
         (headers.origin !== origin || headers['content-type'] !== 'application/json'))) faults.push(`bad headers for ${name}`);
       const response = routes[name];
-      if (post && !['signup', 'login', 'revoke', 'connect/approve'].includes(name) && request.postData() !== '{}') faults.push(`bad payload for ${name}`);
+      if (post && !['signup', 'login', 'revoke', 'connect/approve', 'agent', 'agent/result'].includes(name) && request.postData() !== '{}') faults.push(`bad payload for ${name}`);
       if (response === 'offline') return route.abort('failed');
       if (typeof response === 'function') return response(route, request.postDataJSON());
       if (response) return route.fulfill(response);
@@ -104,9 +107,746 @@ async function checkWidths(page) {
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 780 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
-      [...document.querySelectorAll('dialog[open]')].every(d => d.scrollWidth <= d.clientWidth)), `overflow at ${width}`);
+      [...document.querySelectorAll('dialog[open], #agent-body:not([hidden]), #pi-history')].every(d => d.scrollWidth <= d.clientWidth)), `overflow at ${width}`);
   }
 }
+
+const studio = { ...device, name: 'Studio-Mac', device_id: `dev-${'a4b8522c'.repeat(8)}` };
+const build = { ...device, name: 'build-linux-01', device_id: `dev-${'bf9c35a0'.repeat(8)}` };
+const laptop = { ...device, name: 'ThinkPad-X1', online: false, device_id: 'dev-bc7243eaf9e3ac2e' };
+const statusInput = (action, input = {}, device_id = build.device_id) => ({ device_id, action, input });
+
+async function managed(t) {
+  const status = {
+    role: 'agent', version: 'v0.1.0-saas.1', route: 'private-direct', direction: 'outbound', started_at: '2026-01-16T09:14:00Z',
+    config: { revision: 7, directory: '.', access: 'readonly', retention_days: 30 }, runners: [],
+    pi: { provider: 'openai', model: 'gpt-5' },
+  };
+  const requests = [], ids = [], lookups = [];
+  const responses = {
+    status: { json: { result: status } },
+    lookup: { json: { state: 'unknown' } },
+  };
+  const { page, routes } = await fixture(t, {
+    overview: { json: { ...overview, devices: [studio, build, laptop], usage: { ...usage, device_limit: 20 } } },
+    agent: (route, body) => {
+      const { request_id, ...command } = body;
+      if (body.action !== 'status') ids.push(request_id);
+      requests.push(body.action === 'status' ? body : command);
+      const response = responses[body.action];
+      if (typeof response === 'function') return response(route, body.input);
+      return route.fulfill(response || { json: { result: { ok: true } } });
+    },
+    'agent/result': (route, body) => {
+      lookups.push(body);
+      if (typeof responses.lookup === 'function') return responses.lookup(route);
+      return route.fulfill(responses.lookup);
+    },
+  });
+  t.after(() => {
+    for (const id of ids) assert.match(id, /^[a-f0-9]{32}$/);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const body of lookups) {
+      assert.deepEqual(Object.keys(body).sort(), ['device_id', 'request_id']);
+      assert.ok(ids.includes(body.request_id));
+    }
+  });
+  await page.goto(origin);
+  await page.waitForSelector('#overview');
+  return { page, routes, status, responses, requests, ids, lookups };
+}
+
+async function capture(page, view) {
+  const dir = process.env.XMESH_PORTAL_SCREENSHOTS;
+  if (dir) {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.screenshot({ path: `${dir}/${view}.png` });
+  }
+}
+
+test('management selects an online device, validates the full config and restarts separately', async t => {
+  const { page, requests, status } = await managed(t);
+  const controls = page.locator('#devices .manage');
+  await expect(controls.last()).toBeDisabled();
+  await expect(controls.first()).toBeEnabled();
+  assert.deepEqual(requests, []);
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await capture(page, 'overview');
+  await controls.nth(1).click();
+  await expect(page.locator('#agent-name')).toHaveText(build.name);
+  await expect(page.locator('#agent-version')).toHaveText(status.version);
+  await expect(page.locator('#agent-route')).toHaveText('自动连接（推荐）');
+  await expect(page.locator('#agent-started')).toHaveAttribute('datetime', status.started_at);
+  await expect(page.locator('#config-apply')).toBeDisabled();
+  await capture(page, 'workspace');
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#config-apply')).toBeInViewport({ ratio: 1 });
+  await capture(page, 'workspace-mobile');
+  for (const path of ['/tmp', 'C:\\src', '../src', 'a/../b', 'a//b', './src', '$HOME', '中'.repeat(171), '']) {
+    await page.fill('#agent-directory', path);
+    await page.click('#config-apply');
+    await expect(page.locator('#agent-error')).toContainText('相对路径');
+  }
+  await page.fill('#agent-directory', 'src/api');
+  for (const days of ['0', '15.5', '366', '']) {
+    await page.fill('#agent-retention', days);
+    await page.click('#config-apply');
+    await expect(page.locator('#agent-error')).toContainText('整数');
+  }
+  assert.deepEqual(requests, [statusInput('status')]);
+  await page.fill('#agent-retention', '90');
+  await page.check('[name=access][value=developer]');
+  const input = { directory: 'src/api', access: 'developer', revision: 7, retention_days: 90 };
+  status.config = { ...input, revision: 8 };
+  await page.click('#config-apply');
+  await expect(page.locator('#agent-revision')).toContainText('8');
+  await expect(page.locator('#config-apply')).toBeDisabled();
+  await page.fill('#agent-directory', 'draft');
+  await page.click('#agent-restart');
+  await page.click('#agent-confirm .close');
+  assert.deepEqual(requests, [statusInput('status'), statusInput('config.apply', input), statusInput('status')]);
+  status.started_at = '2026-01-16T10:00:00Z';
+  await page.click('#agent-restart');
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-started')).toHaveAttribute('datetime', status.started_at);
+  await expect(page.locator('#agent-directory')).toHaveValue('draft');
+  await page.click('#config-revert');
+  await expect(page.locator('#agent-directory')).toHaveValue('src/api');
+  assert.deepEqual(requests.slice(3), [statusInput('service.restart'), statusInput('status')]);
+});
+
+test('GitHub Actions uses repository-only inputs and preserves other unsaved fields', async t => {
+  const { page, requests, status, responses } = await managed(t);
+  await page.locator('.manage').nth(1).click();
+  await page.fill('#agent-directory', 'draft');
+  await page.click('#tab-connector');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#runner-empty')).toBeVisible();
+  await page.fill('#repo', 'https://example.invalid/app');
+  await page.click('#repo-form button');
+  await expect(page.locator('#agent-error')).toContainText('owner/repo');
+  assert.deepEqual(requests, [statusInput('status')]);
+  const repo = 'acme/web-app';
+  await page.fill('#repo', repo);
+  responses['ci.bind'] = { status: 409, json: { error: 'ci_not_allowed' } };
+  await page.click('#repo-form button');
+  await expect(page.locator('#agent-error')).toContainText('未授权');
+  await expect(page.locator('#repo')).toHaveValue(repo);
+  delete responses['ci.bind'];
+  status.runners = [{ repo, status: 'busy', name: 'linux-01' }, { repo: 'acme/tools', status: 'idle', name: 'linux-02' }];
+  await page.click('#repo-form button');
+  await expect(page.locator('#runners strong').first()).toHaveText(repo);
+  await expect(page.locator('#runners small').first()).toHaveText('linux-01');
+  await expect(page.locator('.runner-state').first()).toHaveText('运行中');
+  await expect(page.locator('.runner-state').first()).toHaveAttribute('title', 'busy');
+  await capture(page, 'actions');
+  await checkWidths(page);
+  await page.locator('.unbind').first().click();
+  await expect(page.locator('#confirm-text')).toContainText(repo);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-confirm')).toBeHidden();
+  await page.locator('.unbind').first().click();
+  status.runners.shift();
+  status.runners[0].name = '<b>runner</b>';
+  await page.click('#agent-continue');
+  await expect(page.locator('#runners li')).toHaveCount(1);
+  await expect(page.locator('#runners small')).toHaveText('<b>runner</b>');
+  await expect(page.locator('#runners b')).toHaveCount(0);
+  await page.click('#tab-config');
+  await expect(page.locator('#agent-directory')).toHaveValue('draft');
+  assert.deepEqual(requests.slice(1), [statusInput('ci.bind', { repo }), statusInput('ci.bind', { repo }), statusInput('status'),
+    statusInput('ci.unbind', { repo }), statusInput('status')]);
+});
+
+test('Pi config, remote chat and reset keep text literal and private to this dialog', async t => {
+  const { page, requests, status, responses } = await managed(t);
+  status.pi = { provider: '', model: '' };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-pi');
+  await expect(page.locator('#pi-form')).toBeVisible();
+  await expect(page.locator('#pi-provider')).toHaveAttribute('list', 'pi-providers');
+  for (const provider of ['local', 'openai', 'anthropic', 'deepseek']) {
+    await expect(page.locator(`#pi-providers option[value="${provider}"]`)).toHaveCount(1);
+  }
+  await checkWidths(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.fill('#pi-provider', 'invalid name');
+  await page.click('#pi-form button');
+  await expect(page.locator('#agent-error')).toContainText('提供商');
+  status.pi = { provider: 'openai', model: 'gpt-5' };
+  await page.fill('#pi-provider', status.pi.provider);
+  await page.fill('#pi-model', status.pi.model);
+  await page.click('#pi-form button');
+  await expect(page.locator('#pi-current')).toHaveText('openai / gpt-5');
+  await expect(page.locator('#pi-form')).toBeHidden();
+  responses['pi.chat'] = { status: 409, json: { error: 'pi_failed' } };
+  const text = '请说明工作区的范围。';
+  await page.fill('#pi-text', text);
+  await page.click('#pi-send');
+  await expect(page.locator('#agent-error')).toContainText('Pi 请求失败');
+  await expect(page.locator('#pi-text')).toHaveValue(text);
+  responses['pi.chat'] = { json: { result: { text: '当前工作区是设备上授权的目录。访问权限为只读。' } } };
+  await page.locator('#pi-text').press('Enter');
+  await expect(page.locator('#pi-messages .reply')).toBeVisible();
+  await capture(page, 'pi');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#pi-send')).toBeInViewport({ ratio: 1 });
+  await capture(page, 'pi-mobile');
+  const body = '<b>notes</b>\n第二行';
+  const answer = '<img src="/extra">\n' + 'A'.repeat(180);
+  responses['pi.chat'] = { json: { result: { text: answer } } };
+  await page.fill('#pi-text', body);
+  await page.click('#pi-send');
+  await expect(page.locator('#pi-messages .reply p').last()).toHaveText(answer);
+  await expect(page.locator('#pi-messages img, #pi-messages b')).toHaveCount(0);
+  await expect(page.locator('#pi-text')).toHaveValue('');
+  assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length && !history.state));
+  assert.deepEqual(requests, [statusInput('status'), statusInput('pi.configure', status.pi), statusInput('status'),
+    statusInput('pi.chat', { text }), statusInput('pi.chat', { text }), statusInput('pi.chat', { text: body })]);
+  await checkWidths(page);
+  await page.click('#pi-reset');
+  await page.click('#agent-confirm .close');
+  await expect(page.locator('#pi-messages .reply')).toHaveCount(2);
+  await page.click('#pi-reset');
+  await page.click('#agent-continue');
+  await expect(page.locator('#pi-empty')).toBeVisible();
+  await expect(page.locator('#pi-reset')).toBeEnabled();
+  assert.deepEqual(requests.slice(6), [statusInput('pi.reset'), statusInput('status')]);
+});
+
+test('revision conflicts preserve drafts until reload, and an interrupted readback only retries status', async t => {
+  const { page, status, requests, responses } = await managed(t);
+  await page.locator('.manage').nth(1).click();
+  await page.fill('#agent-directory', 'draft');
+  responses['config.apply'] = { status: 409, json: { error: 'revision_conflict' } };
+  await page.click('#config-apply');
+  await expect(page.locator('#agent-error')).toContainText('版本冲突');
+  status.config = { ...status.config, directory: 'latest', revision: 8 };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#config-conflict')).toBeVisible();
+  await expect(page.locator('#agent-directory')).toHaveValue('draft');
+  await expect(page.locator('#config-apply')).toBeDisabled();
+  await page.click('#config-revert');
+  await expect(page.locator('#agent-directory')).toHaveValue('latest');
+  await page.fill('#agent-retention', '365');
+  responses['config.apply'] = { json: { result: { ok: false } } };
+  responses.lookup = { json: { state: 'complete', error: 'invalid_config' } };
+  await page.click('#config-apply');
+  await expect(page.locator('#agent-error')).toContainText('拒绝了配置');
+  delete responses['config.apply'];
+  responses.status = { status: 503, json: { error: 'agent_unavailable' } };
+  await page.click('#config-apply');
+  await expect(page.locator('#agent-error')).toContainText('设备已接受配置，状态尚未同步');
+  await expect(page.locator('#agent-body')).toBeHidden();
+  await expect(page.locator('#agent-migrate')).toBeHidden();
+  status.config = { ...status.config, revision: 9, retention_days: 365 };
+  responses.status = { json: { result: status } };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#agent-revision')).toHaveText('版本 9');
+  await expect(page.locator('#config-apply')).toBeDisabled();
+  assert.deepEqual(requests.slice(-3), [statusInput('config.apply', { ...status.config, revision: 8 }), statusInput('status'), statusInput('status')]);
+});
+
+test('a lost restart receipt is queried by its original ID until complete, with only one restart', async t => {
+  const { page, responses, requests, ids, lookups } = await managed(t);
+  responses['service.restart'] = route => route.abort('failed');
+  responses.lookup = { json: { state: 'running' } };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#agent-restart');
+  await page.click('#agent-continue');
+  await expect(page.locator('#pending-state')).toContainText('「重启 Agent」正在执行');
+  await expect(page.locator('#dismiss-result')).toBeHidden();
+  await expect(page.locator('#agent-restart')).toBeDisabled();
+  await expect(page.locator('#check-result')).toBeEnabled();
+  assert.deepEqual(lookups, [{ device_id: build.device_id, request_id: ids[0] }]);
+  await page.setViewportSize({ width: 1280, height: 920 });
+  await capture(page, 'pending');
+  await checkWidths(page);
+  responses.lookup = { json: { state: 'unknown' } };
+  await page.click('#check-result');
+  await expect(page.locator('#pending-state')).toContainText('结果未知');
+  await page.click('#agent-refresh');
+  await expect(page.locator('#agent-refresh')).toBeEnabled();
+  await expect(page.locator('#agent-restart')).toBeDisabled();
+  await expect(page.locator('#dismiss-result')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture(page, 'pending-mobile');
+  responses.lookup = { json: { state: 'complete', result: { ok: true } } };
+  await page.click('#check-result');
+  await expect(page.locator('#agent-feedback')).toHaveText('重启请求已接受');
+  await expect(page.locator('#agent-pending')).toBeHidden();
+  await expect(page.locator('#agent-restart')).toBeEnabled();
+  assert.deepEqual(requests, [statusInput('status'), statusInput('service.restart'), statusInput('status'), statusInput('status')]);
+  assert.deepEqual(lookups, Array(3).fill({ device_id: build.device_id, request_id: ids[0] }));
+});
+
+test('interrupted Pi turns recover exactly one literal reply, including after a panel close', async t => {
+  const { page, responses, requests, ids, lookups } = await managed(t);
+  responses['pi.chat'] = { status: 504, body: '<html>gateway failure</html>' };
+  responses.lookup = { json: { state: 'complete', result: { text: '<b>reply</b>' } } };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-pi');
+  await page.fill('#pi-text', 'first message');
+  await page.click('#pi-send');
+  await expect(page.locator('#pi-messages p')).toHaveText(['first message', '<b>reply</b>']);
+  await expect(page.locator('#pi-messages b')).toHaveCount(0);
+  await expect(page.locator('#pi-text')).toHaveValue('');
+  let interrupted;
+  responses['pi.chat'] = route => { interrupted = route; };
+  await page.fill('#pi-text', 'temporary draft');
+  const posted = page.waitForRequest('**/v1/agent');
+  await page.click('#pi-send');
+  await posted;
+  await page.click('#agent .close');
+  await expect(page.locator('#pi-text')).toHaveValue('');
+  await interrupted.abort();
+  await page.locator('.manage').nth(1).click();
+  await expect(page.locator('#pending-state')).toContainText('发送消息');
+  await expect(page.locator('#pi-send')).toBeDisabled();
+  responses.lookup = { json: { state: 'complete', result: { text: 'recovered' } } };
+  await page.click('#check-result');
+  await expect(page.locator('#pi-messages p')).toHaveText(['recovered']);
+  await expect(page.locator('#agent-pi')).toBeVisible();
+  assert.ok(!(await page.content()).includes('temporary draft'));
+  assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length));
+  assert.deepEqual(requests.map(r => r.action), ['status', 'pi.chat', 'pi.chat', 'status']);
+  assert.deepEqual(lookups, ids.map(request_id => ({ device_id: build.device_id, request_id })));
+});
+
+test('an offline device can still recover a pending receipt from the platform', async t => {
+  const { page, routes, responses, requests, ids, lookups } = await managed(t);
+  responses['pi.chat'] = { status: 409, json: { error: 'result_unknown' } };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-pi');
+  await page.fill('#pi-text', 'temporary message');
+  await page.click('#pi-send');
+  await expect(page.locator('#pending-state')).toContainText('结果未知');
+  await page.click('#agent .close');
+  routes.overview = { json: { ...overview, devices: [{ ...build, online: false }, laptop] } };
+  await page.click('#refresh');
+  await expect(page.locator('.manage').first()).toHaveText('查询结果');
+  await expect(page.locator('.manage').last()).toBeDisabled();
+  await page.locator('.manage').first().click();
+  await expect(page.locator('#agent-feedback')).toContainText('已离线');
+  responses.lookup = { json: { state: 'complete', result: { text: '<i>offline reply</i>' } } };
+  await page.click('#check-result');
+  await expect(page.locator('#recovered-reply')).toHaveText('<i>offline reply</i>');
+  await expect(page.locator('#recovered-reply i')).toHaveCount(0);
+  await page.click('#agent .close');
+  await expect(page.locator('#recovered-reply')).toBeEmpty();
+  await expect(page.locator('.manage:enabled')).toHaveCount(0);
+  assert.deepEqual(requests.map(r => r.action), ['status', 'pi.chat']);
+  assert.deepEqual(lookups, Array(2).fill({ device_id: build.device_id, request_id: ids[0] }));
+});
+
+test('a timed out config update recovers its new revision by lookup and status readback', async t => {
+  const { page, status, responses, requests, ids, lookups } = await managed(t);
+  await page.clock.install();
+  await page.locator('.manage').nth(1).click();
+  await page.fill('#agent-directory', 'src');
+  responses['config.apply'] = () => {};
+  responses.lookup = { json: { state: 'complete', result: { ok: true } } };
+  const posted = page.waitForRequest('**/v1/agent');
+  await page.click('#config-apply');
+  await posted;
+  status.config = { ...status.config, directory: 'src', revision: 8 };
+  await page.clock.fastForward(91000);
+  await expect(page.locator('#agent-revision')).toHaveText('版本 8');
+  await expect(page.locator('#config-apply')).toBeDisabled();
+  await expect(page.locator('#config-conflict')).toBeHidden();
+  assert.deepEqual(lookups, [{ device_id: build.device_id, request_id: ids[0] }]);
+  assert.deepEqual(requests.map(r => r.action), ['status', 'config.apply', 'status']);
+});
+
+test('platform outcome codes trigger lookups while explicit rejections leave the draft editable', async t => {
+  const { page, requests, responses, ids, lookups } = await managed(t);
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-ci');
+  await page.fill('#repo', 'acme/tools');
+  for (const [error, label] of [['request_id_conflict', '编号冲突'], ['result_cache_full', '更多操作'], ['agent_busy', '正在处理']]) {
+    responses['ci.bind'] = { status: error === 'result_cache_full' ? 429 : 409, json: { error } };
+    await page.click('#repo-form button');
+    await expect(page.locator('#agent-error')).toContainText(label);
+    await expect(page.locator('#repo')).toHaveValue('acme/tools');
+  }
+  assert.deepEqual(lookups, []);
+  for (const error of ['request_running', 'result_unknown']) {
+    responses['ci.bind'] = { status: 409, json: { error } };
+    responses.lookup = { json: { state: 'complete', error: 'ci_not_allowed' } };
+    await page.click('#repo-form button');
+    await expect(page.locator('#agent-error')).toContainText('未授权');
+    await expect(page.locator('#repo-form button')).toBeEnabled();
+    assert.deepEqual(lookups.at(-1), { device_id: build.device_id, request_id: ids.at(-1) });
+  }
+  assert.equal(lookups.length, 2);
+  assert.equal(requests.filter(r => r.action === 'ci.bind').length, 5);
+});
+
+test('malformed, unavailable and expired result lookups preserve the operation boundary', async t => {
+  const { page, responses, requests, lookups } = await managed(t);
+  responses['ci.bind'] = route => route.abort('failed');
+  responses.lookup = { status: 404 };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-ci');
+  await page.fill('#repo', 'acme/web');
+  await page.click('#repo-form button');
+  await expect(page.locator('#agent-error')).toContainText('暂不支持查询');
+  await expect(page.locator('#repo-form button')).toBeDisabled();
+  responses.lookup = { json: { state: 'complete', result: { ok: false }, error: 'untrusted-value' } };
+  await page.click('#check-result');
+  await expect(page.locator('#agent-error')).toContainText('不完整');
+  assert.ok(!(await page.content()).includes('untrusted-value'));
+  await page.click('#dismiss-result');
+  await page.click('#agent-confirm .close');
+  await expect(page.locator('#repo-form button')).toBeDisabled();
+  await page.click('#dismiss-result');
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-pending')).toBeHidden();
+  await expect(page.locator('#repo-form button')).toBeEnabled();
+  assert.deepEqual(requests.map(r => r.action), ['status', 'ci.bind']);
+  assert.equal(lookups.length, 2);
+  responses.lookup = anonymous;
+  await page.click('#repo-form button');
+  await expect(page.locator('#auth-error')).toContainText('登录已过期');
+  await expect(page.locator('#agent')).toBeHidden();
+  await expect(page.locator('#pending-state')).toBeEmpty();
+  await expect(page.locator('#repo')).toHaveValue('');
+});
+
+test('per-device lock rejects duplicate submissions and other tabs until the result lookup settles', async t => {
+  const { page, responses, requests, lookups } = await managed(t);
+  let waiting;
+  responses['pi.chat'] = route => route.abort('failed');
+  responses.lookup = route => { waiting = route; };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-pi');
+  await page.fill('#pi-text', 'hello');
+  const queried = page.waitForRequest('**/v1/agent/result');
+  await page.evaluate(() => {
+    const form = document.getElementById('chat-form');
+    form.requestSubmit();
+    form.requestSubmit();
+    document.getElementById('agent-refresh').click();
+  });
+  await queried;
+  await expect(page.locator('#pi-send')).toBeDisabled();
+  const other = await page.context().newPage();
+  await other.goto(origin);
+  await other.locator('.manage').nth(1).click();
+  await expect(other.locator('#agent-error')).toContainText('其他页面');
+  assert.deepEqual(requests.map(r => r.action), ['status', 'pi.chat']);
+  await other.click('#agent .close');
+  await other.locator('.manage').first().click();
+  await expect(other.locator('#agent-body')).toBeVisible();
+  assert.deepEqual(requests.at(-1), statusInput('status', {}, studio.device_id));
+  await waiting.fulfill({ json: { state: 'complete', result: { text: 'one reply' } } });
+  await expect(page.locator('#pi-send')).toBeEnabled();
+  await expect(page.locator('#pi-messages .reply p')).toHaveText('one reply');
+  await other.click('#agent .close');
+  await other.locator('.manage').nth(1).click();
+  await expect(other.locator('#agent-body')).toBeVisible();
+  assert.deepEqual(requests.map(r => r.action), ['status', 'pi.chat', 'status', 'status']);
+  assert.equal(lookups.length, 1);
+  await other.close();
+});
+
+test('older clients can still use the overview and switch to the SaaS migration command', async t => {
+  const { page, responses, requests, routes } = await managed(t);
+  responses.status = { status: 404, body: '<html>unsupported</html>' };
+  await page.locator('.manage').first().click();
+  await expect(page.locator('#agent-error')).toContainText('暂不支持');
+  await expect(page.locator('#agent-body')).toBeHidden();
+  responses.status = { json: { result: { role: 'agent' } } };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#agent-error')).toContainText('状态不完整');
+  responses.status = { status: 409, json: { error: 'agent_unavailable' } };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#agent-error')).toContainText('旧版设备');
+  await capture(page, 'legacy');
+  await page.click('#agent-migrate');
+  await expect(page.locator('#migrate')).toBeChecked();
+  await expect(page.locator('#agent')).toBeHidden();
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connect --server '${origin}' --route private-direct --migrate`);
+  await page.click('#migration-refresh');
+  await expect(page.locator('#connect')).toBeHidden();
+  await page.locator('.revoke').first().click();
+  await expect(page.locator('#revoke-id')).toHaveText(studio.device_id);
+  await page.click('#revoke .close');
+  assert.deepEqual(requests, Array(3).fill(statusInput('status', {}, studio.device_id)));
+  routes.overview = 'offline';
+  await page.click('#refresh');
+  await expect(page.locator('#console-error')).toContainText('上次更新的数据');
+  await expect(page.locator('.manage:enabled')).toHaveCount(0);
+});
+
+test('closing during a pending Pi turn isolates devices and sign-out clears the management UI', async t => {
+  const { page, status, requests, responses } = await managed(t);
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-pi');
+  responses['pi.chat'] = { json: { result: { text: 'device-specific reply' } } };
+  await page.fill('#pi-text', 'first');
+  await page.click('#pi-send');
+  await expect(page.locator('.reply p')).toHaveText('device-specific reply');
+  let pending;
+  responses['pi.chat'] = route => { pending = route; };
+  await page.fill('#pi-text', 'second');
+  const posted = page.waitForRequest('**/v1/agent');
+  await page.click('#pi-send');
+  await posted;
+  await expect(page.locator('#pi-send')).toBeDisabled();
+  await expect(page.locator('#agent-refresh')).toBeDisabled();
+  await page.click('#agent .close');
+  await expect(page.locator('#pi-messages')).toBeEmpty();
+  await expect(page.locator('#pi-text')).toHaveValue('');
+  status.route = 'relay';
+  delete status.direction;
+  await page.locator('.manage').first().click();
+  await expect(page.locator('#agent-route')).toHaveText('仅云端中继');
+  await expect(page.locator('#agent-pending')).toBeHidden();
+  await pending.fulfill({ json: { result: { text: 'late reply' } } });
+  await page.click('#tab-pi');
+  await expect(page.locator('#pi-messages')).toBeEmpty();
+  await expect(page.locator('#agent-name')).toHaveText(studio.name);
+  assert.deepEqual(requests.at(-1), statusInput('status', {}, studio.device_id));
+  responses['pi.chat'] = { status: 500, json: { error: 'untrusted diagnostic text' } };
+  await page.fill('#pi-text', 'retry me');
+  await page.click('#pi-send');
+  await expect(page.locator('#pending-state')).toContainText('结果未知');
+  await expect(page.locator('#agent-error')).not.toContainText('untrusted');
+  responses.status = anonymous;
+  await page.click('#agent-refresh');
+  await expect(page.locator('#auth-error')).toContainText('登录已过期');
+  await expect(page.locator('#agent')).toBeHidden();
+  await expect(page.locator('#pi-text')).toHaveValue('');
+  await expect(page.locator('#agent-name')).toBeEmpty();
+  await expect(page.locator('#devices')).toBeEmpty();
+});
+
+test('SaaS connection and quick migration use the current origin, independent of pairing and legacy flags', async t => {
+  const { page } = await fixture(t, { manifest: { json: { version: '1.2.3', sha256: { 'linux-arm64': '7'.repeat(64) } } } });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin);
+  await page.click('#launch');
+  await expect(page.locator('#client-target')).toHaveValue('saas');
+  await expect(page.locator('#forget-option')).toBeHidden();
+  await capture(page, 'launch');
+  const connect = `xmesh-saas connect --server '${origin}' --route private-direct`;
+  await expect(page.locator('#saas-route option')).toHaveText(['自动连接（推荐）', '仅云端中继']);
+  await page.click('#copy-command');
+  assert.equal(await page.evaluate(() => window.copied), connect);
+  await page.check('#migrate');
+  await expect(page.locator('#launch-hint')).toContainText('先停止旧版节点');
+  await capture(page, 'migration');
+  await page.fill('#device-code', 'ABCDE-FGHJK');
+  await page.click('#copy-command');
+  assert.equal(await page.evaluate(() => window.copied), `${connect} --migrate`);
+  await page.selectOption('#saas-route', 'relay');
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connect --server '${origin}' --route relay --migrate`);
+  await checkWidths(page);
+  await page.selectOption('#client-target', 'cli');
+  await expect(page.locator('#saas-mode')).toBeHidden();
+  await expect(page.locator('#saas-route')).toBeHidden();
+  await page.check('#forget');
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh connect --server '${origin}' --forget`);
+  await page.selectOption('#client-target', 'saas');
+  await expect(page.locator('#launch-command')).not.toContainText('--forget');
+  await page.keyboard.press('Escape');
+  await page.click('#launch');
+  await expect(page.locator('#launch-command')).toHaveText(connect);
+  await expect(page.locator('#device-code')).toHaveValue('');
+});
+
+test('connector status separates actual path from policy and copies only the local MCP address and command', async t => {
+  const { page, requests, status } = await managed(t);
+  const command = `xmesh-saas connector enable --server '${origin}'`;
+  await page.click('#connector-open');
+  await expect(page.locator('#client-target')).toHaveValue('connector');
+  await expect(page.locator('#saas-route')).toHaveValue('private-direct');
+  await expect(page.locator('#approve-form')).toBeHidden();
+  await expect(page.locator('#saas-mode')).toBeHidden();
+  await page.click('#copy-command');
+  assert.equal(await page.evaluate(() => window.copied), command);
+  await page.selectOption('#saas-route', 'relay');
+  await expect(page.locator('#launch-command')).toHaveText(`${command} --route relay`);
+  await page.click('#connect .close');
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-connector');
+  await expect(page.locator('#connector-empty')).toBeVisible();
+  await expect(page.locator('#connector-details')).toBeHidden();
+  await page.click('#copy-connector');
+  assert.equal(await page.evaluate(() => window.copied), command);
+  status.connector = {
+    url: 'http://127.0.0.1:17689/mcp', path: 'lan', connect_ms: 37, rtt_ms: 2, reconnects: 1, fallbacks: 0,
+    direct_bytes: 1048576, relay_bytes: 2048, backup: 'wss',
+    rx_bytes: 2048, tx_bytes: 1048576, reason: '', trace_id: 'c21b1ded1c334333b78b6088c3948c31',
+  };
+  await page.setViewportSize({ width: 1360, height: 920 });
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-path')).toHaveText('直连 · 局域网');
+  await expect(page.locator('#device-path')).toHaveText('连接器 · 直连 · 局域网　2 ms');
+  await expect(page.locator('#connector-url')).toHaveText(status.connector.url);
+  await expect(page.locator('.metrics dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MiB', '2 KiB', '1', '0', '2 KiB', '1 MiB']);
+  await expect(page.locator('#connector-trace')).toContainText(status.connector.trace_id);
+  await capture(page, 'connector');
+  await page.click('#copy-connector-url');
+  assert.equal(await page.evaluate(() => window.copied), status.connector.url);
+  await checkWidths(page);
+  for (const [path, label] of [['ipv6', '直连 · IPv6'], ['udp', '直连 · UDP'], ['relay', '云端中继 · WSS'],
+    ['https', '兼容模式 · HTTPS'], ['connecting', '连接中'], ['offline', '目标离线']]) {
+    status.connector.path = path;
+    status.connector.backup = path === 'https' ? 'https' : 'wss';
+    status.connector.reason = path === 'relay' ? 'direct_timeout' : '';
+    status.connector.fallbacks = path === 'relay' ? 1 : 0;
+    await page.click('#agent-refresh');
+    await expect(page.locator('#connector-path')).toHaveText(label);
+    await expect(page.locator('#device-path')).toContainText(label);
+    await expect(page.locator('#connector-path')).toHaveAttribute('data-state', path);
+    await expect(page.locator('#connector-backup')).toHaveText(status.connector.backup.toUpperCase());
+    if (['connecting', 'offline'].includes(path)) await expect(page.locator('#connector-rtt')).toHaveText('—');
+    if (path === 'relay') {
+      await expect(page.locator('#connector-reason')).toContainText('直连超时');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await capture(page, 'connector-mobile');
+    }
+  }
+  await page.click('#tab-config');
+  for (const [route, label] of [['auto', '自动连接（推荐）'], ['relay', '仅云端中继'], ['legacy', '—']]) {
+    status.route = route;
+    await page.click('#agent-refresh');
+    await expect(page.locator('#agent-route')).toHaveText(label);
+  }
+  assert.ok(requests.every(request => request.action === 'status'));
+});
+
+test('connector discards non-local endpoints, opaque diagnostics, extra fields and stale metrics', async t => {
+  const { page, status } = await managed(t);
+  const marker = 'untrusted-value';
+  status.connector = {
+    url: `http://127.0.0.1:17689/mcp?value=${marker}`, path: 'relay', reason: marker, trace_id: marker,
+    arguments: { text: marker }, key: marker, rx_bytes: -1, tx_bytes: marker, connect_ms: marker,
+    direct_bytes: -1, relay_bytes: marker, backup: marker,
+  };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#tab-connector');
+  await expect(page.locator('#connector-path')).toHaveText('云端中继 · WSS');
+  await expect(page.locator('#copy-connector-url')).toBeHidden();
+  await expect(page.locator('#connector-url')).toHaveText('暂不可用');
+  await expect(page.locator('#connector-trace')).toBeHidden();
+  await expect(page.locator('#connector-rx')).toHaveText('—');
+  await expect(page.locator('#connector-backup, #connector-direct, #connector-relay')).toHaveText(['—', '—', '—']);
+  assert.ok(!(await page.content()).includes(marker));
+  status.connector = { path: 'udp', url: `http://${marker}.invalid:17689/mcp` };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-path')).toHaveText('直连 · UDP');
+  await expect(page.locator('#copy-connector-url')).toBeHidden();
+  assert.ok(!(await page.content()).includes(marker));
+  delete status.connector;
+  await page.click('#agent-refresh');
+  await expect(page.locator('#connector-details')).toBeHidden();
+  await expect(page.locator('#connector-path')).toBeEmpty();
+  await expect(page.locator('#device-path')).toBeHidden();
+});
+
+const saasTargets = ['darwin-arm64', 'darwin-amd64', 'linux-amd64', 'linux-arm64', 'windows-amd64', 'windows-arm64'];
+const release = {
+  version: 'v0.1.0-saas.1', sha256: Object.fromEntries(saasTargets.map((key, i) => [key, String(i + 1).repeat(64)])),
+};
+
+test('SaaS download defaults follow the current desktop platform and respect missing builds', async t => {
+  const { page, routes } = await fixture(t, { saas: { json: release } });
+  for (const [platform, architecture, expected] of [
+    ['Windows', 'arm', 'saas-windows-arm64'], ['Windows', 'x86', 'saas-windows-amd64'],
+    ['Linux', 'arm', 'saas-linux-arm64'], ['Linux', 'x86', 'saas-linux-amd64'],
+    ['macOS', 'x86', 'saas-darwin-amd64'], ['Android', 'arm', 'saas'],
+  ]) {
+    await page.goto(origin);
+    await page.evaluate(({ platform, architecture }) => Object.defineProperty(navigator, 'userAgentData', { value: {
+      platform, getHighEntropyValues: async () => ({ architecture, bitness: '64' }),
+    } }), { platform, architecture });
+    await page.click('#launch');
+    await expect(page.locator('#saas-portable option')).toHaveCount(6);
+    await expect(page.locator('#client-target')).toHaveValue(expected);
+  }
+  routes.saas = { json: { version: release.version, sha256: { 'linux-arm64': release.sha256['linux-arm64'] } } };
+  await page.goto(origin);
+  await page.evaluate(() => Object.defineProperty(navigator, 'userAgentData', { value: {
+    platform: 'Linux', getHighEntropyValues: async () => ({ architecture: 'x86', bitness: '64' }),
+  } }));
+  await page.click('#launch');
+  await expect(page.locator('#saas-portable option')).toHaveCount(1);
+  await expect(page.locator('#client-target')).toHaveValue('saas');
+});
+
+test('SaaS portable commands select a compatible platform and verify the matching file before connect or migration', async t => {
+  const { page } = await fixture(t, { saas: { json: release } });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', { value: {
+    platform: 'macOS', getHighEntropyValues: async () => ({ architecture: 'arm', bitness: '64' }),
+  } }));
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await page.goto(origin);
+  await page.click('#launch');
+  await expect(page.locator('#client-target')).toHaveValue('saas-darwin-arm64');
+  await expect(page.locator('#saas-portable option')).toHaveCount(saasTargets.length);
+  await expect(page.locator('#saas-download')).toContainText('SHA-256');
+  await capture(page, 'portable');
+  for (const key of saasTargets) {
+    await page.selectOption('#client-target', `saas-${key}`);
+    await expect(page.locator('#forget-option')).toBeHidden();
+    const windows = key.startsWith('windows');
+    const url = `${origin}/saas/${release.version}/xmesh-saas-${key}${windows ? '.exe' : ''}`;
+    const hash = windows ? 'Get-FileHash -Algorithm SHA256' : key.startsWith('darwin') ? 'shasum -a 256' : 'sha256sum';
+    for (const migrate of [false, true]) {
+      const route = migrate ? 'relay' : 'private-direct';
+      await page.selectOption('#saas-route', route);
+      await page.check(`#saas-mode [value=${migrate ? 'migrate' : 'connect'}]`);
+      await page.click('#copy-command');
+      const cmd = await page.evaluate(() => window.copied);
+      assert.equal(cmd, await page.locator('#launch-command').textContent());
+      assert.ok(cmd.includes(`'${url}'`) && cmd.includes(release.sha256[key]));
+      assert.ok(cmd.includes(hash) && cmd.indexOf(hash) < cmd.indexOf('connect --server'));
+      assert.ok(cmd.includes(windows ? 'Remove-Item -LiteralPath' : 'trap '));
+      assert.ok(cmd.includes(`connect --server '${origin}' --route ${route}`));
+      assert.equal(cmd.includes('--migrate'), migrate);
+      assert.ok(!/[\r\n@]|--forget|xmb1_|token=|device_code/.test(cmd));
+    }
+    await checkWidths(page);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture(page, 'portable-mobile');
+  await page.selectOption('#client-target', 'saas');
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connect --server '${origin}' --route relay --migrate`);
+  await page.selectOption('#client-target', 'connector');
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connector enable --server '${origin}' --route relay`);
+});
+
+test('optional SaaS release rejects malformed metadata, keeps manual commands and respects an explicit target', async t => {
+  const { page, routes } = await fixture(t);
+  await page.goto(origin);
+  for (const manifest of [
+    { status: 404 }, { json: { ...release, version: 'v0.1.0-saas.1/other' } },
+    { json: { ...release, version: '1.2.3' } }, { json: { ...release, version: "v0.1.0-saas.1'" } },
+    { json: { ...release, sha256: { 'linux-arm64': 'A'.repeat(64), 'darwin-arm64': 'f'.repeat(63), 'other': 'b'.repeat(64) } } },
+  ]) {
+    routes.saas = manifest;
+    const response = page.waitForResponse('**/saas/manifest.json');
+    await page.click('#launch');
+    await (await response).finished();
+    await page.click('#copy-command');
+    assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct`);
+    await expect(page.locator('#saas-portable option')).toHaveCount(0);
+    await page.click('#connect .close');
+  }
+  let pending;
+  routes.saas = route => { pending = route; };
+  await page.click('#launch');
+  await page.selectOption('#client-target', 'cli');
+  await page.check('#forget');
+  await pending.fulfill({ json: release });
+  await expect(page.locator('#saas-portable option')).toHaveCount(saasTargets.length);
+  await expect(page.locator('#client-target')).toHaveValue('cli');
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh connect --server '${origin}' --forget`);
+});
 
 test('signup, JSON credentials, empty workspace, logout and login errors', async t => {
   let submitted;

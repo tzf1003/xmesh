@@ -152,8 +152,8 @@ input::placeholder { color: #8898a9; font-size: 14px; }
 #copy-mcp { border: 1px solid #8ed7d44a; color: #e2fff9; background: #cffbf212; font-size: 13px; padding: 0 11px; min-height: 33px; border-radius: 7px; flex: none; }
 #copy-mcp:enabled:hover { background: #c6fff128; color: #fff; border-color: #91f8e378; }
 .endpoint .icon { width: 16px; height: 16px; }
-#guide { color: #70e4cc; font-size: 13px; }
-#guide:hover { color: #acffeb; }
+#guide, #connector-open { color: #70e4cc; font-size: 13px; }
+#guide:hover, #connector-open:hover { color: #acffeb; }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 30%, 366px); gap: 22px; margin-top: 22px; align-items: start; }
 .devices { min-height: 310px; }
 .devices .card-header { padding: 23px 25px; border-bottom: 1px solid var(--line); }
@@ -324,15 +324,24 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 }
 
 /* Pairing from the desktop or a terminal */
-#connect { width: min(540px, 100%); }
+#connect { width: min(600px, 100%); }
 #connect label { display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; margin-bottom: 12px; }
 #connect .step { display: inline-grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: var(--mint); color: var(--teal); font-size: 13px; }
-#client-target, #device-code { display: block; width: 100%; min-width: 0; height: 43px; padding: 0 12px; border: 1px solid #cad6e0; border-radius: 9px; font: inherit; background: #fff; color: var(--ink); }
-#client-target { font-size: 14px; }
+#client-target, #device-code, #saas-route { display: block; width: 100%; min-width: 0; height: 43px; padding: 0 12px; border: 1px solid #cad6e0; border-radius: 9px; font: inherit; background: #fff; color: var(--ink); }
+#client-target, #saas-route { font-size: 14px; font-weight: 400; }
+#connect #route-option { font-size: 13px; margin: 12px 0; gap: 14px; }
+#saas-route { flex: 1; height: 38px; }
+#saas-mode { margin-top: 12px; padding: 4px; display: flex; gap: 4px; background: #eef3f6; border-radius: 10px; }
+#saas-mode label { margin: 0; padding: 8px 2px; flex: 1; justify-content: center; gap: 6px; font-size: 13px; color: var(--muted); border-radius: 7px; cursor: pointer; }
+#saas-mode input { margin: 0; height: 14px; width: 14px; flex: none; accent-color: var(--teal); }
+#saas-mode label:has(:checked) { background: #fff; color: var(--teal); box-shadow: 0 1px 4px #17324d18; }
+#migration-refresh { font-size: 13px; margin-top: 5px; }
 .command-box { background: #10263b; padding: 15px; border-radius: 10px; margin: 10px 0; }
-#launch-command { user-select: all; display: block; max-height: 120px; overflow: auto; color: #e0f7f3; font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-all; }
-#copy-command { display: flex; margin: 10px 0 0 auto; color: #e1fffa; background: #24445b; border-color: #456476; padding: 0 10px; min-height: 32px; font-size: 13px; }
-#copy-command:hover { background: #31566e; }
+.command-box code { user-select: all; display: block; max-height: 120px; overflow: auto; color: #e0f7f3; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+.command-box button { display: flex; margin: 10px 0 0 auto; color: #e1fffa; background: #24445b; border-color: #456476; padding: 0 10px; min-height: 32px; font-size: 13px; }
+.command-box button:enabled:hover { color: white; background: #31566e; }
+#saas-download { color: var(--teal); font-weight: 550; margin-bottom: 5px; }
+#connect:has(#pairing[hidden]) :is(#download-hint, .step), #connect:has(#saas-download:not([hidden])) #download-hint { display: none; }
 #connect .tip, #download-mac { font-size: 13px; line-height: 1.65; }
 #command-feedback { color: var(--teal); }
 #approve-form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }

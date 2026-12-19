@@ -13,7 +13,7 @@
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)
 ![Go version](https://img.shields.io/badge/go-1.27-00ADD8?logo=go&logoColor=white)
 
-[**安装首页**](https://tzf1003.github.io/xmesh/) · [快速开始](#-快速开始) · [托管平台](docs/hosted.md) · [文档](docs/README.md) · [发布列表](https://github.com/tzf1003/xmesh/releases) · [llms.txt](llms.txt)
+[**安装首页**](https://tzf1003.github.io/xmesh/) · [快速开始](#-快速开始) · [SaaS Agent](docs/saas.md) · [托管平台](docs/hosted.md) · [文档](docs/README.md) · [发布列表](https://github.com/tzf1003/xmesh/releases) · [llms.txt](llms.txt)
 
 </div>
 

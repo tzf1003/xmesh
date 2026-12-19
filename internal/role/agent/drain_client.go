@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/tzf1003/xmesh/internal/mesh"
+	"github.com/tzf1003/xmesh/internal/device"
 	"io"
 	"net/http"
 	"net/url"
@@ -28,7 +28,7 @@ type DrainOutcome struct {
 	Err    error
 }
 
-func controlURL(peer mesh.Peer) (string, error) {
+func controlURL(peer device.PeerView) (string, error) {
 	u, e := url.Parse(peer.Address)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", fmt.Errorf("设备地址无效")
@@ -39,7 +39,7 @@ func controlURL(peer mesh.Peer) (string, error) {
 
 // SendDrain asks one Agent to drain. The caller's network identity must carry
 // tag:admin on that Agent; the request itself carries no credential.
-func SendDrain(ctx context.Context, client *http.Client, peer mesh.Peer, request DrainRequest) error {
+func SendDrain(ctx context.Context, client *http.Client, peer device.PeerView, request DrainRequest) error {
 	target, e := controlURL(peer)
 	if e != nil {
 		return e
@@ -66,7 +66,7 @@ func SendDrain(ctx context.Context, client *http.Client, peer mesh.Peer, request
 // outcome, ordered by device name. One unreachable device never stops the
 // others: a mesh-wide drain is best effort per device and the caller decides
 // how to treat failures.
-func FanoutDrain(ctx context.Context, peers []mesh.Peer, client func(mesh.Peer) *http.Client, request DrainRequest, perDevice time.Duration) []DrainOutcome {
+func FanoutDrain(ctx context.Context, peers []device.PeerView, client func(device.PeerView) *http.Client, request DrainRequest, perDevice time.Duration) []DrainOutcome {
 	out := make([]DrainOutcome, len(peers))
 	limit := make(chan struct{}, 8)
 	var wg sync.WaitGroup

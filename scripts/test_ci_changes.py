@@ -30,6 +30,14 @@ class CIChanges(unittest.TestCase):
         for path in ['internal/hostportal/static/portal.js', 'scripts/accept_hosted_browser.cjs']:
             self.assertEqual({s for s, enabled in select([path]).items() if enabled}, {'go', 'ui'})
 
+    def test_saas_client_and_release(self):
+        for path in ["internal/saasquic/stun.go", "internal/saasagent/control.go", "cmd/xmesh-saas/main.go",
+                     "scripts/saas/release.py", "packages/saas-pi/worker.mjs"]:
+            with self.subTest(path=path):
+                self.assertEqual({s for s, enabled in select([path]).items() if enabled}, {"go"})
+        selected = select([".github/workflows/saas-release.yml"])
+        self.assertTrue(selected["go"] and selected["ui"])
+
     def test_renderer_and_styles_run_ui(self):
         for path in ["ui/src/renderer/pages/Settings.tsx", "ui/src/renderer/styles.css"]:
             with self.subTest(path=path):

@@ -30,6 +30,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/hostportal"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/privdir"
+	"github.com/tzf1003/xmesh/internal/saasstun"
 )
 
 var buildVersion = "dev"
@@ -44,6 +45,9 @@ func run() error {
 		fmt.Println("xmesh-server", buildVersion)
 		return nil
 	}
+	stunOnly := flag.Bool("stun-only", false, "serve only STUN Binding at --stun-listen")
+	stun := flag.String("stun-listen", "", "optional UDP address for the STUN Binding service")
+	saas := flag.String("saas-client-dir", "", "verified standalone Agent release directory")
 	clients := flag.String("client-dir", "", "read-only client release directory with manifest.json")
 	deviceWS := flag.Bool("device-websocket", false, "accept pinned device mTLS inside a WebSocket behind an HTTPS reverse proxy")
 	listen := flag.String("listen", "127.0.0.1:9443", "HTTPS listen address")
@@ -55,6 +59,20 @@ func run() error {
 	surface := flag.String("surface", "full", "MCP tool list: full, unified or compact")
 	scopes := flag.String("scopes", "devices:read sys:* fs:read:*", "space-separated upper bound for OAuth scopes")
 	flag.Parse()
+	if *stunOnly {
+		if *stun == "" || flag.NArg() != 0 || flag.NFlag() != 2 {
+			return errors.New("use --stun-only with --stun-listen host:port")
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		s, err := saasstun.Listen(ctx, *stun)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		<-ctx.Done()
+		return nil
+	}
 	if *root == "" || flag.NArg() != 0 || len(strings.Fields(*scopes)) == 0 {
 		return errors.New("supply --state-dir, see --help")
 	}
@@ -114,6 +132,14 @@ func run() error {
 		defer downloads.Close()
 		opts.Clients = downloads
 	}
+	if *saas != "" {
+		downloads, err := hostportal.OpenSaaSDownloads(*saas)
+		if err != nil {
+			return fmt.Errorf("SaaS releases: %w", err)
+		}
+		defer downloads.Close()
+		opts.SaaSClients = downloads
+	}
 	p, e := hosted.Open(ctx, opts)
 	if e != nil {
 		return e
@@ -121,6 +147,13 @@ func run() error {
 	defer p.Close()
 	if *deviceWS {
 		p.EnableDeviceWebSocket(cert)
+	}
+	if *stun != "" {
+		listener, err := saasstun.Listen(ctx, *stun)
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
 	}
 	server := &http.Server{Handler: p, TLSConfig: hosted.TLS(cert), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	done := make(chan error, 1)

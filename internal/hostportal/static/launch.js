@@ -6,13 +6,35 @@ const binaries = new Map([
   ['windows-amd64', 'Windows · x64 PowerShell'], ['windows-arm64', 'Windows · ARM64 PowerShell'],
 ]);
 
-function portable(origin, target, version, sha, extra) {
-  const windows = target.startsWith('windows-');
-  const url = `${origin}/client/${version}/xmesh-${target}${windows ? '.exe' : ''}`;
-  if (windows) return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("xmesh-"+[Guid]::NewGuid()+".exe"); try { Invoke-WebRequest -UseBasicParsing '${url}' -OutFile $p; if ((Get-FileHash -Algorithm SHA256 $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p connect --server '${origin}'${extra} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
-  const hash = target.startsWith('darwin-') ? 'shasum -a 256' : 'sha256sum';
-  return `(set -e; d=$(mktemp -d); trap 'rm -f "$d/xmesh"; rmdir "$d"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 300 '${url}' -o "$d/xmesh"; (cd "$d" && echo '${sha}  xmesh' | ${hash} -c -); chmod 700 "$d/xmesh"; "$d/xmesh" connect --server '${origin}'${extra})`;
+async function currentPlatform() {
+  const hints = navigator.userAgentData;
+  const os = hints?.platform || navigator.platform;
+  if (hints?.mobile || /Android|iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(os) && navigator.maxTouchPoints > 1)) return;
+  const platform = /Mac/i.test(os) ? 'darwin' : /Win/i.test(os) ? 'windows' : /Linux/i.test(os) ? 'linux' : '';
+  if (!platform) return;
+  let arch;
+  try {
+    const info = await hints?.getHighEntropyValues(['architecture', 'bitness']);
+    if (info?.bitness === '32') return;
+    arch = info?.architecture;
+  } catch { /* Some browsers restrict architecture hints. */ }
+  if (!arch && !/Mac/i.test(os)) arch = navigator.platform;
+  if (arch && /arm|aarch/i.test(arch)) return `${platform}-arm64`;
+  if (arch && /x86|amd64|win/i.test(arch)) return `${platform}-amd64`;
+  return platform;
 }
+
+function portable(origin, target, version, sha, extra, saas) {
+  const windows = target.startsWith('windows-');
+  const program = saas ? 'xmesh-saas' : 'xmesh';
+  const url = `${origin}/${saas ? 'saas' : 'client'}/${version}/${program}-${target}${windows ? '.exe' : ''}`;
+  if (windows) return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("${program}-"+[Guid]::NewGuid()+".exe"); try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 '${url}' -OutFile $p; if ((Get-FileHash -Algorithm SHA256 $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p connect --server '${origin}'${extra} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
+  const hash = target.startsWith('darwin-') ? 'shasum -a 256' : 'sha256sum';
+  return `(set -e; d=$(mktemp -d); trap 'rm -f "$d/${program}"; rmdir "$d"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 300 '${url}' -o "$d/${program}"; (cd "$d" && echo '${sha}  ${program}' | ${hash} -c -); chmod 700 "$d/${program}"; "$d/${program}" connect --server '${origin}'${extra})`;
+}
+
+const saasVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-saas\.(?:0|[1-9]\d*)$/;
+const classicVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export function setupLaunch({ approve, refresh }) {
   const dialog = $('connect'), target = $('client-target'), copy = $('copy-command');
@@ -20,63 +42,116 @@ export function setupLaunch({ approve, refresh }) {
   const origin = location.origin;
   // Never interpolate arbitrary URL characters, server-provided filenames or option values into a shell.
   if (!/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$/.test(origin)) {
-    $('launch').hidden = true;
+    $('launch').hidden = $('connector-open').hidden = true;
+    $('connector-command').parentElement.hidden = true;
     return;
   }
   const link = `xmesh://connect?server=${encodeURIComponent(origin)}`;
+  commands.set('saas', extra => `xmesh-saas connect --server '${origin}'${extra}`);
+  const connector = `xmesh-saas connector enable --server '${origin}'`;
+  commands.set('connector', () => $('saas-route').value === 'relay' ? `${connector} --route relay` : connector);
+  $('connector-command').textContent = connector;
   commands.set('mac', () => `open -a /Applications/xmesh.app '${link}'`);
   commands.set('cli', extra => `xmesh connect --server '${origin}'${extra}`);
-  target.value = /Mac/.test(navigator.platform) ? 'mac' : 'cli';
-  const selected = () => commands.get(target.value)?.($('forget').checked ? ' --forget' : '');
+  target.value = 'saas';
+  const isSaaS = () => target.value === 'saas' || target.value.startsWith('saas-');
+  const selected = () => {
+    const route = $('saas-route').value === 'relay' ? 'relay' : 'private-direct';
+    const extra = isSaaS() ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}` : ($('forget').checked ? ' --forget' : '');
+    return commands.get(target.value)?.(extra);
+  };
   function render() {
-    $('forget-option').hidden = target.value === 'mac' || !$('connect-full').hidden;
+    const saas = isSaaS(), local = target.value === 'connector';
+    $('pairing').hidden = local;
+    $('saas-mode').hidden = !saas;
+    $('route-option').hidden = !saas && !local;
+    $('saas-download').hidden = !target.value.startsWith('saas-');
+    $('migration-refresh').hidden = !saas || !$('migrate').checked;
+    $('forget-option').hidden = saas || local || target.value === 'mac' || !$('connect-full').hidden;
     const command = selected();
     copy.disabled = !command;
     $('launch-command').textContent = command || '';
     $('command-feedback').textContent = '';
     $('download-mac').hidden = target.value !== 'mac' || !$('download-mac').hasAttribute('href');
-    $('launch-hint').textContent = target.value === 'mac'
+    if (local) {
+      $('launch-hint').textContent = '在已安装 xmesh-saas 的设备上运行，按提示完成授权。进入设备管理的「连接器」查看本地 MCP 地址与实际路径。';
+    } else if (saas) {
+      const shell = target.value.startsWith('saas-windows-') ? '在 PowerShell 中运行。' : '';
+      $('launch-hint').textContent = shell + ($('migrate').checked
+        ? '先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份。请核对工作区和权限，后续启动选择「一条命令接入」。'
+        : '首次连接默认共享主目录下的 XMesh Share，可读写文件。如需锁定只读，在 connect 参数中加入 --readonly。按 Ctrl+C 停止。');
+    } else $('launch-hint').textContent = target.value === 'mac'
       ? '适用于已安装的新版 xmesh。完成本机设置后，在桌面弹窗中获取配对码。'
       : '启动独立只读节点，共享主目录下的 XMesh Share。按 Ctrl+C 停止。';
   }
-  let loading = false;
-  async function loadDownloads() {
-    if (loading || commands.size > 2) return;
-    loading = true;
+  const loading = new Set();
+  let autoSelect = false, preferred;
+  async function loadDownloads(saas) {
+    const group = $(saas ? 'saas-portable' : 'portable');
+    if (loading.has(group) || group.childElementCount) return;
+    loading.add(group);
     try {
-      const result = await fetch('/client/manifest.json', { credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      const path = saas ? '/saas/manifest.json' : '/client/manifest.json';
+      const result = await fetch(path, { mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000) });
       if (!result.ok) throw new Error();
       const { version, sha256 } = await result.json();
-      if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error();
+      if (typeof version !== 'string' || version.length > 80 || !(saas ? saasVersion : classicVersion).test(version)) throw new Error();
       const valid = key => typeof sha256?.[key] === 'string' && /^[a-f0-9]{64}$/.test(sha256[key]);
+      const platform = saas && await currentPlatform();
       for (const [key, label] of binaries) {
         if (!valid(key)) continue;
-        commands.set(key, extra => portable(origin, key, version, sha256[key], extra));
-        $('portable').append(new Option(label, key));
+        const value = saas ? `saas-${key}` : key;
+        commands.set(value, extra => portable(origin, key, version, sha256[key], extra, saas));
+        group.append(new Option(saas ? `SaaS 免安装 · ${label.replace(' PowerShell', '')}` : label, value));
+        if (platform && !preferred && (key === platform || key.startsWith(`${platform}-`))) preferred = value;
+      }
+      group.hidden = !group.childElementCount;
+      if (saas) {
+        $('saas-download').textContent = `${version} · 从当前平台下载并校验 SHA-256，退出后清理临时程序。`;
+        if (autoSelect && preferred && dialog.open) {
+          target.value = preferred;
+          render();
+        }
+        return;
       }
       if (valid('mac-dmg')) $('download-mac').href = `/client/${version}/xmesh-mac-arm64.dmg`;
-      $('portable').hidden = commands.size === 2;
-      if (commands.size === 2 && !valid('mac-dmg')) throw new Error();
+      if (group.hidden && !valid('mac-dmg')) throw new Error();
       $('download-hint').hidden = true;
       $('download-mac').hidden = target.value !== 'mac' || !valid('mac-dmg');
     } catch {
-      $('download-hint').textContent = '暂时无法获取下载列表，可使用已安装的客户端。';
+      if (saas) return; // Distribution is optional. The installed CLI remains available.
+      $('download-hint').textContent = '经典版 xmesh 下载列表暂不可用，可使用已安装的客户端。';
       $('download-hint').hidden = false;
-    } finally { loading = false; }
+    } finally { loading.delete(group); }
   }
-  $('launch').addEventListener('click', () => {
+  function open(mode) {
+    autoSelect = mode !== 'connector';
+    target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
+    $('saas-route').value = 'private-direct';
+    $('saas-mode').querySelector(mode === 'migrate' ? '[value=migrate]' : '[value=connect]').checked = true;
     render();
     $('launch-done').hidden = true;
     $('launch-form').hidden = false;
     $('connect-error').hidden = true;
     $('device-code').value = '';
     dialog.showModal();
-    void loadDownloads();
+    void loadDownloads(true);
+    void loadDownloads(false);
+  }
+  $('launch').addEventListener('click', () => open('connect'));
+  $('connector-open').addEventListener('click', () => open('connector'));
+  $('agent-migrate').addEventListener('click', () => {
+    $('agent').close();
+    open('migrate');
   });
-  target.addEventListener('change', () => { $('forget').checked = false; render(); });
+  target.addEventListener('change', () => { autoSelect = false; $('forget').checked = false; render(); });
+  target.addEventListener('pointerdown', () => { autoSelect = false; });
+  $('saas-mode').addEventListener('change', render);
+  $('saas-route').addEventListener('change', render);
   $('forget').addEventListener('change', render);
   copy.addEventListener('click', async () => {
+    autoSelect = false;
     const command = selected();
     if (!command) return;
     try {
@@ -101,4 +176,8 @@ export function setupLaunch({ approve, refresh }) {
   });
   dialog.addEventListener('close', () => { $('device-code').value = ''; });
   $('launch-refresh').addEventListener('click', refresh);
+  $('migration-refresh').addEventListener('click', event => {
+    if ($('approve-code').disabled) event.stopImmediatePropagation();
+    else refresh();
+  });
 }

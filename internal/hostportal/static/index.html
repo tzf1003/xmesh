@@ -6,6 +6,7 @@
   <title>xmesh · 云控制台</title>
   <link rel="icon" href="/portal/mark.svg">
   <link rel="stylesheet" href="/portal/portal.css">
+  <link rel="stylesheet" href="/portal/agent.css">
   <script type="module" src="/portal/portal.js"></script>
 </head>
 <body>
@@ -52,7 +53,7 @@
   <div id="console" hidden>
     <header class="header">
       <div class="wrap bar">
-        <div class="brand"><img src="/portal/mark.svg" alt="">xmesh<span>云控制台</span></div>
+        <div class="brand"><img src="/portal/mark.svg" alt="">xmesh<span>SaaS 控制台</span></div>
         <div class="account"><span id="avatar" aria-hidden="true"></span><span id="account-email"></span></div>
         <button class="quiet" id="logout" aria-label="退出登录"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#logout"/></svg><span>退出登录</span></button>
       </div>
@@ -62,8 +63,8 @@
         <div class="heading"><h1>设备总览</h1><span id="updated" role="status"></span></div>
         <div class="actions">
           <button id="refresh"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg>刷新状态</button>
-          <button id="launch" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
-          <button id="add" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>添加设备</button>
+          <button id="add" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>添加设备</button>
+          <button id="launch" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
         </div>
       </div>
       <p class="error" id="console-error" role="alert" hidden></p>
@@ -74,6 +75,7 @@
           <div class="actions">
             <button id="copy-mcp"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
             <button id="guide" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>OAuth 连接指南<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
+            <button id="connector-open" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>本地连接器</button>
           </div>
         </section>
         <div class="columns">
@@ -85,7 +87,7 @@
             <div id="empty" hidden>
               <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#empty"/></svg>
               <h3>绑定第一台设备</h3>
-              <p>要从终端运行新客户端，可选「命令启动」。已有桌面节点也可使用绑定链接。</p>
+              <p>选择「命令启动」，用一条命令接入 SaaS 客户端或快速迁移已有节点。桌面端也可以使用绑定链接。</p>
               <button id="first-device"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>生成绑定链接</button>
             </div>
             <ul id="devices"></ul>
@@ -97,7 +99,10 @@
                 </div>
                 <span class="status"></span>
                 <div class="dates"><div>最近在线 <time></time></div><div>绑定时间 <time></time></div></div>
-                <button class="quiet revoke">撤销</button>
+                <div class="actions device-actions">
+                  <button class="manage" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg><span>管理</span></button>
+                  <button class="quiet revoke">撤销</button>
+                </div>
               </li>
             </template>
           </section>
@@ -126,6 +131,151 @@
     </main>
   </div>
 
+  <dialog id="agent" aria-labelledby="agent-title agent-name">
+    <header class="agent-header">
+      <div class="device-icon"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg></div>
+      <div class="identity">
+        <div><span id="agent-title">设备管理</span><code id="agent-id"></code></div>
+        <h2 id="agent-name" dir="auto"></h2>
+        <p id="device-path" hidden></p>
+      </div>
+      <button id="agent-refresh" aria-label="刷新设备状态"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg><span>刷新</span></button>
+      <button class="quiet close" aria-label="关闭设备管理" autofocus><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button>
+    </header>
+    <div id="agent-tabs" role="tablist" aria-label="设备管理" hidden>
+      <button id="tab-config" role="tab" aria-controls="agent-config"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>设备配置</button>
+      <button id="tab-connector" role="tab" aria-controls="agent-connector"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>连接器</button>
+      <button id="tab-ci" role="tab" aria-controls="agent-ci"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg>GitHub Actions</button>
+      <button id="tab-pi" role="tab" aria-controls="agent-pi"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#chat"/></svg>Pi 对话</button>
+    </div>
+    <p id="agent-error" class="error" role="alert" hidden></p>
+    <p id="agent-feedback" role="status" hidden></p>
+    <p id="recovered-reply" dir="auto" hidden></p>
+    <div id="agent-pending" hidden>
+      <p id="pending-state" role="status"></p>
+      <div class="actions">
+        <button id="check-result">查询结果</button>
+        <button id="dismiss-result" class="link">我已核对设备记录</button>
+      </div>
+    </div>
+    <button id="agent-migrate" hidden><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>查看快速迁移命令</button>
+    <div id="agent-body" hidden>
+      <section id="agent-config" role="tabpanel" aria-labelledby="tab-config">
+        <div class="runtime">
+          <div><span>Agent 版本</span><strong id="agent-version"></strong></div>
+          <div><span>连接策略</span><strong id="agent-route"></strong></div>
+          <div><span>启动时间</span><time id="agent-started"></time></div>
+          <button id="agent-restart"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#restart"/></svg>重启 Agent</button>
+        </div>
+        <form id="config-form" method="post" autocomplete="off" novalidate>
+          <div class="section-title"><h3>工作区设置</h3><span id="agent-revision"></span></div>
+          <div class="config-fields">
+            <label>工作子目录
+              <span class="input-group"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg><input id="agent-directory" dir="ltr" spellcheck="false" autocapitalize="none" aria-describedby="directory-hint" required></span>
+            </label>
+            <label>审计保留天数
+              <span class="input-group"><input type="number" inputmode="numeric" id="agent-retention" min="1" max="365" step="1" required><span>天</span></span>
+            </label>
+            <p id="directory-hint">填写工作区内已有的相对路径，如 <code>src/api</code>，或用 <code>.</code> 表示根目录。</p>
+          </div>
+          <fieldset class="access-options">
+            <legend>访问权限</legend>
+            <label><input type="radio" name="access" value="readonly"><span>只读<small>查看文件和设备信息</small></span></label>
+            <label><input type="radio" name="access" value="developer"><span>开发<small>读写和管理工作区文件</small></span></label>
+          </fieldset>
+          <p id="config-conflict" class="note" hidden>设备配置已更新。请载入最新配置后重新编辑。</p>
+          <div class="actions config-actions">
+            <button type="button" id="config-revert" class="quiet">还原</button>
+            <button type="submit" id="config-apply" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#check"/></svg>应用配置</button>
+          </div>
+        </form>
+      </section>
+      <section id="agent-connector" role="tabpanel" aria-labelledby="tab-connector" hidden>
+        <div class="section-title"><h3>本地连接器</h3><span id="connector-path"></span></div>
+        <p id="connector-empty">设备尚未上报连接器状态。启用后，请刷新设备状态。</p>
+        <div id="connector-details" hidden>
+          <div class="local-endpoint">
+            <span>本地 MCP 地址</span>
+            <code id="connector-url" dir="ltr"></code>
+            <button id="copy-connector-url"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
+          </div>
+          <dl class="metrics">
+            <div><dt>建连耗时</dt><dd id="connector-connect"></dd></div>
+            <div><dt>往返时间 RTT</dt><dd id="connector-rtt"></dd></div>
+            <div><dt>云端备用连接</dt><dd id="connector-backup"></dd></div>
+            <div><dt>直连流量</dt><dd id="connector-direct"></dd></div>
+            <div><dt>中继流量</dt><dd id="connector-relay"></dd></div>
+            <div><dt>重连次数</dt><dd id="connector-reconnects"></dd></div>
+            <div><dt>切换中继次数</dt><dd id="connector-fallbacks"></dd></div>
+            <div><dt>接收流量</dt><dd id="connector-rx"></dd></div>
+            <div><dt>发送流量</dt><dd id="connector-tx"></dd></div>
+          </dl>
+          <p id="connector-reason" hidden></p>
+          <p id="connector-trace" hidden></p>
+        </div>
+        <div class="section-title"><h3>启用本地连接器</h3></div>
+        <p>在已安装 xmesh-saas 的设备上运行，按终端提示完成授权。在同一设备的 AI 客户端中使用本地 MCP 地址。</p>
+        <div class="command-box">
+          <code id="connector-command" dir="ltr" tabindex="0"></code>
+          <button id="copy-connector"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制命令</button>
+        </div>
+      </section>
+      <section id="agent-ci" role="tabpanel" aria-labelledby="tab-ci" hidden>
+        <form id="repo-form" method="post" autocomplete="off" novalidate>
+          <label for="repo">GitHub 仓库</label>
+          <div class="actions">
+            <input id="repo" dir="ltr" autocapitalize="none" spellcheck="false" placeholder="owner/repo" required>
+            <button type="submit" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>绑定仓库</button>
+          </div>
+          <p>仅支持设备已授权的私有仓库。绑定后，工作流可在这台设备上运行。</p>
+        </form>
+        <div class="section-title"><h3>运行器</h3><span id="runner-count"></span></div>
+        <ul id="runners"></ul>
+        <template id="runner-row">
+          <li>
+            <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#branch"/></svg>
+            <div><strong dir="ltr"></strong><small></small></div>
+            <span class="runner-state"></span>
+            <button class="quiet unbind">移除</button>
+          </li>
+        </template>
+        <p id="runner-empty">还没有运行器。绑定仓库后，可在此查看运行状态。</p>
+      </section>
+      <section id="agent-pi" role="tabpanel" aria-labelledby="tab-pi" hidden>
+        <div class="pi-toolbar">
+          <div><strong>内置 Pi</strong><span id="pi-current" dir="ltr"></span></div>
+          <button id="pi-settings" aria-controls="pi-form" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>模型设置</button>
+          <button id="pi-reset"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>新对话</button>
+        </div>
+        <form id="pi-form" method="post" autocomplete="off" novalidate hidden>
+          <label>提供商 (Provider)<input id="pi-provider" dir="ltr" list="pi-providers" autocapitalize="none" spellcheck="false" placeholder="如 openai" required></label>
+          <datalist id="pi-providers">
+            <option value="local"></option><option value="openai"></option><option value="anthropic"></option>
+            <option value="deepseek"></option><option value="google"></option><option value="openrouter"></option><option value="xai"></option>
+            <option value="groq"></option><option value="mistral"></option><option value="qwen"></option>
+            <option value="moonshot"></option><option value="openai-compatible"></option>
+          </datalist>
+          <label>模型 (Model)<input id="pi-model" dir="ltr" autocapitalize="none" spellcheck="false" placeholder="模型标识" required></label>
+          <button class="primary" type="submit">保存模型</button>
+          <p>切换提供商或模型会开始新对话。请在设备上配置凭据。</p>
+        </form>
+        <div id="pi-history" role="log" aria-label="当前对话" tabindex="0">
+          <div id="pi-empty"><span aria-hidden="true">π</span><h3>与设备上的 Pi 对话</h3><p>关闭面板会清空本页消息。选择「新对话」可重置设备上的上下文。</p></div>
+          <div id="pi-messages"></div>
+        </div>
+        <form id="chat-form" method="post" autocomplete="off" novalidate>
+          <textarea id="pi-text" aria-label="发给 Pi 的消息" rows="2" spellcheck="false" placeholder="输入消息，Shift + Enter 换行" required></textarea>
+          <button type="submit" id="pi-send" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#send"/></svg>发送</button>
+        </form>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="agent-confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="actions"><button class="close" autofocus>取消</button><button id="agent-continue" class="danger"></button></div>
+  </dialog>
+
   <dialog id="oauth" aria-labelledby="oauth-title">
     <div class="card-header"><h2 id="oauth-title">OAuth 连接指南</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
     <ol class="steps">
@@ -133,29 +283,47 @@
       <li>粘贴地址，选择 <b>OAuth 2.1</b>。在浏览器中登录当前账号，核对客户端和申请权限后授权。</li>
       <li>回到 AI 客户端，调用 <code>devices_list</code> 查看已连接的设备。</li>
     </ol>
-    <p class="note">动态注册的客户端默认权限为 <code>devices:read</code>、<code>sys:*</code>、<code>fs:read:*</code>。写入等权限由管理员另行配置，实际权限受设备本地 <code>tag:ingress</code> 策略限制。</p>
+    <p class="note">请在授权页核对设备列表 <code>devices:read</code>、系统信息 <code>sys:*</code> 和文件权限。<code>fs:read:*</code> 仅允许读取，<code>fs:*</code> 也涵盖写入。实际权限受设备本地 <code>tag:ingress</code> 策略限制。</p>
   </dialog>
 
   <dialog id="connect" aria-labelledby="connect-title">
     <div class="card-header"><h2 id="connect-title">命令启动</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
     <div id="launch-form">
-      <label for="client-target"><span class="step">1</span>选择目标设备，在终端运行命令</label>
+      <label for="client-target"><span class="step">1</span>选择客户端，在目标设备的终端运行命令</label>
       <select id="client-target">
-        <optgroup label="已安装新版客户端">
+        <optgroup label="SaaS 免安装 · 下载并校验 SHA-256" id="saas-portable" hidden></optgroup>
+        <optgroup label="SaaS 客户端">
+          <option value="saas" selected>xmesh-saas · 已配置 PATH</option>
+          <option value="connector">本地连接器 · 已安装 xmesh-saas</option>
+        </optgroup>
+        <optgroup label="已安装 xmesh">
           <option value="mac">macOS 桌面版</option>
           <option value="cli">命令行版 · 已配置 PATH</option>
         </optgroup>
-        <optgroup label="免安装 · 下载并校验命令行版" id="portable" hidden></optgroup>
+        <optgroup label="xmesh 免安装 · 下载并校验命令行版" id="portable" hidden></optgroup>
       </select>
+      <div id="saas-mode" role="group" aria-label="SaaS 客户端接入方式">
+        <label><input type="radio" name="launch-mode" value="connect" checked>一条命令接入</label>
+        <label><input type="radio" name="launch-mode" value="migrate" id="migrate">快速迁移</label>
+      </div>
+      <label id="route-option">连接策略
+        <select id="saas-route">
+          <option value="private-direct">自动连接（推荐）</option>
+          <option value="relay">仅云端中继</option>
+        </select>
+      </label>
       <label id="forget-option" hidden><input type="checkbox" id="forget">已撤销的设备重新配对（本机确认后清除旧绑定）</label>
       <div class="command-box">
         <code id="launch-command" dir="ltr" tabindex="0"></code>
         <button id="copy-command"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制命令</button>
       </div>
       <p class="tip" id="command-feedback" role="status"></p>
+      <p class="tip" id="saas-download" hidden></p>
       <p class="tip" id="launch-hint"></p>
+      <button class="link close" id="migration-refresh" hidden>已沿用原绑定，刷新设备列表<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
       <a class="link" id="download-mac" hidden download>下载 macOS 新版 · Apple 芯片</a>
       <p class="tip" id="download-hint" hidden></p>
+      <div id="pairing">
       <p class="note" id="connect-full" hidden>已达设备上限，可重新启动已绑定的节点。添加新设备前，请先撤销闲置设备或升级套餐。</p>
       <form id="approve-form" method="post" autocomplete="off">
         <label for="device-code"><span class="step">2</span>输入这台设备显示的配对码</label>
@@ -166,6 +334,7 @@
         <p class="error" id="connect-error" role="alert" hidden></p>
       </form>
       <p class="note" id="connect-guide">配对码 10 分钟内有效。仅输入自己设备上显示的码。提交后，请在设备上核对账号、工作目录和权限，再确认绑定。</p>
+      </div>
     </div>
     <div id="launch-done" hidden>
       <h3><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#check"/></svg>配对码已确认</h3>

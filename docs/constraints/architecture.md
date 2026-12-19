@@ -10,16 +10,17 @@ tailnet 内节点之间也使用 MCP。`api/xmesh/v1` 若存在，只用于 MCP 
 
 ## CON-ARCH-02
 
-仓库只有根目录一个 `go.mod`，Go 产品命令入口限定为 `cmd/xmesh` 和 `cmd/xmesh-server`。共用设备身份、链路及协议代码，非测试源码保持无 cgo 依赖。
+仓库只有根目录一个 `go.mod`，Go 产品命令入口限定为 `cmd/xmesh`、`cmd/xmesh-saas` 和 `cmd/xmesh-server`。共用设备身份、链路及协议代码，非测试源码保持无 cgo 依赖。
 
 | 命令 | 职责 | 交叉编译目标 |
 | --- | --- | --- |
 | `xmesh` | Agent、可选 Gateway、设备互联、本机控制通道、绑定和兼容自托管 Ingress | Windows、macOS、Linux，各 amd64 与 arm64 |
+| `xmesh-saas` | 单一 Agent、独立状态与更新通道、所属账号的设备管理 | Windows、macOS、Linux，各 amd64 与 arm64 |
 | `xmesh-server` | 账号、租户目录、绑定、OAuth、云端 MCP 和设备中继 | Linux amd64 与 arm64 |
 
 服务端的传递依赖禁止引入节点运行时、设备执行器、后端、沙箱和桌面组件。可选的 computer 能力允许平台原生 `xmesh-computer` 执行器，由图形用户会话中的 `xmesh computer host` 监督；它们只负责本机桌面接入，不成为第二个 mesh 节点或资源权威。见 [Computer](../contracts/computer.md)。
 
-验收覆盖两个 main 目录、服务端依赖图和交叉构建，见[架构测试](../../cmd/xmesh/conformance_arch_test.go)。客户端在三个 GOOS 上均可独立启动本机 Agent。
+验收覆盖三个 main 目录、SaaS Agent 与服务端依赖图和交叉构建，见[架构测试](../../cmd/xmesh/conformance_arch_test.go)。客户端在三个 GOOS 上均可独立启动本机 Agent。
 
 ## CON-ARCH-03
 

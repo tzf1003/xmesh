@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [master, 'codex/saas']
     tags: ['v*.*.*']
   workflow_dispatch:
   schedule:
@@ -106,9 +106,18 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
       - uses: actions/setup-node@v4
-        if: runner.os == 'Linux'
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: packages/saas-pi/package-lock.json
+      - name: Bundle and test the SaaS Agent worker
+        env:
+          XMESH_PI_REQUIRE_BUNDLE: "1"
+        run: |
+          npm ci --prefix packages/saas-pi --no-audit --no-fund
+          npm run build --prefix packages/saas-pi
+          go test ./internal/saaspi -run TestEmbeddedPi -count=1
+          python -B -m unittest discover -s scripts/saas
       - name: Install pinned Claude Code for the delegate injection test
         if: runner.os == 'Linux'
         run: npm install --prefix "$RUNNER_TEMP/claude-code" --no-audit --no-fund @anthropic-ai/claude-code@2.1.332

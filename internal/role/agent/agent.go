@@ -137,9 +137,11 @@ func New(store *config.Store, options ...Option) (*Agent, error) {
 	a.Computer = computer.New(a.computerProvider, c.Agent.Computer)
 	// A capability change, such as refs appearing after the engine switches, rebuilds every open view.
 	a.Computer.OnCapabilities(a.refreshBuiltins)
-	engineCtx, engineStop := context.WithCancel(context.Background())
-	a.engineStop = engineStop
-	go computer.RunEngineMaintenance(engineCtx, computer.DefaultStateDir(), a.Computer.EngineAutoUpdate, 6*time.Hour)
+	if _, offline := a.computerProvider.(offlineDesktop); !offline {
+		engineCtx, engineStop := context.WithCancel(context.Background())
+		a.engineStop = engineStop
+		go computer.RunEngineMaintenance(engineCtx, computer.DefaultStateDir(), a.Computer.EngineAutoUpdate, 6*time.Hour)
+	}
 	if runtime.GOOS != "windows" {
 		endpoint := c.Agent.Computer.Endpoint
 		if endpoint == "" {

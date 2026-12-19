@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -307,3 +308,24 @@ func computerSpecs() map[string]spec {
 	}
 	return out
 }
+
+// The default desktop client sends a disconnect RPC on Close even when
+// computer tools are disabled. A connect node never owns a desktop session.
+type offlineDesktop struct{}
+
+func (offlineDesktop) Info(context.Context) (computer.Info, error) {
+	return computer.Info{}, errors.ErrUnsupported
+}
+func (offlineDesktop) Capture(context.Context, computer.CaptureRequest) (computer.Frame, error) {
+	return computer.Frame{}, errors.ErrUnsupported
+}
+func (offlineDesktop) Execute(context.Context, computer.Execution) (computer.ActionResult, error) {
+	return computer.ActionResult{}, errors.ErrUnsupported
+}
+func (offlineDesktop) Release(context.Context, computer.Execution) error {
+	return errors.ErrUnsupported
+}
+func (offlineDesktop) Close() error { return nil }
+
+// WithoutDesktop keeps a workspace Agent independent of the desktop host and its updates.
+func WithoutDesktop() Option { return WithComputerProvider(offlineDesktop{}) }

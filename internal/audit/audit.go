@@ -21,6 +21,7 @@ import (
 )
 
 type Logger struct {
+	metadataOnly      atomic.Bool
 	mu                sync.Mutex
 	dir               string
 	retention         time.Duration
@@ -344,12 +345,20 @@ func (l *Logger) flush(now time.Time, all bool, caller, session string) error {
 	}
 	return nil
 }
+
+// MetadataOnly excludes argument summaries, file paths and payload hashes from stored events.
+func (l *Logger) MetadataOnly() { l.metadataOnly.Store(true) }
 func (l *Logger) Write(record map[string]any) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.writeLocked(record)
 }
 func (l *Logger) writeLocked(record map[string]any) error {
+	if l.metadataOnly.Load() {
+		delete(record, "args_digest")
+		delete(record, "output_sha256")
+		delete(record, "resolved_path")
+	}
 	b, e := json.Marshal(record)
 	if e != nil {
 		return toolerr.Internal("audit.encode", e)
@@ -431,4 +440,13 @@ func (l *Logger) Observe(fn func(map[string]any)) {
 		return
 	}
 	l.observer.Store(&fn)
+}
+
+// SetRetention updates the expiry interval for the next scheduled prune.
+func (l *Logger) SetRetention(d time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if d > 0 {
+		l.retention = d
+	}
 }
