@@ -160,6 +160,14 @@ func TestTaskDocument(t *testing.T) {
 	if path, err := s.taskPath(`<?xml version="1.0" encoding="UTF-16"?>` + doc); err != nil || path != s.executable {
 		t.Fatalf("round trip %s %v", path, err)
 	}
+	compact := strings.Replace(doc, "<Enabled>true</Enabled>", "", 1)
+	compact = strings.Replace(compact, "<RunLevel>LeastPrivilege</RunLevel>", "", 1)
+	if path, err := s.taskPath("\uFEFF" + compact); err != nil || path != s.executable {
+		t.Fatal("default trigger and priority", err)
+	}
+	if _, err := s.taskPath(strings.Replace(compact, s.user, "another-account", 1)); !errors.Is(err, errOther) || !strings.Contains(err.Error(), "LogonTrigger.UserId") || strings.Contains(err.Error(), "another-account") {
+		t.Fatal("task field diagnostic", err)
+	}
 	account := "PC\\Login"
 	s.matchesUser = func(name string) bool { return strings.EqualFold(name, account) }
 	if path, err := s.taskPath(strings.ReplaceAll(doc, s.user, account)); err != nil || path != s.executable {

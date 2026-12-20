@@ -78,7 +78,7 @@ func (e *Endpoint) stunRefresh(server string) (func(), error) {
 
 	// A bounded background round leaves local candidates usable during DNS and packet loss.
 	return func() {
-		ctx, cancel := context.WithTimeout(e.ctx, time.Second)
+		ctx, cancel := context.WithTimeout(e.ctx, 3*time.Second)
 		defer cancel()
 		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		if err != nil {
@@ -108,7 +108,9 @@ func (e *Endpoint) discover(ctx context.Context, s *socket, server netip.AddrPor
 	ready, stop := context.WithCancel(ctx)
 	stop()
 	s.tr.ReadNonQUICPacket(ready, buf[:])
-	for _, timeout := range []time.Duration{250 * time.Millisecond, 500 * time.Millisecond} {
+	// Retry the same transaction on the QUIC socket. A lost initial pair
+	// should not cost an entire refresh period on a newly started Agent.
+	for _, timeout := range []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, time.Second} {
 		if ctx.Err() != nil {
 			return
 		}

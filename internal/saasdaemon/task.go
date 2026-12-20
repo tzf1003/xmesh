@@ -45,7 +45,7 @@ func (s service) task(ctx context.Context, op operation) (taskInfo, error) {
 		return taskInfo{}, ctx.Err()
 	}
 	if errors.Is(err, errOther) {
-		return taskInfo{}, errOther
+		return taskInfo{}, err
 	}
 	if err != nil && !errors.Is(err, errService) {
 		return taskInfo{}, errService
@@ -251,7 +251,7 @@ type taskPrincipal struct {
 }
 type taskTrigger struct {
 	XMLName xml.Name
-	Enabled bool   `xml:"Enabled"`
+	Enabled *bool  `xml:"Enabled,omitempty"`
 	User    string `xml:"UserId"`
 }
 type taskAction struct {
@@ -266,7 +266,7 @@ func (s service) taskXML() (string, error) {
 
 func (s service) taskXMLEnabled(enabled bool) (string, error) {
 	d := logonTask{XMLNS: schedulerNS, Version: "1.2", Source: s.name}
-	d.Triggers.Entries = []taskTrigger{{XMLName: xml.Name{Local: "LogonTrigger"}, Enabled: true, User: s.user}}
+	d.Triggers.Entries = []taskTrigger{{XMLName: xml.Name{Local: "LogonTrigger"}, Enabled: new(true), User: s.user}}
 	d.Principals.Entries = []taskPrincipal{{XMLName: xml.Name{Local: "Principal"}, ID: "CurrentUser", User: s.user, Logon: "InteractiveToken", Level: "LeastPrivilege"}}
 	d.Settings.Instances, d.Settings.TimeLimit = "IgnoreNew", "PT0S"
 	d.Settings.StartAvailable, d.Settings.Enabled = true, enabled
@@ -280,23 +280,46 @@ func (s service) taskXMLEnabled(enabled bool) (string, error) {
 // Task Scheduler returns a Unicode BSTR, including a possible UTF-16
 // declaration. COM already decoded it. Preserve tasks of other installations.
 func (s service) taskPath(document string) (string, error) {
-	dec := xml.NewDecoder(strings.NewReader(document))
+	dec := xml.NewDecoder(strings.NewReader(strings.TrimPrefix(document, "\uFEFF")))
 	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	var d logonTask
-	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS || d.Source != s.name ||
-		len(d.Principals.Entries) != 1 || len(d.Triggers.Entries) != 1 || len(d.Actions.Entries) != 1 {
-		return "", errOther
+	// Report only the failed field, never the account, executable or arguments.
+	mismatch := func(field string) (string, error) { return "", fmt.Errorf("%w (%s)", errOther, field) }
+	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS {
+		return mismatch("Task")
+	}
+	if d.Source != s.name {
+		return mismatch("RegistrationInfo.Source")
+	}
+	if len(d.Principals.Entries) != 1 || len(d.Triggers.Entries) != 1 || len(d.Actions.Entries) != 1 {
+		return mismatch("Principals/Triggers/Actions")
 	}
 	owns := func(user string) bool {
 		return user != "" && (user == s.user || (s.matchesUser != nil && s.matchesUser(user)))
 	}
 	p, trigger, a := d.Principals.Entries[0], d.Triggers.Entries[0], d.Actions.Entries[0]
-	if p.XMLName != (xml.Name{Space: schedulerNS, Local: "Principal"}) || p.ID == "" ||
-		d.Actions.Context != p.ID || p.Logon != "InteractiveToken" || (p.Level != "" && p.Level != "LeastPrivilege") ||
-		!owns(p.User) || trigger.XMLName != (xml.Name{Space: schedulerNS, Local: "LogonTrigger"}) ||
-		!trigger.Enabled || !owns(trigger.User) || a.XMLName != (xml.Name{Space: schedulerNS, Local: "Exec"}) ||
-		a.Command == "" || a.Args != "connector run --server "+s.origin {
-		return "", errOther
+	switch {
+	case p.XMLName != (xml.Name{Space: schedulerNS, Local: "Principal"}) || p.ID == "":
+		return mismatch("Principal")
+	case d.Actions.Context != p.ID:
+		return mismatch("Actions.Context")
+	case p.Logon != "InteractiveToken":
+		return mismatch("Principal.LogonType")
+	case p.Level != "" && p.Level != "LeastPrivilege":
+		return mismatch("Principal.RunLevel")
+	case !owns(p.User):
+		return mismatch("Principal.UserId")
+	case trigger.XMLName != (xml.Name{Space: schedulerNS, Local: "LogonTrigger"}):
+		return mismatch("LogonTrigger")
+	// The scheduler may omit the trigger's default value of true.
+	case trigger.Enabled != nil && !*trigger.Enabled:
+		return mismatch("LogonTrigger.Enabled")
+	case !owns(trigger.User):
+		return mismatch("LogonTrigger.UserId")
+	case a.XMLName != (xml.Name{Space: schedulerNS, Local: "Exec"}) || a.Command == "":
+		return mismatch("Exec.Command")
+	case a.Args != "connector run --server "+s.origin:
+		return mismatch("Exec.Arguments")
 	}
 	return a.Command, nil
 }

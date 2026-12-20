@@ -119,3 +119,46 @@ func TestSTUNMappingPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestSTUNDiscoveryRetriesLostInitialPair(t *testing.T) {
+	ctx := testContext(t)
+	server := udpFixture(t, loop4)
+	a := endpoint(t, ctx, server.LocalAddr().String())
+	var transaction [stun.TransactionIDSize]byte
+	var remote netip.AddrPort
+	for attempt := 0; attempt < 3; attempt++ {
+		var buf [1024]byte
+		n, addr, err := server.ReadFromUDP(buf[:])
+		if err != nil {
+			t.Fatalf("attempt %d: %v", attempt+1, err)
+		}
+		req := stun.Message{Raw: buf[:n]}
+		if req.Decode() != nil || req.Type != stun.BindingRequest || stun.Fingerprint.Check(&req) != nil {
+			t.Fatal("invalid binding request")
+		}
+		if attempt == 0 {
+			transaction = req.TransactionID
+			remote = udpAddress(addr)
+		}
+		if udpAddress(addr) != remote || transaction != req.TransactionID {
+			t.Fatal("mapping retry changed socket or transaction")
+		}
+		if attempt < 2 {
+			continue
+		}
+		mapped := stun.XORMappedAddress{IP: addr.IP, Port: addr.Port}
+		if _, err := server.WriteToUDP(stun.MustBuild(stun.NewTransactionIDSetter(transaction), stun.BindingSuccess, mapped, stun.Fingerprint).Raw, addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for until := time.Now().Add(time.Second); time.Now().Before(until); {
+		a.mu.Lock()
+		got := a.socket(loop4).mapped
+		a.mu.Unlock()
+		if got == remote {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("third response did not restore a mapping")
+}

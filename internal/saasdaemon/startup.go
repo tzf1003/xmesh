@@ -2,6 +2,7 @@ package saasdaemon
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -37,7 +38,7 @@ func (s service) startup(ctx context.Context, enabled *bool) (map[string]any, er
 			}
 		}
 		info, err := s.task(ctx, mode)
-		if err == errOther || err == nil && !info.present {
+		if errors.Is(err, errOther) || err == nil && !info.present {
 			return unavailable, nil
 		}
 		if err != nil {
