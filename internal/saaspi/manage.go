@@ -1,0 +1,323 @@
+package saaspi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+var errBusy = errors.New("agent_busy")
+var errConflict = errors.New("revision_conflict")
+
+type flight struct {
+	profile, session string
+	cancel           context.CancelFunc
+	committing       bool
+}
+
+func (m *Manager) begin(id string, f flight, limit int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == nil {
+		m.active = map[string]flight{}
+	}
+	if _, ok := m.active[id]; ok {
+		return errBusy
+	}
+	for _, other := range m.active {
+		if f.session != "" && f.session == other.session {
+			return errBusy
+		}
+		if other.profile == f.profile {
+			limit--
+		}
+	}
+	if limit <= 0 {
+		return errBusy
+	}
+	m.active[id] = f
+	return nil
+}
+func (m *Manager) finish(id string) { m.mu.Lock(); delete(m.active, id); m.mu.Unlock() }
+func (m *Manager) cancelProfile(profile string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, f := range m.active {
+		if f.profile == profile {
+			f.cancel()
+		}
+	}
+}
+func (m *Manager) stop(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.active[id]
+	if !ok || f.committing {
+		return false
+	}
+	f.cancel()
+	return true
+}
+func (m *Manager) beginCommit(id string, ctx context.Context) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.active[id]
+	if !ok || ctx.Err() != nil {
+		return false
+	}
+	f.committing = true
+	m.active[id] = f
+	return true
+}
+
+// Manage is called only after owner-channel authorization. Parse again here so
+// a direct caller cannot select a URL, credential or history file via pi.send.
+func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command, emit func(string)) (any, string) {
+	in := saaswire.ParsePi(cmd)
+	if in == nil {
+		return nil, "invalid_request"
+	}
+	if ctx.Err() != nil {
+		return nil, "agent_unavailable"
+	}
+	ctx, cancel := context.WithTimeout(ctx, chatLimit)
+	defer cancel()
+	var out result
+	var err error
+	switch v := in.(type) {
+	case saaswire.PiStop:
+		out = result{"stopped": m.stop(v.RequestID)}
+	case saaswire.PiSend:
+		out, err = m.execute(ctx, cmd, v, emit)
+	case saaswire.PiTest:
+		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID, Model: v.Model, Text: "Reply with OK."}, nil)
+	case saaswire.PiDiscover:
+		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID}, nil)
+	default:
+		switch cmd.Action {
+		case "pi.presets":
+			out = presets()
+		case "pi.runtime":
+			out = runtimeStatus(ctx)
+		default:
+			err = m.locked(ctx, func() error {
+				var e error
+				out, e = m.manageLocked(ctx, cmd.Action, in)
+				return e
+			})
+		}
+	}
+	switch err {
+	case nil:
+		if raw, e := json.Marshal(out); e != nil || len(raw) > saaswire.MaxMessage-512 {
+			return nil, "pi_failed"
+		}
+		return map[string]any(out), ""
+	case ErrInvalid, ErrNotConfigured, errConflict, errBusy:
+		return nil, err.Error()
+	case context.Canceled:
+		return nil, "pi_cancelled"
+	case ErrWorker:
+		return nil, "pi_unavailable"
+	case context.DeadlineExceeded:
+		return nil, "agent_unavailable"
+	default:
+		return nil, "pi_failed"
+	}
+}
+func (m *Manager) manageLocked(ctx context.Context, action string, in any) (result, error) {
+	if action == "pi.public_key" {
+		pub, _, err := m.deviceKey(true)
+		if err != nil {
+			return nil, err
+		}
+		return result{"public_key": pub[:]}, nil
+	}
+	if sealed, ok := in.(saaswire.PiSealed); ok {
+		p, err := m.unseal(sealed)
+		if err != nil {
+			return nil, err
+		}
+		in = p
+	}
+	c, err := m.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch p := in.(type) {
+	case saaswire.PiProfile:
+		return m.deploy(ctx, c, p)
+	case saaswire.PiRemove:
+		return m.remove(ctx, c, p)
+	case saaswire.PiSessions:
+		return m.sessions(ctx, p)
+	case saaswire.PiHistory:
+		return m.history(p)
+	case saaswire.PiSession:
+		return m.deleteThread(p)
+	case saaswire.PiRename:
+		return m.rename(ctx, p)
+	default:
+		return c.list(), nil
+	}
+}
+
+type task struct {
+	profileView
+	request request
+	source  thread
+	branch  bool
+}
+
+func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error) {
+	var t task
+	c, err := m.catalog(ctx)
+	if err != nil {
+		return t, err
+	}
+	p, ok := c.Profiles[in.ProfileID]
+	if !ok {
+		return t, ErrNotConfigured
+	}
+	if in.Model == "" {
+		in.Model = p.DefaultModel
+	}
+	if !slices.Contains(p.Models, in.Model) {
+		return t, ErrInvalid
+	}
+	key, err := m.secret(p)
+	if err != nil {
+		return t, err
+	}
+	var history []turn
+	if in.SessionID != "" {
+		t.source, err = m.thread(in.SessionID)
+		if err != nil {
+			return t, err
+		}
+		s := t.source
+		t.branch = s.Model != in.Model || s.ProfileID != in.ProfileID || s.Destination != destination(p.PiProfile)
+		if !t.branch {
+			history = s.History
+		}
+		if in.Regenerate {
+			if t.branch {
+				return t, ErrInvalid
+			}
+			in.Text = history[len(history)-1].User
+			history = history[:len(history)-1]
+		}
+	}
+	history, err = recent(p.PiProfile, in.Text, history)
+	if err != nil {
+		return t, err
+	}
+	if key != "" {
+		if strings.Contains(in.Text, key) {
+			return t, ErrInvalid
+		}
+		for _, v := range history {
+			if strings.Contains(v.User, key) || strings.Contains(v.Assistant, key) {
+				return t, ErrInvalid
+			}
+		}
+	}
+	t.profileView = p
+	t.request = request{
+		Provider: p.Provider, Protocol: p.Protocol, BaseURL: apiRoot(p.PiProfile),
+		Model: in.Model, APIKey: key, History: history, Text: in.Text,
+		Temperature: p.Temperature, MaxTokens: p.OutputTokens(), ContextWindow: p.ContextWindow,
+		Reasoning: p.Reasoning, TimeoutMS: p.TimeoutSeconds * 1000, Stream: p.Stream,
+	}
+	return t, nil
+}
+func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire.PiSend, emit func(string)) (result, error) {
+	var t task
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err := m.locked(ctx, func() error {
+		var e error
+		t, e = m.prepare(ctx, in)
+		if e != nil {
+			return e
+		}
+		return m.begin(cmd.ID, flight{profile: in.ProfileID, session: in.SessionID, cancel: cancel}, max(1, t.Concurrency))
+	})
+	if err != nil {
+		return nil, err
+	}
+	finish := sync.OnceFunc(func() { m.finish(cmd.ID) })
+	defer finish()
+	if t.TimeoutSeconds != 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, time.Duration(t.TimeoutSeconds)*time.Second)
+		defer stop()
+	}
+	if cmd.Action == "pi.discover" || cmd.Action == "pi.models" {
+		return discover(ctx, t.request)
+	}
+	if t.Stream != nil && !*t.Stream {
+		emit = nil
+	}
+	start := time.Now()
+	text, err := m.stream(ctx, t.request, emit)
+	if err != nil {
+		return nil, err
+	}
+	if cmd.Action == "pi.test" {
+		return result{"ok": true, "latency_ms": time.Since(start).Milliseconds(), "model": t.request.Model}, nil
+	}
+	var out result
+	err = m.locked(ctx, func() error {
+		c, err := m.catalog(ctx)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(c.Profiles[in.ProfileID], t.profileView) {
+			return errConflict
+		}
+		s := t.source
+		if s.ID != "" {
+			current, err := m.thread(s.ID)
+			if err != nil || current.Turns != s.Turns || !current.UpdatedAt.Equal(s.UpdatedAt) {
+				return errConflict
+			}
+		}
+		if s.ID == "" || t.branch {
+			s = thread{
+				summary: summary{ID: rand.Text(), Title: titleOf(t.request.Text),
+					ProfileID: in.ProfileID, Model: t.request.Model, ParentID: s.ID},
+				Destination: destination(t.PiProfile),
+			}
+		}
+		if in.Regenerate {
+			s.History = s.History[:len(s.History)-1]
+		}
+		s.History = append(s.History, turn{User: t.request.Text, Assistant: text})
+		s.Turns = len(s.History)
+		s.UpdatedAt = time.Now().UTC()
+		// Mark the atomic history publication boundary while holding the flight
+		// mutex. A pi.stop accepted before it cancels the request. After this
+		// point pi.stop reports stopped=false and the complete turn is committed.
+		if !m.beginCommit(cmd.ID, ctx) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errBusy
+		}
+		if err = m.saveThread(ctx, s); err != nil {
+			return err
+		}
+		out = result{"session_id": s.ID, "session": s.summary, "text": text}
+		return nil
+	})
+	return out, err
+}

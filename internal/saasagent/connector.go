@@ -33,6 +33,8 @@ type Login interface {
 
 type connector struct {
 	service *Service
+	login   Login
+	monitor *saaslink.Monitor
 	root    context.Context
 	caller  *saaslink.Caller
 	mu      sync.Mutex
@@ -46,11 +48,24 @@ type callState struct {
 
 var requestID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-func (s *Service) listen(ctx context.Context) (func(), error) {
-	if len(s.opt.Login.LocalToken()) < 32 {
+type localListener struct {
+	url     string
+	monitor *saaslink.Monitor
+	done    chan struct{}
+	stop    func()
+}
+
+func (s *Service) listen(ctx context.Context, login Login) (*localListener, error) {
+	if len(login.LocalToken()) < 32 {
 		return nil, errors.New("本地连接器需要有效的钥匙串授权")
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:17689")
+	s.mu.RLock()
+	port := s.settings.ConnectorPort
+	s.mu.RUnlock()
+	if port == 0 {
+		port = 17689
+	}
+	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		ln, err = net.Listen("tcp4", "127.0.0.1:0")
 	}
@@ -59,8 +74,10 @@ func (s *Service) listen(ctx context.Context) (func(), error) {
 	}
 	address := ln.Addr().String()
 	url := "http://" + address + "/mcp"
-	s.path.Init(s.opt.Binding.Server, url)
-	c := &connector{service: s, root: ctx, caller: s.network.Caller(ctx, &s.path), calls: make(map[string]*callState)}
+	monitor := new(saaslink.Monitor)
+	monitor.Init(s.opt.Binding.Server, url)
+	monitor.Online(true)
+	c := &connector{service: s, login: login, monitor: monitor, root: ctx, caller: s.network.Caller(ctx, monitor), calls: make(map[string]*callState)}
 	server := &http.Server{Handler: c.handler(address), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10}
 	config := map[string]any{"mcpServers": map[string]any{"xmesh": map[string]any{"type": "http", "url": url, "headers": map[string]string{"Authorization": "Bearer ${XMESH_LOCAL_TOKEN}"}}}}
 	exe, err := os.Executable()
@@ -75,16 +92,15 @@ func (s *Service) listen(ctx context.Context) (func(), error) {
 	}
 	path := filepath.Join(s.opt.State, "mcp.json")
 	if err = WritePrivate(path, config); err == nil {
-		err = WritePrivate(filepath.Join(s.opt.State, "connector.json"), map[string]string{"url": url, "local_token_ref": s.opt.Login.LocalTokenRef()})
+		err = WritePrivate(filepath.Join(s.opt.State, "connector.json"), map[string]string{"url": url, "local_token_ref": login.LocalTokenRef()})
 	}
 	if err != nil {
 		ln.Close()
 		return nil, err
 	}
-	fmt.Fprintln(s.opt.Output, "本地 MCP", url, "\n客户端配置", path)
 	done := make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(ln) }()
-	return func() { server.Close(); <-done; os.Remove(filepath.Join(s.opt.State, "connector.json")) }, nil
+	return &localListener{url, monitor, done, func() { server.Close(); <-done; os.Remove(filepath.Join(s.opt.State, "connector.json")) }}, nil
 }
 func (c *connector) handler(address string) http.Handler {
 	s := c.service
@@ -102,7 +118,7 @@ func (c *connector) handler(address string) http.Handler {
 			_, _ = w.Write([]byte(`{"ok":true}`))
 			return
 		}
-		token := s.opt.Login.LocalToken()
+		token := c.login.LocalToken()
 		if token == "" || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			w.WriteHeader(401)
 			return
@@ -114,7 +130,7 @@ func (c *connector) handler(address string) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(s.path.Status())
+			_ = json.NewEncoder(w).Encode(s.connectorStatus())
 		case "/mcp":
 			stream.ServeHTTP(w, r)
 		default:
@@ -159,6 +175,7 @@ type query struct {
 }
 
 func (c *connector) handle(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	defer c.service.connectorControl.notify()
 	var in query
 	if len(r.Params.Arguments) > 0 && !saaswire.Decode(r.Params.Arguments, &in) {
 		return failure("invalid_request")
@@ -174,7 +191,7 @@ func (c *connector) handle(ctx context.Context, r *mcp.CallToolRequest) (*mcp.Ca
 	cancel := context.AfterFunc(ctx, stop)
 	defer cancel()
 	defer stop()
-	token, err := c.service.opt.Login.Token(call)
+	token, err := c.login.Token(call)
 	if err != nil {
 		return failure("login_required")
 	}
@@ -190,7 +207,7 @@ func (c *connector) handle(ctx context.Context, r *mcp.CallToolRequest) (*mcp.Ca
 			continue
 		}
 		if !d.Online {
-			c.service.path.Offline()
+			c.monitor.Offline()
 			return failure("agent_unavailable")
 		}
 		return c.forward(call, r, in, token, d)

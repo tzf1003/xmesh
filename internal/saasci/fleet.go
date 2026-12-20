@@ -1,0 +1,551 @@
+package saasci
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/user"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+const fleetFile = "instances.json"
+
+type request = saaswire.CIRequest
+type bindingView = saaswire.CIBinding
+
+type record struct {
+	ManagerIDs []string `json:"manager_ids,omitempty"`
+	Detached   int      `json:"detached,omitempty"`
+	Request    request  `json:"request"`
+	Paused     bool     `json:"paused"`
+	Adopted    bool     `json:"adopted"`
+}
+
+type instance struct {
+	record
+	dir       string
+	processes []*listener
+	lease     *os.File
+}
+
+type fleet struct {
+	ctx     context.Context
+	dir     string
+	gate    chan struct{}
+	client  *http.Client
+	items   map[string]*instance
+	jobs    jobHistory
+	roots   []string
+	prepare func(context.Context, request, string, bool) error
+	start   func(context.Context, request, string, func(string)) (*listener, error)
+	running func(context.Context, string, bool) (bool, error)
+	service func(context.Context, external, string) (handoff, error)
+}
+
+func openFleet(ctx context.Context, dir string, transport http.RoundTripper) (*fleet, error) {
+	f := &fleet{ctx: ctx, dir: dir, gate: make(chan struct{}, 1), items: map[string]*instance{}, roots: discoveryRoots(), running: runnerProcess, service: oldService,
+		client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	f.start = startListener
+	f.prepare = f.configure
+	path := filepath.Join(dir, fleetFile)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return f, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		return nil, errState
+	}
+	var saved struct {
+		Items []record `json:"items"`
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !saaswire.Decode(data, &saved) || saved.Items == nil || len(saved.Items) > 48 {
+		return nil, errState
+	}
+	for _, r := range saved.Items {
+		in := r.Request
+		if in.Source.Secret != "" || f.items[in.ID] != nil {
+			return nil, errState
+		}
+		in.Source.Secret = strings.Repeat("a", 40)
+		raw, _ := json.Marshal(in)
+		checked, ok := saaswire.ParseCI(saaswire.Command{Action: "ci.install", Input: raw}).(request)
+		if !ok || !reflect.DeepEqual(checked, in) || r.Adopted && (in.Mode != "host" || in.Source.Provider != "github" || in.Concurrency != 1) {
+			return nil, errState
+		}
+		i := &instance{record: r, dir: f.path(in.ID)}
+		if !i.validManagers() || i.Detached < 0 || i.Detached > len(i.ManagerIDs) || i.Detached != 0 && !i.Paused {
+			return nil, errState
+		}
+		f.items[in.ID] = i
+	}
+	if len(f.items) > 0 {
+		f.gate <- struct{}{}
+		go f.restore()
+	}
+	return f, nil
+}
+
+func (f *fleet) path(id string) string {
+	return filepath.Join(f.dir, fmt.Sprintf("runner-%x", sha256.Sum256([]byte(id))))
+}
+func (f *fleet) restore() {
+	defer func() { <-f.gate }()
+	for _, i := range f.items {
+		if f.ctx.Err() != nil {
+			return
+		}
+		if i.Adopted {
+			ext, ok := f.find(i.Request.ID)
+			if !ok || !matches(ext, i.Request) || f.claim(f.ctx, i, ext) != nil {
+				continue
+			}
+		}
+		if !i.Paused && auto(i.Request) {
+			_ = f.launch(i)
+		}
+	}
+}
+func auto(in request) bool { return in.Autostart == nil || *in.Autostart }
+func (f *fleet) save() error {
+	rows := make([]record, 0, len(f.items))
+	for _, i := range f.items {
+		rows = append(rows, i.record)
+	}
+	slices.SortFunc(rows, func(a, b record) int { return strings.Compare(a.Request.ID, b.Request.ID) })
+	return saveJSON(f.dir, fleetFile, map[string]any{"items": rows})
+}
+func (f *fleet) close() {
+	f.gate <- struct{}{}
+	defer func() { <-f.gate }()
+	for _, i := range f.items {
+		i.close()
+	}
+}
+func (i *instance) close() {
+	i.stop()
+	if i.lease != nil {
+		i.lease.Close()
+		i.lease = nil
+	}
+}
+func (i *instance) stop() {
+	for _, p := range i.processes {
+		p.stop()
+	}
+	i.processes = nil
+}
+func (i *instance) state() string {
+	if i.Paused {
+		for _, p := range i.processes {
+			if p.state() == "busy" {
+				return "draining"
+			}
+		}
+		return "paused"
+	}
+	status := "online"
+	if len(i.processes) == 0 {
+		if !auto(i.Request) {
+			return "stopped"
+		}
+		return "failed"
+	}
+	for _, p := range i.processes {
+		switch p.state() {
+		case "busy":
+			return "busy"
+		case "failed":
+			status = "failed"
+		case "starting":
+			if status != "failed" {
+				status = "starting"
+			}
+		}
+	}
+	return status
+}
+func account(mode string) string {
+	if mode == "isolated" {
+		return "container:" + containerUser()
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
+}
+func (i *instance) view() bindingView {
+	in := i.Request
+	s := in.Source
+	b := bindingView{ID: in.ID, Name: in.Name, SourceID: s.ID, Source: s, Revision: s.Revision, Provider: s.Provider, BaseURL: s.BaseURL, Mode: in.Mode, Scope: in.Scope, Target: in.Target, Status: i.state(), Managed: true, Adopted: i.Adopted, Labels: slices.Clone(in.Labels), Concurrency: in.Concurrency, Autostart: auto(in), KeepAwake: in.KeepAwake, Account: account(in.Mode)}
+	if in.Scope == "repo" {
+		b.Repo = in.Target
+	}
+	return b
+}
+func (f *fleet) status() []Runner {
+	select {
+	case f.gate <- struct{}{}:
+		defer func() { <-f.gate }()
+	case <-f.ctx.Done():
+		return nil
+	}
+	out := []Runner{}
+	for _, i := range f.items {
+		out = append(out, Runner{Repo: i.Request.Target, Name: i.Request.Name, Status: i.state()})
+	}
+	return out
+}
+func (f *fleet) snapshot(discover bool) saaswire.CIResult {
+	out := saaswire.CIResult{Runners: []bindingView{}, External: []bindingView{}, Jobs: f.jobs.list()}
+	for _, i := range f.items {
+		out.Runners = append(out.Runners, i.view())
+	}
+	slices.SortFunc(out.Runners, func(a, b bindingView) int { return strings.Compare(a.ID, b.ID) })
+	if discover {
+		for _, ext := range f.discover() {
+			if f.items[ext.ID] == nil {
+				out.External = append(out.External, ext.bindingView)
+			}
+		}
+	}
+	return out
+}
+
+func ciCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrBusy):
+		return "ci_busy"
+	case errors.Is(err, ErrNotAllowed):
+		return "ci_not_allowed"
+	case errors.Is(err, ErrUnavailable):
+		return "ci_unavailable"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "agent_unavailable"
+	}
+	return "ci_failed"
+}
+
+// Manage serializes one tenant's CI mutations, including registration and durable publication.
+func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string) {
+	if m == nil || m.fleet == nil {
+		return nil, "ci_unavailable"
+	}
+	if legacy, ok := cmd.Parse().(saaswire.Repository); ok {
+		op := m.Bind
+		if cmd.Action == "ci.unbind" {
+			op = m.Unbind
+		}
+		if err := op(ctx, legacy.Repo); err != nil {
+			return nil, ciCode(err)
+		}
+		return map[string]bool{"ok": true}, ""
+	}
+	in, ok := saaswire.ParseCI(cmd).(request)
+	if !ok {
+		return nil, "invalid_request"
+	}
+	f := m.fleet
+	ctx, cancel := context.WithTimeout(ctx, saaswire.Timeout)
+	defer cancel()
+	stop := context.AfterFunc(f.ctx, cancel)
+	defer stop()
+	select {
+	case f.gate <- struct{}{}:
+		defer func() { <-f.gate }()
+	case <-ctx.Done():
+		return nil, "agent_unavailable"
+	}
+	if f.ctx.Err() != nil || ctx.Err() != nil {
+		return nil, "agent_unavailable"
+	}
+	switch cmd.Action {
+	case "ci.list", "ci.status", "ci.discover", "ci.jobs":
+		return f.snapshot(cmd.Action == "ci.discover" || cmd.Action == "ci.list"), ""
+	}
+	if m.restarting.Load() {
+		return nil, "ci_busy"
+	}
+	switch cmd.Action {
+	case "ci.test", "ci.targets":
+		return f.targets(ctx, in.Source)
+	case "ci.validate":
+		if err := preflight(in); err != nil {
+			return nil, ciCode(err)
+		}
+		return map[string]any{"account": account(in.Mode), "mode": in.Mode}, ""
+	case "ci.install", "ci.bind", "ci.takeover":
+		if code := f.install(ctx, in, cmd.Action == "ci.takeover"); code != "" {
+			return nil, code
+		}
+	default:
+		if code := f.change(ctx, in.ID, cmd.Action); code != "" {
+			return nil, code
+		}
+	}
+	return f.snapshot(false), ""
+}
+func (f *fleet) install(ctx context.Context, in request, adopt bool) (code string) {
+	var ext external
+	if adopt {
+		var ok bool
+		ext, ok = f.find(in.ID)
+		if !ok || !matches(ext, in) {
+			return "ci_not_allowed"
+		}
+		in.Name = ext.Name
+		in.Scope = "repo"
+		in.Target = ext.Repo
+		in.Concurrency = 1
+		in.PreserveRegistration = nil
+	}
+	public := in
+	public.Source.Secret = ""
+	if prev := f.items[in.ID]; prev != nil {
+		if prev.Adopted == adopt && reflect.DeepEqual(prev.Request, public) {
+			return ""
+		}
+		return "revision_conflict"
+	}
+	if len(f.items) >= 48 {
+		return "agent_busy"
+	}
+	for _, other := range f.items {
+		r := other.Request
+		if r.Source.ID == in.Source.ID && r.Source.Revision == in.Source.Revision && (r.Source != public.Source || r.Source.AuthType == "registration_token" || r.Source.AuthType == "runner_secret") {
+			return "revision_conflict"
+		}
+		if r.Source.ID == in.Source.ID && r.Source.Revision > in.Source.Revision {
+			return "revision_conflict"
+		}
+		if r.Name == in.Name && r.Source.BaseURL == in.Source.BaseURL && r.Target == in.Target {
+			return "revision_conflict"
+		}
+	}
+	i := &instance{record: record{Request: public, Adopted: adopt}, dir: f.path(in.ID)}
+	committed := false
+	var old handoff
+	var stopped bool
+	defer func() {
+		if !committed {
+			i.stop()
+			if stopped && old.restore() != nil {
+				code = "ci_failed"
+			}
+			i.close()
+			delete(f.items, in.ID)
+		}
+	}()
+	if adopt {
+		if err := f.verifyExternal(ctx, in, ext, "idle"); err != nil {
+			return ciCode(err)
+		}
+		if err := f.claim(ctx, i, ext); err != nil {
+			return ciCode(err)
+		}
+		if ext.service {
+			var err error
+			old, err = f.service(ctx, ext, f.dir)
+			if err != nil {
+				return ciCode(err)
+			}
+			if active, err := f.running(ctx, ext.dir, true); err != nil || active {
+				return "ci_busy"
+			}
+			if err = old.stop(ctx); err != nil {
+				return ciCode(err)
+			}
+			stopped = true
+		}
+		if err := f.verifyExternal(ctx, in, ext, "offline"); err != nil {
+			return ciCode(err)
+		}
+	} else {
+		if err := os.Mkdir(i.dir, 0700); err != nil {
+			return "ci_failed"
+		}
+		defer func() {
+			if !committed {
+				i.stop()
+				_ = os.RemoveAll(i.dir)
+			}
+		}()
+		for slot := 0; slot < in.Concurrency; slot++ {
+			dir := i.slot(slot)
+			if os.Mkdir(dir, 0700) != nil {
+				return "ci_failed"
+			}
+			if in.Source.Provider == "gitlab" && i.initManager(dir) != nil {
+				return "ci_failed"
+			}
+			if err := f.prepare(ctx, slotRequest(in, slot), dir, false); err != nil {
+				return ciCode(err)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return ciCode(err)
+	}
+	if err := f.launch(i); err != nil {
+		return ciCode(err)
+	}
+	if adopt {
+		if err := f.verifyExternal(ctx, in, ext, "online"); err != nil {
+			return ciCode(err)
+		}
+	}
+	if adopt && i.state() == "failed" {
+		return "ci_failed"
+	}
+	if stopped {
+		if err := old.disable(ctx); err != nil {
+			return ciCode(err)
+		}
+	}
+	if ctx.Err() != nil {
+		return ciCode(ctx.Err())
+	}
+	f.items[in.ID] = i
+	if f.save() != nil {
+		return "ci_failed"
+	}
+	committed = true
+	return ""
+}
+func (i *instance) slot(n int) string {
+	if i.Adopted {
+		return i.dir
+	}
+	return filepath.Join(i.dir, fmt.Sprint(n))
+}
+func slotRequest(in request, n int) request {
+	if in.Concurrency > 1 {
+		in.Name = fmt.Sprintf("%s-%d", in.Name, n+1)
+	}
+	return in
+}
+func (f *fleet) launch(i *instance) error {
+	if i.Adopted {
+		if err := f.checkStopped(f.ctx, i); err != nil {
+			return err
+		}
+	}
+	if !realDir(i.dir) {
+		return errState
+	}
+	for n := 0; n < i.Request.Concurrency; n++ {
+		dir := i.slot(n)
+		if !realDir(dir) {
+			i.stop()
+			return errState
+		}
+		p, err := f.start(f.ctx, slotRequest(i.Request, n), dir, f.jobs.handler(slotRequest(i.Request, n)))
+		if err != nil {
+			i.stop()
+			return err
+		}
+		i.processes = append(i.processes, p)
+	}
+	return nil
+}
+func (f *fleet) change(ctx context.Context, id, action string) string {
+	i := f.items[id]
+	remove := action == "ci.remove" || action == "ci.unbind"
+	if i == nil {
+		if remove {
+			return ""
+		}
+		return "ci_not_allowed"
+	}
+	if i.Detached > 0 && !remove {
+		return "ci_not_allowed"
+	}
+	if i.state() == "draining" && action != "ci.drain" {
+		return "ci_busy"
+	}
+	if action == "ci.resume" && i.state() != "paused" && i.state() != "failed" && i.state() != "stopped" {
+		return ""
+	}
+	if i.Adopted && action == "ci.upgrade" {
+		return "ci_not_allowed"
+	}
+	if action == "ci.drain" {
+		if i.Paused {
+			return ""
+		}
+		i.Paused = true
+		if f.save() != nil {
+			i.Paused = false
+			return "ci_failed"
+		}
+		for _, p := range i.processes {
+			p.drain()
+		}
+		return ""
+	}
+	if i.state() == "busy" || i.state() == "draining" {
+		return "ci_busy"
+	}
+	if remove && len(i.ManagerIDs) > 0 {
+		if !i.Paused {
+			i.Paused = true
+			if f.save() != nil {
+				i.Paused = false
+				return "ci_failed"
+			}
+		}
+		i.stop()
+		for i.Detached < len(i.ManagerIDs) {
+			if err := f.detachManager(ctx, i, i.Detached); err != nil {
+				return ciCode(err)
+			}
+			i.Detached++
+			if f.save() != nil {
+				return "ci_failed"
+			}
+		}
+	}
+	was := i.Paused
+	if remove {
+		delete(f.items, id)
+	} else {
+		i.Paused = action == "ci.pause"
+	}
+	if f.save() != nil {
+		i.Paused = was
+		f.items[id] = i
+		return "ci_failed"
+	}
+	i.stop()
+	if remove {
+		i.close()
+		if !i.Adopted && os.RemoveAll(i.dir) != nil {
+			return "ci_failed"
+		}
+		return ""
+	}
+	if i.Paused {
+		return ""
+	}
+	if action == "ci.upgrade" || action == "ci.repair" && !i.Adopted {
+		for n := 0; n < i.Request.Concurrency; n++ {
+			if err := f.prepare(ctx, slotRequest(i.Request, n), i.slot(n), true); err != nil {
+				return ciCode(err)
+			}
+		}
+	}
+	return ciCode(f.launch(i))
+}

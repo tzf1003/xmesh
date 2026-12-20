@@ -1,0 +1,218 @@
+package saasci
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/ci"
+	"github.com/tzf1003/xmesh/internal/filelock"
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+type external struct {
+	bindingView
+	dir     string
+	agentID int64
+	service bool
+}
+
+func realDir(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.IsDir()
+}
+func regular(path string, limit int64) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= limit
+}
+
+// Only local configuration can select directories. A device command carries an opaque ID.
+func discoveryRoots() []string {
+	if raw := os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS"); raw != "" {
+		return filepath.SplitList(raw)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return []string{filepath.Join(home, "actions-runner*"), filepath.Join(home, ".xmesh", "ci"), filepath.Join(home, "Library", "Application Support", "xmesh", "ci"), filepath.Join(home, ".config", "xmesh", "ci")}
+}
+
+func runnerProcess(ctx context.Context, dir string, workerOnly bool) (bool, error) {
+	if runtime.GOOS == "windows" {
+		return false, ErrUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	// Request executable names only, never arguments or process environments.
+	out, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "comm=").Output()
+	if err != nil {
+		return false, ErrUnavailable
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		path := strings.TrimSpace(line)
+		name := filepath.Base(path)
+		if name != "Runner.Worker" && (workerOnly || name != "Runner.Listener") {
+			continue
+		}
+		if !filepath.IsAbs(path) {
+			return false, ErrUnavailable
+		}
+		if filepath.Clean(filepath.Dir(filepath.Dir(path))) == dir {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func inspect(dir string) (external, bool) {
+	var empty external
+	if !filepath.IsAbs(dir) || !realDir(dir) {
+		return empty, false
+	}
+	path := filepath.Join(dir, ".runner")
+	if !regular(path, 64<<10) {
+		return empty, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return empty, false
+	}
+	var data struct {
+		ID   int64  `json:"agentId"`
+		URL  string `json:"gitHubUrl"`
+		Work string `json:"workFolder"`
+	}
+	if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &data) != nil || data.ID < 1 {
+		return empty, false
+	}
+	u, err := url.Parse(data.URL)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" {
+		return empty, false
+	}
+	inspector := ci.New(ci.Options{RunningIn: func(string) bool { return false }})
+	defer inspector.Shutdown(0)
+	meta, err := inspector.Inspect(dir)
+	if err != nil || meta.Ephemeral || !strings.EqualFold(u.Host, meta.Host) || strings.Trim(u.Path, "/") != meta.Target {
+		return empty, false
+	}
+	base := "https://" + meta.Host
+	src := saaswire.CISource{ID: "external", Name: "external", Revision: 1, AuthType: "pat", Provider: "github", BaseURL: base, Secret: "validation"}
+	check := request{ID: "external", Name: meta.RunnerName, Source: src, Scope: "repo", Target: meta.Target}
+	input, _ := json.Marshal(check)
+	if saaswire.ParseCI(saaswire.Command{Action: "ci.install", Input: input}) == nil {
+		return empty, false
+	}
+	id := fmt.Sprintf("external-%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s\x00%s", dir, data.ID, data.URL, meta.RunnerName, data.Work))))
+	b := bindingView{ID: id, Provider: "github", Name: meta.RunnerName, Scope: "repo", Target: meta.Target, Repo: meta.Target, BaseURL: base, Mode: "host", Concurrency: 1, Status: "external", Account: account("host"), Autostart: meta.ServiceInstalled}
+	return external{b, dir, data.ID, meta.ServiceInstalled}, true
+}
+
+func (f *fleet) discover() []external {
+	var out []external
+	seen := map[string]bool{}
+	budget := 512
+	var visit func(string, int)
+	visit = func(dir string, depth int) {
+		if budget <= 0 || len(out) >= 32 || f.ctx.Err() != nil || !filepath.IsAbs(dir) || !realDir(dir) {
+			return
+		}
+		budget--
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil || seen[resolved] || resolved == f.dir || strings.HasPrefix(resolved, f.dir+string(filepath.Separator)) {
+			return
+		}
+		seen[resolved] = true
+		if _, err := os.Lstat(filepath.Join(resolved, ".runner")); err == nil {
+			if ext, ok := inspect(resolved); ok {
+				out = append(out, ext)
+			}
+			return
+		}
+		if depth <= 0 {
+			return
+		}
+		d, err := os.Open(resolved)
+		if err != nil {
+			return
+		}
+		entries, _ := d.ReadDir(budget)
+		d.Close()
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				visit(filepath.Join(resolved, e.Name()), depth-1)
+			}
+		}
+	}
+	for _, root := range f.roots {
+		if filepath.Base(root) == "actions-runner*" {
+			paths, _ := filepath.Glob(root)
+			for _, p := range paths {
+				visit(p, 1)
+			}
+		} else {
+			visit(root, 2)
+		}
+	}
+	if runtime.GOOS == "darwin" && os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS") == "" {
+		for _, dir := range launchAgentDirs(f.ctx) {
+			visit(dir, 0)
+		}
+	}
+	return out
+}
+func (f *fleet) find(id string) (external, bool) {
+	for _, ext := range f.discover() {
+		if ext.ID == id {
+			return ext, true
+		}
+	}
+	return external{}, false
+}
+func matches(ext external, in request) bool {
+	s := in.Source
+	return s.Provider == "github" && (s.AuthType == "pat" || s.AuthType == "app_token") && strings.EqualFold(strings.TrimRight(s.BaseURL, "/"), ext.BaseURL) && (s.Scope == "" || s.Scope == "repo") && (s.Repo == "" || s.Repo == ext.Repo) && (s.Target == "" || s.Target == ext.Repo) && (in.Target == "" || in.Target == ext.Repo) && (in.Name == "" || in.Name == ext.Name)
+}
+func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
+	path := filepath.Join(ext.dir, ".xmesh-manager.lock")
+	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return ErrNotAllowed
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	lock, err := filelock.Acquire(ctx, path)
+	if err != nil {
+		return ErrNotAllowed
+	}
+	current, ok := inspect(ext.dir)
+	if !ok || current.ID != ext.ID || current.service != ext.service || !matches(current, i.Request) {
+		lock.Close()
+		return ErrNotAllowed
+	}
+	i.lease = lock
+	i.dir = ext.dir
+	return nil
+}
+func (f *fleet) checkStopped(ctx context.Context, i *instance) error {
+	if i.lease == nil {
+		return ErrNotAllowed
+	}
+	ext, ok := inspect(i.dir)
+	if !ok || ext.ID != i.Request.ID || !matches(ext, i.Request) {
+		return ErrNotAllowed
+	}
+	if active, err := f.running(ctx, i.dir, false); err != nil || active {
+		return ErrNotAllowed
+	}
+	return nil
+}

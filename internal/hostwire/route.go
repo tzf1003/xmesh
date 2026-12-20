@@ -62,6 +62,9 @@ func relayRequest(r *http.Request, tenant string) bool {
 	if u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || len(r.Header.Values("Origin")) != 0 {
 		return false
 	}
+	if saaswire.IsConnectorDevicePath(u.Path, tenant) {
+		return r.Method == http.MethodPost && r.Header.Get("Upgrade") == ""
+	}
 	base := "/v1/relay/" + tenant
 	switch u.Path {
 	case base + "/negotiate":
@@ -77,6 +80,6 @@ func relayRequest(r *http.Request, tenant string) bool {
 	}
 	proto := r.Header.Get("Sec-WebSocket-Protocol")
 	return u.Path == base+devicelink.LinkPath && proto == devicelink.Subprotocol ||
-		u.Path == base+"/agent" && proto == saaswire.Protocol ||
+		u.Path == base+"/agent" && (proto == saaswire.Protocol || proto == saaswire.ProtocolV2) ||
 		u.Path == base+"/private" && proto == saaswire.PrivateProtocol
 }

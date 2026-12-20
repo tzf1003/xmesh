@@ -16,6 +16,7 @@ import (
 )
 
 type agentChannel struct {
+	mux        *agentMux
 	ctx        context.Context
 	cancel     context.CancelFunc
 	conn       *websocket.Conn
@@ -25,7 +26,7 @@ type agentChannel struct {
 }
 
 func (p *Platform) agentRelay(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" || len(r.TLS.PeerCertificates) != 1 || len(r.Header.Values("Origin")) != 0 || r.URL.RawQuery != "" || r.Header.Get("Sec-WebSocket-Protocol") != saaswire.Protocol {
+	if r.Method != "GET" || len(r.TLS.PeerCertificates) != 1 || len(r.Header.Values("Origin")) != 0 || r.URL.RawQuery != "" || r.Header.Get("Sec-WebSocket-Protocol") != saaswire.Protocol && r.Header.Get("Sec-WebSocket-Protocol") != saaswire.ProtocolV2 {
 		reject(w, 401, "device_identity_required")
 		return
 	}
@@ -49,14 +50,19 @@ func (p *Platform) agentRelay(w http.ResponseWriter, r *http.Request) {
 		reject(w, 429, "relay_limit")
 		return
 	}
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{saaswire.Protocol}})
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{saaswire.ProtocolV2, saaswire.Protocol}})
 	if err != nil {
 		return
 	}
 	defer ws.CloseNow()
 	ctx, cancel := context.WithCancel(t.ctx)
 	defer cancel()
-	ch := &agentChannel{ctx: ctx, cancel: cancel, conn: ws, replies: saaswire.Pump[saaswire.Reply](ctx, cancel, ws), generation: grant.Generation}
+	ch := &agentChannel{ctx: ctx, cancel: cancel, conn: ws, generation: grant.Generation}
+	if ws.Subprotocol() == saaswire.ProtocolV2 {
+		ch.startMux()
+	} else {
+		ch.replies = saaswire.Pump[saaswire.Reply](ctx, cancel, ws)
+	}
 	t.enrollment.Lock()
 	current, ok := t.trust.Find(id)
 	if !ok || current.Generation != grant.Generation || !t.reg.active(t.id, id) {
@@ -70,6 +76,9 @@ func (p *Platform) agentRelay(w http.ResponseWriter, r *http.Request) {
 		old.cancel()
 	}
 	t.agents[id] = ch
+	if t.control != nil {
+		t.control.notify()
+	}
 	t.enrollment.Unlock()
 	defer func() {
 		t.enrollment.Lock()
@@ -123,12 +132,20 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 		reject(w, 400, "invalid_request")
 		return
 	}
+	if r.URL.Path == "/v1/pi/sessions" && !strings.HasPrefix(in.Action, "pi.") {
+		reject(w, 400, "invalid_request")
+		return
+	}
+	if pathID := r.PathValue("id"); pathID != "" && (pathID != in.DeviceID || (in.Action != "status" && ((strings.HasSuffix(r.URL.Path, "/config") && !strings.HasPrefix(in.Action, "config.")) || (strings.HasSuffix(r.URL.Path, "/connector") && !strings.HasPrefix(in.Action, "connector."))))) {
+		reject(w, 400, "invalid_request")
+		return
+	}
 	cmd := saaswire.Command{ID: requestID, Action: in.Action, Input: in.Input}
 	if cmd.ID == "" {
 		cmd.ID = newTraceID()
 	}
 	input := cmd.Parse()
-	if input == nil {
+	if input == nil || internalAction(cmd) {
 		reject(w, 400, "invalid_request")
 		return
 	}
@@ -143,11 +160,11 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 		previous.respond(w)
 		return
 	}
-	defer ch.busy.Unlock()
+	defer ch.release()
 	if cmd.Action == "pi.chat" && t.billing.Admit(t.id) != nil {
 		if tracked {
 			t.enrollment.Lock()
-			delete(t.results, key) // admission failed before submission
+			t.abandonCommandLocked(key) // admission failed before submission
 			t.enrollment.Unlock()
 		}
 		reject(w, 429, "quota_unavailable")
@@ -169,6 +186,14 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 	// Billing can block on storage. Check the grant again before returning
 	// or publishing a reply from the device.
 	outcome := t.finishCommand(key, tracked, ch, reply)
+	if t.control != nil && cmd.Action != "status" {
+		t.control.audit(t.id, cmd.ID, cmd.Action, id, outcome.State, outcome.Error)
+		if cmd.Action == "ci.remove" && outcome.State == "complete" && outcome.Error == "" {
+			if ci, ok := input.(saaswire.CIRequest); ok {
+				_, _ = t.control.db.Exec("UPDATE jobs SET binding=NULL WHERE tenant=? AND device=? AND generation=? AND binding=? AND state='succeeded'", t.id, id, key.generation, ci.ID)
+			}
+		}
+	}
 	if outcome.State == "unknown" {
 		// The console uses the transport error to initiate a result lookup.
 		reject(w, 409, "agent_unavailable")
@@ -177,8 +202,11 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 	outcome.respond(w)
 }
 
-// The caller holds ch.busy. Never retransmit a submitted command.
+// The caller reserves a channel slot. Never retransmit a submitted command.
 func (t *tenant) exchange(parent context.Context, id string, ch *agentChannel, cmd saaswire.Command) saaswire.Reply {
+	if ch.mux != nil {
+		return t.streamExchange(parent, id, ch, cmd, nil)
+	}
 	bad := saaswire.Reply{ID: cmd.ID, Error: "agent_unavailable"}
 	ctx, cancel := context.WithTimeout(parent, saaswire.Timeout)
 	defer cancel()

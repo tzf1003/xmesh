@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/saasquic"
+	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 // PathStats describes the most recent direct path for the selected peer.
@@ -18,7 +19,18 @@ type PathStats struct {
 	RetryAfter     int64   `json:"retry_after_ms"`
 }
 
+type qualityLimits struct {
+	rtt, jitter, backoff, maximum time.Duration
+	loss                          float64
+}
+
+func thresholds(c saaswire.Config) qualityLimits {
+	rtt, jitter, loss, backoff, maximum := c.QualityLimits()
+	return qualityLimits{rtt: time.Duration(rtt) * time.Millisecond, jitter: time.Duration(jitter) * time.Millisecond, loss: float64(loss), backoff: time.Duration(backoff) * time.Millisecond, maximum: time.Duration(maximum) * time.Millisecond}
+}
+
 type pathHealth struct {
+	limits   qualityLimits
 	stats    PathStats
 	baseline saasquic.Quality
 	bad      int
@@ -28,7 +40,10 @@ type pathHealth struct {
 }
 
 func (h *pathHealth) backoff(now time.Time, reason string) {
-	h.delay = min(5*time.Minute, max(15*time.Second, 2*h.delay))
+	if h.limits.maximum == 0 {
+		h.limits = thresholds(saaswire.Config{})
+	}
+	h.delay = min(h.limits.maximum, max(h.limits.backoff, 2*h.delay))
 	h.next = now.Add(h.delay)
 	h.reason = reason
 	h.stats.Quality = "cooldown"
@@ -68,7 +83,10 @@ func (h *pathHealth) observe(q saasquic.Quality) bool {
 	h.stats.SampledPackets = n
 	h.stats.LossPct = float64(lost) * 100 / float64(n)
 	severe := n >= 32 && h.stats.LossPct >= 25 || q.RTT >= 2*time.Second
-	poor := h.stats.LossPct >= 8 || q.RTT >= 750*time.Millisecond || q.Jitter >= 250*time.Millisecond
+	if h.limits.maximum == 0 {
+		h.limits = thresholds(saaswire.Config{})
+	}
+	poor := h.stats.LossPct >= h.limits.loss || q.RTT >= h.limits.rtt || q.Jitter >= h.limits.jitter
 	if poor {
 		h.bad++
 		h.stats.Quality = "degraded"

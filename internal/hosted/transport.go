@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/saaspoll"
+	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 // oneConn hands exactly one TLS connection to net/http. The caller owns its
@@ -47,7 +48,7 @@ func (p *Platform) EnableDeviceWebSocket(cert tls.Certificate) {
 
 		handler := http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 			if req.TLS == nil || req.TLS.ServerName != hostwire.DeviceSNI || len(req.TLS.PeerCertificates) != 1 ||
-				!(req.Method == "POST" && (req.URL.Path == "/v1/bootstrap/redeem" || strings.HasPrefix(req.URL.Path, "/v1/relay/") && strings.HasSuffix(req.URL.Path, "/negotiate")) || req.Method == "GET" && strings.HasPrefix(req.URL.Path, "/v1/relay/")) {
+				!(req.Method == "POST" && (req.URL.Path == "/v1/bootstrap/redeem" || saaswire.IsConnectorDevicePath(req.URL.Path, "") || strings.HasPrefix(req.URL.Path, "/v1/relay/") && strings.HasSuffix(req.URL.Path, "/negotiate")) || req.Method == "GET" && strings.HasPrefix(req.URL.Path, "/v1/relay/")) {
 				reject(out, 403, "invalid_device_route")
 				return
 			}

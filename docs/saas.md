@@ -11,14 +11,14 @@
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.1) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.2) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com
 rtk xmesh-saas status
 ```
 
-`connect` 在前台运行。先退出同平台前台实例，再在需要本地 MCP 的机器上启用当前用户的后台连接器。首次启用会通过浏览器完成 OAuth PKCE 登录。macOS 使用 launchd，Linux 使用 systemd 用户服务和 Secret Service，Windows 使用当前用户登录任务。需要可用的系统钥匙串和交互登录会话。
+`connect` 在前台运行。在「设备管理 → 连接器」确认设备和 MCP 权限，或在另一终端执行 `connector enable`。已运行的新版 Agent 通过当前用户的本机认证通道接收请求，CLI 首次启用会通过浏览器完成 OAuth PKCE 登录。设备在线只表示管理连接已建立。请以连接器就绪状态及 MCP 实际调用为准。macOS 使用 launchd，Linux 使用 systemd 用户服务和 Secret Service，Windows 使用当前用户登录任务。需要可用的系统钥匙串和交互登录会话。
 
 ```sh
 rtk xmesh-saas connector enable --server https://xs2api.com
@@ -41,8 +41,9 @@ rtk xmesh-saas connector disable
 - **仅云端中继**使用 `--route relay`，关闭本机设备直连和 STUN。HTTP 代理由 Go 的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 环境变量控制。企业网络需允许平台 HTTPS、OAuth 回调和本机回环通信。
 - `connector status` 和控制台连接详情显示上一次协商路径、握手时间、计数与 trace。云端 URL 由 SaaS 解析 MCP 请求。使用本地连接器时，设备之间的工具帧在直连和中继路径都由端点加密。浏览器配置、CI 和 Pi 对话会经过管理服务。详见[私有连接契约](contracts/saas-private.md)。
 - 初始开发权限覆盖已确认工作区内的文件操作与系统信息。最终范围还受平台 OAuth 上限、授权者选择和设备只读锁限制。服务端默认 `devices:read sys:* fs:read:*`。确需写入时在专用部署配置 `--scopes 'devices:read sys:* fs:*'` 并重新授权。SaaS Agent 不提供任意 Shell、远程桌面或主机电源控制。
-- GitHub Actions 由设备管理员预先设置 `XMESH_SAAS_CI_ALLOWED_REPOS` 及 `XMESH_SAAS_CI_GITHUB_TOKEN`。仅授权可信的私有仓库，按 `owner/repo` 逗号分隔。管理员在控制台绑定或解绑仓库，作业使用设备服务账号运行。请通过设备的凭据管理设施提供令牌。
-- Pi 在设备上运行，需 Node.js 22.19 或更高版本。提供方密钥由设备配置，账号可以在控制台选择模型、对话或重置上下文。见 [Pi 配置](../packages/saas-pi/README.md)。
+- 在「CI 管理」保存 GitHub、GitLab、Gitea 或 Forgejo 来源，再进入设备的「CI 运行器」选择来源、范围和目标。先验证配置，再绑定。隔离运行需要设备预置可信镜像。本机模式下，工作流拥有当前执行账户的权限。只绑定可信目标。已有运行器需逐一确认接管。
+- 在「Pi 模型中心」保存网关、凭据和多个模型，选择目标设备和模型子集，再确认下发。在设备的「Pi 对话」选择已生效的配置与模型。设备需要 Node.js 22.19 或更高版本和可用的系统凭据存储。详见 [Pi 配置](../packages/saas-pi/README.md)。
+- 在「配置中心」预览模板，在「任务中心」核对各设备回执。上线、备份与撤销流程见[管理契约](contracts/saas-control.md)。
 
 ## 迁移与更新
 
@@ -57,3 +58,7 @@ rtk xmesh-saas update
 迁移校验原身份和同平台登记，在独立状态目录保存 `migration-backup` 和摘要，已绑定的节点从只读设置开始。未绑定的节点需要配对。原安装、CI、网络配置及经典授权由旧客户端保管。确认新节点在线并完成一次授权读取后再决定旧服务的保留方式。每次重启使用同一平台地址，省略 `--migrate`。回退时先停止 SaaS 实例和后台服务，再启动原节点，确保同一身份始终由单个实例持有。
 
 `connector disable` 停止后台启动，`disconnect` 在确认后清除本机授权。平台上的设备登记需单独撤销。备份含设备私钥，按密钥材料保护和处置。更新程序只读取 SaaS 通道，按内置发行公钥验签并拒绝回退。更新后重启使用新版本。
+
+### 本机工作区授权
+
+暂停该平台的 Agent 后，在设备终端执行 `xmesh-saas approve --server https://xs2api.com --workspace /absolute/workspace`。仅在允许平台授予工作区写权限时添加 `--unlock-readonly`。核对平台、设备、证书指纹和路径后确认。已有待重启配置时请先完成应用或回滚。下次启动项需使用新工作区，启动参数 `--readonly` 仍会限制写入。连接器的启停与重新授权可在 Agent 运行时执行。

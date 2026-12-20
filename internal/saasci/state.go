@@ -80,6 +80,10 @@ func loadBindings(dir string) (bindings, error) {
 }
 
 func saveBindings(dir string, next bindings) error {
+	return saveJSON(dir, "bindings.json", next)
+}
+
+func saveJSON(dir, name string, next any) error {
 	data, err := json.Marshal(next)
 	if err != nil {
 		return errState
@@ -92,7 +96,7 @@ func saveBindings(dir string, next bindings) error {
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
-	if closeErr := f.Close(); err != nil || closeErr != nil || atomicfile.Replace(f.Name(), filepath.Join(dir, "bindings.json")) != nil {
+	if closeErr := f.Close(); err != nil || closeErr != nil || atomicfile.Replace(f.Name(), filepath.Join(dir, name)) != nil {
 		return errState
 	}
 	return nil

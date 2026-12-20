@@ -33,8 +33,9 @@ import (
 )
 
 type Options struct {
-	STUN  string
-	Login Login
+	STUN            string
+	Login           Login
+	LegacyConnector bool
 
 	State, Workspace, Name, Version string
 	ReadOnly                        bool
@@ -43,11 +44,16 @@ type Options struct {
 	Output                          io.Writer
 }
 
+var ErrRelaunch = errors.New("重新启动 Agent")
+
 type Service struct {
-	network    *saaslink.Network
-	path       saaslink.Monitor
-	management sync.Mutex
-	recent     map[string]outcome
+	connectorControl connectorControl
+	restart          func()
+	network          *saaslink.Network
+	path             saaslink.Monitor
+	management       sync.Mutex
+	recentMu         sync.Mutex
+	recent           map[string]outcome
 
 	opt      Options
 	root     string
@@ -83,28 +89,34 @@ func Run(ctx context.Context, opt Options) error {
 		}
 	}
 	s := &Service{opt: opt, root: dir, recent: make(map[string]outcome)}
+	settings, err := s.loadSettings()
+	if err != nil {
+		return err
+	}
+	opt = s.opt
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	s.restart = func() { stop(ErrRelaunch) }
+	if s.trialSettings() {
+		watch := time.AfterFunc(60*time.Second, func() {
+			s.management.Lock()
+			defer s.management.Unlock()
+			if s.trialSettings() {
+				s.restart()
+			}
+		})
+		defer watch.Stop()
+	}
 	s.path.Init(opt.Binding.Server, "")
 	s.network = &saaslink.Network{Binding: opt.Binding, ID: id, Budget: devicelink.NewBudget(0)}
-	if opt.Route.Kind != "relay" {
+	if opt.Route.Kind != "relay" && !settings.DisableUDP {
 		endpoint, err := saasquic.New(ctx, id, opt.STUN)
 		if err == nil {
 			s.network.Endpoint = endpoint
 			defer endpoint.Close()
-		} else {
+		} else if settings.LogEnabled("warn") {
 			fmt.Fprintln(opt.Output, "当前网络无法启动 UDP，已选择云端中继。")
 		}
-	}
-	settings := saaswire.Config{Revision: 1, Directory: ".", Access: "developer", RetentionDays: 30}
-	data, err := atomicfile.ReadFile(s.configPath())
-	if err == nil {
-		if !saaswire.Decode(data, &settings) || !settings.Valid() {
-			return errors.New("已保存的配置无效")
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if opt.ReadOnly {
-		settings.Access = "readonly"
 	}
 	s.log, err = audit.New(filepath.Join(dir, "audit"), retention(settings))
 	if err != nil {
@@ -120,20 +132,19 @@ func Run(ctx context.Context, opt Options) error {
 	s.ci, err = saasci.New(ctx, dir)
 	if err != nil {
 		s.ci = nil
-		fmt.Fprintln(opt.Output, "CI 运行器初始化失败，请检查本机配置。")
+		s.logMessage("error", "CI 运行器初始化失败，请检查本机配置。")
 	} else {
 		defer s.ci.Close()
 	}
-	return hostclient.RunManaged(ctx, opt.State, opt.Binding, id, s.accept, s.log, func(active context.Context) error {
-		if opt.Login != nil {
-			stop, err := s.listen(active)
-			if err != nil {
-				return err
-			}
-			defer stop()
-		}
+	err = hostclient.RunManaged(ctx, opt.State, opt.Binding, id, s.accept, s.log, func(active context.Context) error {
+		stopConnector := s.startConnectorControl(active)
+		defer stopConnector()
 		return s.manage(active, id)
 	})
+	if errors.Is(context.Cause(ctx), ErrRelaunch) {
+		return ErrRelaunch
+	}
+	return err
 }
 
 func retention(c saaswire.Config) time.Duration {
@@ -152,7 +163,7 @@ func (s *Service) accept(ctx context.Context, p identity.Principal, tr mcp.Trans
 }
 
 func (s *Service) build(c saaswire.Config) (*config.Config, error) {
-	if !c.Valid() || !filepath.IsLocal(c.Directory) || s.opt.ReadOnly && c.Access != "readonly" {
+	if !c.Valid() || !filepath.IsLocal(c.Directory) || c.DefaultCWD != "" && !filepath.IsLocal(c.DefaultCWD) || s.opt.ReadOnly && c.Access != "readonly" {
 		return nil, errors.New("invalid config")
 	}
 	// A local selection is the grant ceiling. The cloud may only narrow it to
@@ -162,18 +173,36 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 	if err != nil || real != sub || !cwd.Within(real, s.opt.Workspace) || strings.Contains(real, "$HOME") || strings.Contains(real, "%USERPROFILE%") {
 		return nil, errors.New("invalid directory")
 	}
-	st, err := os.Stat(real)
+	state, err := filepath.EvalSymlinks(s.opt.State)
+	if err != nil || !filepath.IsAbs(real) || !filepath.IsAbs(state) || cwd.Within(real, state) || cwd.Within(state, real) {
+		return nil, errors.New("invalid workspace")
+	}
+	defaultDir := filepath.Join(real, filepath.FromSlash(c.DefaultCWD))
+	resolved, err := filepath.EvalSymlinks(defaultDir)
+	if err != nil || resolved != defaultDir || !cwd.Within(resolved, real) {
+		return nil, errors.New("invalid default directory")
+	}
+	st, err := os.Stat(resolved)
 	if err != nil || !st.IsDir() {
 		return nil, errors.New("invalid directory")
 	}
-	tools := []string{"sys.info", "fs.read", "fs.download", "fs.list", "fs.glob", "fs.grep", "fs.stat", "fs.sha256"}
-	if c.Access == "developer" {
-		tools = append(tools, "fs.write", "fs.upload", "fs.edit", "fs.mkdir", "fs.move", "fs.delete")
+	hourly, concurrent, duration := (config.Quota{CallsPerHour: c.CallsPerHour, MaxConcurrent: c.MaxConcurrent, MaxCallDuration: c.MaxCallDuration}).Limits()
+	settings := map[string]any{
+		"default_cwd": resolved, "cwd_policy": cwd.Policy{Allow: []string{real}, Deny: []string{state}},
+		"authz": map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}},
+		"quota": config.Quota{CallsPerHour: hourly, MaxConcurrent: concurrent, MaxCallDuration: duration.String()},
+		"exec":  map[string]string{"default_timeout": min(duration, 2*time.Minute).String()},
+	}
+	if len(c.DisabledTools) != 0 {
+		settings["disabled_tools"] = c.DisabledTools
+	}
+	if c.MaxFileSize != "" {
+		settings["fs"] = config.FileTransfer{MaxFileSize: c.MaxFileSize}
 	}
 	raw, err := json.Marshal(map[string]any{
 		"schema_version": 2, "node": config.Node{Name: s.opt.Name, Roles: []string{"agent"}},
 		"mesh":  map[string]any{"lan": map[string]bool{"enabled": false, "mdns": false}},
-		"agent": map[string]any{"default_cwd": real, "cwd_policy": cwd.Policy{Allow: []string{real}, Deny: []string{s.opt.State}}, "authz": map[string]config.Grant{"tag:ingress": {Tools: tools, Backends: []string{}}}},
+		"agent": settings,
 		"audit": map[string]string{"retention": retention(c).String()},
 	})
 	if err != nil {
@@ -187,8 +216,11 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 // acknowledging the operation. The supervisor and control socket stay up.
 func (s *Service) activate(c saaswire.Config, persist bool) string {
 	if persist {
-		if c.Revision != s.settings.Revision {
+		if c.Revision != s.settings.Revision || c.Revision+1 >= 1<<53 {
 			return "revision_conflict"
+		}
+		if requiresRestart(s.settings, c) {
+			return "restart_required"
 		}
 		c.Revision++
 	}
@@ -206,7 +238,7 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 	next.SetAudit(s.log)
 	next.SetNetwork("server_relay", identity.Principal{Node: s.opt.Binding.Peer.DeviceID, Tags: []string{"tag:ingress"}})
 	if persist {
-		if err := WritePrivate(s.configPath(), c); err != nil {
+		if err := s.publishSettings(s.settings, c); err != nil {
 			next.Close()
 			return "apply_failed"
 		}
@@ -214,13 +246,19 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 	s.mu.Lock()
 	old := s.current
 	s.current = next
-	s.settings = c
+	s.settings = copyConfig(c)
+	if s.network != nil {
+		s.network.Configure(c)
+	}
 	s.started = time.Now().UTC()
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()
 	}
-	s.log.SetRetention(retention(c))
+	if persist {
+		s.log.SetRetention(retention(c))
+	}
+	s.logMessage("debug", "Agent 运行时配置已加载。")
 	return ""
 }
 

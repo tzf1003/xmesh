@@ -78,10 +78,10 @@ func (t *tenant) newLease(c saaswire.Claims, check func() bool) (*lease, error) 
 }
 func (t *tenant) signal(ctx context.Context, l *lease, action string, in, out any) bool {
 	ch := l.channel
-	if !ch.busy.TryLock() {
+	if !ch.reserve() {
 		return false
 	}
-	defer ch.busy.Unlock()
+	defer ch.release()
 	b, err := json.Marshal(in)
 	if err != nil || l.ctx.Err() != nil {
 		return false

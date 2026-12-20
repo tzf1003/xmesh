@@ -1,6 +1,7 @@
 package saaspi
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -24,12 +25,19 @@ const bundlePath = "assets/worker.cjs.gz"
 
 // This envelope is private to the pipe to the selected device's worker.
 type request struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	BaseURL  string `json:"baseUrl"`
-	APIKey   string `json:"apiKey"`
-	History  []turn `json:"history"`
-	Text     string `json:"text"`
+	Stream        *bool    `json:"stream,omitzero"`
+	Protocol      string   `json:"protocol,omitzero"`
+	Temperature   *float64 `json:"temperature,omitzero"`
+	MaxTokens     int      `json:"maxTokens,omitzero"`
+	ContextWindow int      `json:"contextWindow,omitzero"`
+	Reasoning     string   `json:"reasoning,omitzero"`
+	TimeoutMS     int      `json:"timeoutMs,omitzero"`
+	Provider      string   `json:"provider"`
+	Model         string   `json:"model"`
+	BaseURL       string   `json:"baseUrl"`
+	APIKey        string   `json:"apiKey"`
+	History       []turn   `json:"history"`
+	Text          string   `json:"text"`
 }
 
 func nodePath() (string, error) {
@@ -76,6 +84,10 @@ func (m *Manager) script() (string, error) {
 }
 
 func (m *Manager) run(ctx context.Context, req request) (string, error) {
+	return m.stream(ctx, req, nil)
+}
+
+func (m *Manager) stream(ctx context.Context, req request, emit func(string)) (string, error) {
 	node, err := nodePath()
 	if err != nil {
 		return "", err
@@ -102,21 +114,64 @@ func (m *Manager) run(ctx context.Context, req request) (string, error) {
 		}
 		return "", ErrWorker
 	}
-	const maxJSON = maxReply*6 + 32
-	output, readErr := io.ReadAll(io.LimitReader(stdout, maxJSON+1))
-	if readErr != nil || len(output) > maxJSON {
+	reply, readErr := readFrames(stdout, req.APIKey, emit)
+	if readErr != nil {
 		_ = cmd.Process.Kill()
 	}
 	err = cmd.Wait()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	var reply struct {
-		Text string `json:"text"`
-	}
-	if err != nil || readErr != nil || len(output) > maxJSON || json.Unmarshal(output, &reply, json.RejectUnknownMembers(true)) != nil ||
-		!validText(reply.Text, maxReply) || strings.Contains(reply.Text, req.APIKey) {
+	if err != nil || readErr != nil {
 		return "", ErrChat
 	}
-	return reply.Text, nil
+	return reply, nil
+}
+
+// Hold a trailing credential prefix across frames so even a split provider
+// echo cannot reach the management stream. The last frame commits the text.
+func readFrames(src io.Reader, key string, emit func(string)) (string, error) {
+	sc := bufio.NewScanner(io.LimitReader(src, 2<<20))
+	sc.Buffer(nil, maxReply*6+64)
+	var full strings.Builder
+	var pending, reply string
+	for sc.Scan() {
+		var frame struct {
+			Delta string `json:"delta"`
+			Text  string `json:"text"`
+		}
+		if reply != "" || json.Unmarshal(sc.Bytes(), &frame, json.RejectUnknownMembers(true)) != nil || (frame.Delta == "") == (frame.Text == "") {
+			return "", ErrChat
+		}
+		if frame.Text != "" {
+			if !validText(frame.Text, maxReply) || (key != "" && strings.Contains(frame.Text, key)) || full.String() != frame.Text {
+				return "", ErrChat
+			}
+			reply = frame.Text
+			continue
+		}
+		if full.Len()+len(frame.Delta) > maxReply || strings.ContainsRune(frame.Delta, 0) {
+			return "", ErrChat
+		}
+		full.WriteString(frame.Delta)
+		pending += frame.Delta
+		if key != "" && strings.Contains(pending, key) {
+			return "", ErrChat
+		}
+		n := max(0, min(len(key)-1, len(pending)))
+		for n > 0 && !strings.HasSuffix(pending, key[:n]) {
+			n--
+		}
+		if emit != nil && len(pending) > n {
+			emit(pending[:len(pending)-n])
+		}
+		pending = pending[len(pending)-n:]
+	}
+	if sc.Err() != nil || reply == "" {
+		return "", ErrChat
+	}
+	if emit != nil && pending != "" {
+		emit(pending)
+	}
+	return reply, nil
 }

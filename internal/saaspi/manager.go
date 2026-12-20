@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -32,7 +33,9 @@ var (
 )
 
 type Manager struct {
-	dir string
+	dir    string
+	mu     sync.Mutex
+	active map[string]flight
 }
 
 // New takes the device's private per-account directory, never a remote path.

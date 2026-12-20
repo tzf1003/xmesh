@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -25,10 +26,47 @@ var ErrOffline = errors.New("agent unavailable")
 var ErrQuota = errors.New("quota unavailable")
 
 type Network struct {
+	timeouts atomic.Pointer[timeouts]
 	Binding  hostwire.Binding
 	ID       *device.Identity
 	Endpoint *saasquic.Endpoint
 	Budget   *devicelink.Budget
+}
+
+type timeouts struct {
+	signal, direct, relay, stall time.Duration
+	quality                      qualityLimits
+}
+
+// Configure applies to new operations. Existing streams keep their original
+// deadlines, including the absolute expiry from the signed ticket.
+func (n *Network) Configure(c saaswire.Config) {
+	n.timeouts.Store(&timeouts{
+		quality: thresholds(c),
+		signal:  time.Duration(c.SignalTimeoutMS) * time.Millisecond,
+		direct:  time.Duration(c.DirectTimeoutMS) * time.Millisecond,
+		relay:   time.Duration(c.RelayTimeoutMS) * time.Millisecond,
+		stall:   time.Duration(c.StallTimeoutMS) * time.Millisecond,
+	})
+}
+
+func (n *Network) limits() timeouts {
+	var v timeouts
+	if current := n.timeouts.Load(); current != nil {
+		v = *current
+	} else {
+		v.quality = thresholds(saaswire.Config{})
+	}
+	if v.signal == 0 {
+		v.signal = 12 * time.Second
+	}
+	if v.direct == 0 {
+		v.direct = 3 * time.Second
+	}
+	if v.relay == 0 {
+		v.relay = 10 * time.Second
+	}
+	return v
 }
 
 func (n *Network) client() *http.Client {
@@ -41,7 +79,7 @@ func (n *Network) signal(ctx context.Context, bearer string, in saaswire.Signal)
 	if err != nil {
 		return out, err
 	}
-	call, cancel := context.WithTimeout(ctx, 12*time.Second)
+	call, cancel := context.WithTimeout(ctx, n.limits().signal)
 	defer cancel()
 	req, err := http.NewRequestWithContext(call, "POST", n.Binding.Server+"/v1/relay/"+n.Binding.TenantID+"/negotiate", bytes.NewReader(raw))
 	if err != nil {
@@ -92,7 +130,7 @@ func (n *Network) relay(ctx context.Context, c saaswire.Claims, target bool) (ne
 	h.Set("X-XMesh-Side", side)
 	client := n.client()
 	defer client.CloseIdleConnections()
-	dial, stop := context.WithTimeout(ctx, 10*time.Second)
+	dial, stop := context.WithTimeout(ctx, n.limits().relay)
 	defer stop()
 	u := "wss://" + strings.TrimPrefix(n.Binding.Server, "https://") + "/v1/relay/" + c.Tenant + "/private"
 	ws, _, err := websocket.Dial(dial, u, &websocket.DialOptions{HTTPClient: client, HTTPHeader: h, Subprotocols: []string{saaswire.PrivateProtocol}})

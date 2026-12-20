@@ -155,7 +155,7 @@ func (a *Caller) ready(id string, local, remote []string) (*saasquic.Conn, strin
 	p.dialing = true
 	p.stats.Quality = "probing"
 	p.reason = "probing"
-	ctx, stop := context.WithTimeout(a.ctx, 3*time.Second)
+	ctx, stop := context.WithTimeout(a.ctx, a.n.limits().direct)
 	p.stop = stop
 	go func() {
 		defer stop()
@@ -169,6 +169,7 @@ func (a *Caller) ready(id string, local, remote []string) (*saasquic.Conn, strin
 		p.dialing = false
 		p.stop = nil
 		if err != nil {
+			p.limits = a.n.limits().quality
 			p.backoff(time.Now(), "udp_unavailable")
 			return
 		}
@@ -192,6 +193,7 @@ func (a *Caller) observe(id string, conn *saasquic.Conn, reason string) {
 
 func (a *Caller) observeLocked(p *peer, reason string) {
 	defer a.publishLocked(p)
+	p.limits = a.n.limits().quality
 	conn := p.conn
 	q := conn.Quality()
 	if reason == "" {
@@ -393,6 +395,9 @@ func (a *Caller) Open(ctx context.Context, token string, d saaswire.Device, op s
 			q := direct.Quality()
 			wait = ticketWait(q)
 			stall = stallWait(q)
+		}
+		if configured := n.limits().stall; configured > 0 {
+			stall = configured
 		}
 		conn.SetDeadline(started.Add(wait))
 		interrupt := context.AfterFunc(ctx, func() { conn.Close() })

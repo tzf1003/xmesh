@@ -10,11 +10,8 @@
 /* Agent management */
 #agent {
   --edge: 30px;
-  width: min(760px, 100%); padding: 0; overflow: hidden;
-  max-height: min(820px, 100dvh - 48px);
+  padding: 0; overflow: hidden; overflow-wrap: anywhere;
 }
-#agent[open] { display: flex; flex-direction: column; }
-#agent > * { flex: none; }
 .agent-header, #agent-tabs, .pi-toolbar, .section-title, .runtime, .input-group, #chat-form {
   display: flex; align-items: center;
 }
@@ -49,12 +46,12 @@
 #agent:has(#agent-body[hidden]) #agent-pending { margin: 0 var(--edge) 24px; }
 #agent:has(#agent-body[hidden]) :is(#agent-feedback, #agent-error) { margin: 0 var(--edge) 26px; padding: 20px; }
 #agent-migrate { margin: -8px var(--edge) 24px; align-self: flex-start; }
-#agent-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 24px var(--edge) 26px; }
+#agent-body { padding: 24px var(--edge) 26px; }
 #agent-body section { min-width: 0; }
 #agent-body p, #agent-body small { font-size: 13px; color: var(--muted); line-height: 1.6; }
 #agent-body h3 { font-size: 17px; }
 #agent-body label, #agent-body legend { display: block; color: var(--text); font-size: 14px; font-weight: 550; }
-#agent-body input:not([type=radio]) { height: 42px; font-size: 15px; font-weight: 400; color: var(--ink); min-width: 0; }
+:is(#agent-body, .template-editor) input:not([type=radio], [type=checkbox]) { height: 42px; font-size: 15px; font-weight: 400; color: var(--ink); min-width: 0; }
 .runtime { padding: 17px 20px; background: #f4f8fa; border: 1px solid #e7edf1; border-radius: 12px; gap: 18px; }
 .runtime > div { flex: 1; min-width: 0; }
 .runtime > div:nth-child(3) { flex: 1.2; }
@@ -71,17 +68,17 @@
 .input-group > :not(input) { pointer-events: none; position: absolute; color: var(--muted); }
 .input-group .icon { left: 13px; }
 .input-group > span { right: 14px; }
-#agent-directory { padding-left: 40px; font-family: ui-monospace, monospace; }
-#agent-retention { padding-right: 36px; }
+.input-group [name=directory] { padding-left: 40px; font-family: ui-monospace, monospace; }
+.input-group [name=retention_days] { padding-right: 36px; }
 .access-options { min-width: 0; border: 0; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .access-options legend { margin-bottom: 8px; padding: 0; }
-#agent-body .access-options label {
+:is(#agent-body, .template-editor) .access-options label {
   display: flex; gap: 11px; align-items: flex-start; cursor: pointer;
   padding: 13px 16px; border: 1px solid #d1dde6; border-radius: 10px;
 }
 .access-options input { flex: none; margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--teal); }
 .access-options small { display: block; font-weight: 400; margin-top: 2px; }
-#agent-body .access-options label:has(:checked) { color: var(--teal); border-color: #22a28e; background: #f1fcf9; }
+:is(#agent-body, .template-editor) .access-options label:has(:checked) { color: var(--teal); border-color: #22a28e; background: #f1fcf9; }
 .config-actions { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); justify-content: flex-end; gap: 16px; }
 #agent-confirm p { margin: 14px 0 24px; }
 #agent-confirm .actions { justify-content: flex-end; }
@@ -148,7 +145,7 @@
 #pi-send { flex: none; padding-inline: 13px; }
 
 @media (max-width: 700px) {
-  #agent { --edge: 20px; max-height: calc(100dvh - 24px); }
+  #agent { --edge: 20px; }
   .agent-header { padding-block: 17px 12px; gap: 9px; }
   .agent-header .device-icon { width: 40px; height: 40px; }
   #agent-id { font-size: 11px; }
@@ -163,13 +160,13 @@
   #agent-restart { justify-self: start; }
   .config-fields { grid-template-columns: minmax(0, 1fr) 108px; gap: 8px 12px; }
   .access-options { gap: 8px; }
-  #agent-body .access-options label { padding: 12px; gap: 7px; }
-  #agent-body .access-options small { font-size: 12px; }
+  :is(#agent-body, .template-editor) .access-options label { padding: 12px; gap: 7px; }
+  :is(#agent-body, .template-editor) .access-options small { font-size: 12px; }
   .pi-toolbar { flex-wrap: wrap; }
   .pi-toolbar > div { width: 100%; }
   #pi-form { grid-template-columns: minmax(0, 1fr); }
   #pi-history { padding: 12px; }
-  #agent-body input:not([type=radio]), #pi-text { font-size: 16px; }
+  :is(#agent-body, .template-editor) input:not([type=radio], [type=checkbox]), #pi-text { font-size: 16px; }
 }
 @media (max-width: 640px) {
   #devices li { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
@@ -177,7 +174,6 @@
   .manage, .revoke { min-height: 39px; }
   .manage { flex: 1; }
   .revoke { padding: 0 15px; }
-  #agent { max-width: 100%; width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; }
   #agent-body h3 { font-size: 16px; }
   #runners li { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 12px; }
   .runner-state { grid-area: 2/2; }
@@ -198,17 +194,13 @@
   .access-options, .config-actions { margin-top: 14px; }
   .config-actions { padding-top: 14px; }
 }
-@media (max-height: 520px) {
-  #agent[open] { display: block; overflow: auto; }
-  #agent-body { overflow: visible; }
-}
 @media (max-width: 440px) {
   #agent { --edge: 16px; }
   .agent-header .device-icon { display: none; }
   #agent-restart { padding: 0 8px; }
   .config-fields { grid-template-columns: minmax(0, 1fr) 96px; }
-  #agent-body .access-options label { padding: 10px; }
+  :is(#agent-body, .template-editor) .access-options label { padding: 10px; }
   .section-title { margin-block: 19px 12px; }
-  #agent-body .access-options small { margin-left: -21px; padding-top: 3px; }
+  :is(#agent-body, .template-editor) .access-options small { margin-left: -21px; padding-top: 3px; }
   #agent-confirm .actions { flex-wrap: wrap; }
 }

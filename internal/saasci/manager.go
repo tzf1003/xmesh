@@ -1,8 +1,4 @@
-// Package saasci manages one Actions runner per approved private repository.
-// The device owner management channel authenticates the caller. The local
-// administrator sets XMESH_SAAS_CI_ALLOWED_REPOS (comma-separated owner/repo)
-// and injects XMESH_SAAS_CI_GITHUB_TOKEN into the device service at startup.
-// Approve only trusted workflows: jobs run as the device service account.
+// Package saasci manages device-owned CI runners and legacy GitHub bindings.
 package saasci
 
 import (
@@ -40,15 +36,16 @@ type Manager struct {
 	dir      string
 	gh       *github
 	core     *ci.Manager
+	fleet    *fleet
 
 	// Serialize changes, including their GitHub checks. Supervisor callbacks
 	// can still read the last committed snapshot while a request is pending.
-	edits chan struct{}
-	saved atomic.Pointer[bindings]
+	edits      chan struct{}
+	saved      atomic.Pointer[bindings]
+	restarting atomic.Bool
 }
 
-// New starts the supervisor. Missing local configuration leaves CI dormant,
-// so the Agent can serve other requests and report an empty runner list.
+// New opens the device state once for both management protocols.
 func New(ctx context.Context, stateDir string) (*Manager, error) {
 	return newManager(ctx, stateDir, nil)
 }
@@ -58,20 +55,6 @@ func newManager(ctx context.Context, stateDir string, transport http.RoundTrippe
 		return nil, err
 	}
 	m := &Manager{ctx: ctx}
-	m.allowed, m.disabled = allowlist(os.Getenv(allowEnv))
-	if m.disabled != nil {
-		return m, nil
-	}
-	pat := os.Getenv(tokenEnv)
-	if pat == "" || strings.ContainsAny(pat, " \t\r\n") {
-		m.disabled = fmt.Errorf("%w，请在设备上配置有效的 %s", ErrUnavailable, tokenEnv)
-		return m, nil
-	}
-	platform, ok := ci.Platform()
-	if !ok {
-		m.disabled = fmt.Errorf("%w，当前平台缺少官方运行器", ErrUnavailable)
-		return m, nil
-	}
 	dir, lock, err := openState(ctx, stateDir)
 	if err != nil {
 		return nil, err
@@ -86,41 +69,27 @@ func newManager(ctx context.Context, stateDir string, transport http.RoundTrippe
 	m.edits = make(chan struct{}, 1)
 	m.ctx, m.cancel = context.WithCancel(ctx)
 	m.done = make(chan struct{})
-	m.gh = newGitHub(m.ctx, transport, pat)
-	m.core = ci.New(ci.Options{
-		StateDir: dir, Node: "saas", Env: runnerEnv,
-		Cache:  &ci.Cache{Dir: filepath.Join(dir, "cache"), Source: m.gh, Platform: platform},
-		Config: m.config,
-		Token: func(_ context.Context, b config.CIBinding) (string, error) {
-			current := (*m.saved.Load())[b.Target]
-			if current.ID != b.ID || !current.active {
-				return "", ErrNotAllowed
-			}
-			_, token, err := m.gh.registration(m.ctx, b.Target, current.RepoID)
-			return token, err
-		},
-		RemoveToken: func(ctx context.Context, b config.CIBinding) (string, error) {
-			token, err := m.gh.api.RemoveToken(ctx, host, m.gh.pat, b.Target)
-			if err != nil {
-				return "", errGitHub
-			}
-			return token, nil
-		},
-	})
-	// Restored bindings start paused. Verify them in the background so a slow
-	// GitHub connection cannot block the device management channel at startup.
-	m.core.Apply(m.config())
+	m.fleet, err = openFleet(m.ctx, dir, transport)
+	if err != nil {
+		m.cancel()
+		lock.Close()
+		return nil, err
+	}
+	m.initLegacy(transport)
 	go func() {
 		defer close(m.done)
 		for repo, b := range saved {
-			if m.ctx.Err() != nil {
+			if m.core == nil || m.ctx.Err() != nil {
 				break
 			}
 			_ = m.change(m.ctx, repo, b.ID, false)
 		}
 		<-m.ctx.Done()
 		m.edits <- struct{}{} // wait for the last commit and exclude new ones
-		m.core.Shutdown(config.DefaultCIStopTimeout)
+		m.fleet.close()
+		if m.core != nil {
+			m.core.Shutdown(config.DefaultCIStopTimeout)
+		}
 		if lock.Close() != nil {
 			m.closeErr = errState
 		}
@@ -128,7 +97,7 @@ func newManager(ctx context.Context, stateDir string, transport http.RoundTrippe
 	return m, nil
 }
 
-// Close drains jobs and releases the state directory. Saved bindings resume on New.
+// Close releases the state directory. Call PrepareRestart before planned restarts.
 func (m *Manager) Close() error {
 	if m.cancel != nil {
 		m.cancel()
@@ -153,7 +122,13 @@ func (m *Manager) config() config.CI {
 // Status returns a snapshot, sorted by repository, including draining instances.
 func (m *Manager) Status() []Runner {
 	out := []Runner{}
-	if m.core == nil || m.ctx.Err() != nil {
+	if m.ctx.Err() != nil {
+		return out
+	}
+	if m.fleet != nil {
+		out = append(out, m.fleet.status()...)
+	}
+	if m.core == nil {
 		return out
 	}
 	for _, b := range m.core.Bindings() {
@@ -205,6 +180,9 @@ func (m *Manager) change(ctx context.Context, raw, restoreID string, remove bool
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if m.restarting.Load() {
+		return ErrBusy
 	}
 	saved := *m.saved.Load()
 	b, exists := saved[repo]
@@ -261,4 +239,45 @@ func (m *Manager) authorize(ctx context.Context, repo string, b binding) (bindin
 	}
 	b.active = true
 	return b, token, nil
+}
+
+func (m *Manager) initLegacy(transport http.RoundTripper) {
+	m.allowed, m.disabled = allowlist(os.Getenv(allowEnv))
+	if m.disabled != nil {
+		return
+	}
+	pat := os.Getenv(tokenEnv)
+	if pat == "" || strings.ContainsAny(pat, " \t\r\n") {
+		m.disabled = fmt.Errorf("%w，请在设备上配置有效的 %s", ErrUnavailable, tokenEnv)
+		return
+	}
+	platform, ok := ci.Platform()
+	if !ok {
+		m.disabled = fmt.Errorf("%w，当前平台缺少官方运行器", ErrUnavailable)
+		return
+	}
+	m.gh = newGitHub(m.ctx, transport, pat)
+	m.core = ci.New(ci.Options{
+		StateDir: m.dir, Node: "saas", Env: runnerEnv,
+		Cache:  &ci.Cache{Dir: filepath.Join(m.dir, "cache"), Source: m.gh, Platform: platform},
+		Config: m.config,
+		Token: func(_ context.Context, b config.CIBinding) (string, error) {
+			current := (*m.saved.Load())[b.Target]
+			if current.ID != b.ID || !current.active {
+				return "", ErrNotAllowed
+			}
+			_, token, err := m.gh.registration(m.ctx, b.Target, current.RepoID)
+			return token, err
+		},
+		RemoveToken: func(ctx context.Context, b config.CIBinding) (string, error) {
+			token, err := m.gh.api.RemoveToken(ctx, host, m.gh.pat, b.Target)
+			if err != nil {
+				return "", errGitHub
+			}
+			return token, nil
+		},
+	})
+	// Restored bindings start paused. Verify them in the background so a slow
+	// GitHub connection cannot block the device management channel at startup.
+	m.core.Apply(m.config())
 }

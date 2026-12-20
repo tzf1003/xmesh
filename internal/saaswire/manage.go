@@ -15,14 +15,16 @@ import (
 )
 
 const Protocol = "xmesh-agent-v1"
+const ProtocolV2 = "xmesh-agent-v2"
 const MaxMessage = 256 << 10
 const Timeout = 85 * time.Second
 
-type Config struct {
-	Revision      uint64 `json:"revision"`
-	Directory     string `json:"directory"`
-	Access        string `json:"access"`
-	RetentionDays int    `json:"retention_days"`
+type Startup struct {
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+type Revision struct {
+	Value uint64 `json:"revision"`
 }
 type Model struct {
 	Provider string `json:"provider"`
@@ -39,7 +41,15 @@ type Command struct {
 	Action string          `json:"action"`
 	Input  json.RawMessage `json:"input"`
 }
+type Heartbeat struct {
+	ConnectorState string    `json:"connector_state"`
+	Version        string    `json:"version"`
+	Revision       uint64    `json:"revision"`
+	Protocol       string    `json:"protocol"`
+	ReportedAt     time.Time `json:"reported_at"`
+}
 type Reply struct {
+	Delta  string          `json:"delta,omitempty"`
 	ID     string          `json:"id"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
@@ -49,20 +59,26 @@ func Decode(data []byte, out any) bool {
 	return len(data) > 0 && data[0] == '{' && jsonv2.Unmarshal(data, out, jsonv2.RejectUnknownMembers(true)) == nil
 }
 
-func (c Config) Valid() bool {
-	return c.Revision > 0 && c.Revision < 1<<53 && c.RetentionDays >= 1 && c.RetentionDays <= 365 && (c.Access == "developer" || c.Access == "readonly") && len(c.Directory) <= 512 && fs.ValidPath(c.Directory) && !strings.ContainsAny(c.Directory, "\\:\x00\r\n\t$") && !strings.Contains(c.Directory, "%USERPROFILE%")
-}
-
 // Parse runs on both sides, so a newer control plane cannot silently extend
 // the capabilities of an already installed Agent.
 func (cmd Command) Parse() any {
 	switch cmd.Action {
-	case "status", "service.restart", "pi.reset":
+	case "service.startup":
+		var p Startup
+		if Decode(cmd.Input, &p) {
+			return p
+		}
+	case "status", "update.check", "update.apply", "service.restart", "service.reload", "service.relaunch", "pi.reset":
 		var p struct{}
 		if Decode(cmd.Input, &p) {
 			return p
 		}
-	case "config.apply":
+	case "config.rollback":
+		var rev Revision
+		if Decode(cmd.Input, &rev) && rev.Value > 0 {
+			return rev
+		}
+	case "config.apply", "config.preview":
 		var c Config
 		if Decode(cmd.Input, &c) && c.Valid() {
 			return c
@@ -83,12 +99,18 @@ func (cmd Command) Parse() any {
 			return m
 		}
 	}
-	return nil
+	if strings.HasPrefix(cmd.Action, "pi.") {
+		return ParsePi(cmd)
+	}
+	if strings.HasPrefix(cmd.Action, "ci.") {
+		return ParseCI(cmd)
+	}
+	return ParseConnector(cmd)
 }
 
 func ErrorCode(code string) string {
 	switch code {
-	case "invalid_request", "agent_busy", "revision_conflict", "invalid_config", "apply_failed", "ci_unavailable", "ci_failed", "ci_not_allowed", "pi_not_configured", "pi_failed", "agent_unavailable", "audit_unavailable", "readonly_device":
+	case "invalid_request", "agent_busy", "revision_conflict", "invalid_config", "apply_failed", "ci_unavailable", "ci_failed", "ci_not_allowed", "pi_not_configured", "pi_failed", "agent_unavailable", "audit_unavailable", "readonly_device", "connector_failed", "connector_unavailable", "authorization_required", "quota_unavailable", "ci_busy", "pi_unavailable", "pi_cancelled", "pi_not_found", "upgrade_required", "restart_required", "update_failed":
 		return code
 	default:
 		return "agent_failed"

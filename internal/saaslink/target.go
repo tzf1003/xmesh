@@ -161,7 +161,7 @@ func (t *Target) serve(conn net.Conn, caller, path string) {
 		return
 	}
 	conn.SetDeadline(time.Time{})
-	s := start(a.ctx, conn, claims, t.n.Budget, true)
+	s := startWithTimeout(a.ctx, conn, claims, t.n.Budget, true, t.n.limits().stall)
 	if t.accept(a.ctx, claims, s.Transport()) == nil {
 		<-s.Done()
 	}

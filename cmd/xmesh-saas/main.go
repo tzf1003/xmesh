@@ -29,14 +29,17 @@ import (
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
-var version = "v0.1.0-saas.1"
+var installDaemon = saasdaemon.Enable
+
+var version = "v0.1.0-saas.2"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly]
   xmesh-saas connect --server https://平台域名 --migrate [--source 原状态目录]
   xmesh-saas connector enable [--server https://xs2api.com] [--workspace 目录] [--migrate]
-  xmesh-saas connector status|disable|stdio [--server https://xs2api.com]
+  xmesh-saas connector status|disable|reauthorize|diagnose|stdio [--server https://xs2api.com]
   xmesh-saas status
+  xmesh-saas approve [--server https://xs2api.com] [--workspace 绝对目录] [--unlock-readonly]
   xmesh-saas disconnect --server https://平台域名
   xmesh-saas update
   xmesh-saas version
@@ -72,15 +75,15 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if args[0] == "connector" {
 		if len(args) < 2 {
-			return errors.New("请指定 connector enable、status、disable 或 stdio")
+			return errors.New("请指定 connector enable、status、disable、reauthorize、diagnose 或 stdio")
 		}
 		switch args[1] {
-		case "enable", "run", "disable", "status", "stdio":
+		case "enable", "run", "disable", "reauthorize", "diagnose", "status", "stdio":
 		default:
 			return errors.New("连接器操作无效")
 		}
 		args = args[1:]
-	} else if args[0] == "run" || args[0] == "enable" || args[0] == "disable" || args[0] == "stdio" {
+	} else if args[0] == "run" || args[0] == "enable" || args[0] == "disable" || args[0] == "stdio" || args[0] == "diagnose" || args[0] == "reauthorize" {
 		return errors.New("请使用 connector 子命令")
 	}
 	switch args[0] {
@@ -89,7 +92,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return nil
 	case "update":
 		return updateCommand(ctx, args[1:])
-	case "connect", "disconnect", "enable", "status", "disable", "stdio", "run":
+	case "connect", "approve", "disconnect", "enable", "status", "disable", "stdio", "run", "diagnose", "reauthorize":
 	default:
 		return errors.New("请运行 xmesh-saas --help 查看用法")
 	}
@@ -105,6 +108,11 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		flags.BoolVar(&o.stdin, "bind-stdin", false, "")
 		flags.StringVar(&o.route.Kind, "route", "private-direct", "")
 		flags.StringVar(&o.stun, "stun", "", "")
+	}
+	var unlock bool
+	if o.command == "approve" {
+		flags.StringVar(&o.workspace, "workspace", "", "")
+		flags.BoolVar(&unlock, "unlock-readonly", false, "")
 	}
 	err := flags.Parse(args[1:])
 	if errors.Is(err, flag.ErrHelp) {
@@ -122,6 +130,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			return errors.New("请指定有效的连接方式")
 		}
 	}
+	if o.command == "approve" && ((o.workspace == "" && !unlock) || (o.workspace != "" && !filepath.IsAbs(o.workspace))) {
+		return errors.New("请指定工作区绝对路径或 --unlock-readonly")
+	}
 	root, err := os.UserConfigDir()
 	if err != nil || !filepath.IsAbs(root) || os.MkdirAll(root, 0700) != nil {
 		return errors.New("无法打开用户配置目录")
@@ -136,43 +147,65 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	hash := sha256.Sum256([]byte(o.server))
 	state := filepath.Join(base, fmt.Sprintf("%x", hash[:16]))
+	reader := bufio.NewReaderSize(in, 4096)
+	var removing consent
+	lockWait := 250 * time.Millisecond
 	switch o.command {
-	case "status":
-		return showStatus(ctx, state, o.server, out)
+	case "status", "disable", "reauthorize", "diagnose":
+		return connectorCommand(ctx, state, o.server, o.command, out)
 	case "stdio":
 		return stdio(ctx, state, o.server)
-	case "disable":
+	case "disconnect":
+		removing, err = readConsent(state, o.server)
+		if err != nil {
+			return errors.New("未找到当前平台的本机授权")
+		}
+		if !confirm(ctx, reader, out, "停止托管服务并清除 "+o.server+" 在此设备的本机授权？") {
+			return errors.New("已取消")
+		}
 		if err := saasdaemon.Disable(ctx, o.server, state); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "连接器后台启动已关闭。已保留设备绑定和钥匙串授权。")
-		return nil
+		lockWait = 5 * time.Second
 	}
-	acquire, stop := context.WithTimeout(ctx, 250*time.Millisecond)
+	acquire, stop := context.WithTimeout(ctx, lockWait)
 	lock, err := filelock.Acquire(acquire, state+".lock")
 	stop()
 	if err != nil {
-		return errors.New("此平台的 SaaS Agent 正在运行，请先停止当前实例")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if o.command == "enable" {
+			if o.stdin || o.migrate {
+				return errors.New("已有 Agent 正在运行，请省略绑定和迁移参数")
+			}
+			prev, err := readConsent(state, o.server)
+			if err != nil {
+				return err
+			}
+			if err := o.checkGrant(prev); err != nil {
+				return err
+			}
+			return connectorCommand(ctx, state, o.server, "enable", out)
+		}
+		return errors.New("此平台的 SaaS Agent 正在运行")
 	}
 	defer func() {
 		if lock != nil {
 			lock.Close()
 		}
 	}()
-	reader := bufio.NewReaderSize(in, 4096)
-	if args[0] == "disconnect" {
-		if err := privdir.Verify(state); err != nil {
-			return errors.New("未找到当前平台的本机授权")
+	if o.command == "disconnect" {
+		entry, err := readConsent(state, o.server)
+		if err != nil || entry != removing {
+			return errors.New("本机授权已变化，请重新确认")
 		}
-		if !confirm(ctx, reader, out, "清除 "+o.server+" 在此设备的本机授权？") {
-			return errors.New("已取消")
+		if err := saaslogin.Forget(o.server, entry.Tenant); err != nil {
+			return err
 		}
-		if entry, err := readConsent(state, o.server); err == nil {
-			if _, e := os.Stat(filepath.Join(state, "connector-settings.json")); e == nil {
-				if e = saaslogin.Forget(o.server, entry.Tenant); e != nil {
-					return e
-				}
-				os.Remove(filepath.Join(state, "connector-settings.json"))
+		for _, name := range []string{"connector-settings.json", "connector.json", filepath.Join(entry.Tenant, "connector-enabled.json")} {
+			if err := os.Remove(filepath.Join(state, name)); err != nil && !os.IsNotExist(err) {
+				return err
 			}
 		}
 		if _, err := hostclient.Unbind(ctx, state); err != nil {
@@ -185,6 +218,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return nil
 	}
 	if o.migrate {
+		if _, err := os.Lstat(filepath.Join(state, "consent.json")); !os.IsNotExist(err) {
+			return errors.New("已有本机授权，请省略迁移参数")
+		}
 		result, err := saasmigrate.Import(ctx, o.source, state, o.server)
 		if err != nil {
 			return err
@@ -211,17 +247,47 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			release()
 		}
 	}()
-	if err := o.connect(ctx, root, state, reader, out); err != nil {
+	if o.command == "approve" {
+		prev, err := readConsent(state, o.server)
+		if err != nil {
+			return errors.New("未找到当前平台的本机授权")
+		}
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		b, err := hostclient.Resume(wait, state)
+		cancel()
+		if err != nil || b.Server != o.server || b.FP != prev.Pin || b.TenantID != prev.Tenant || b.DeviceID != prev.Device {
+			return errors.New("请先核对本机绑定与授权")
+		}
+		err = saasagent.ApproveLocalSettings(saasagent.Options{Binding: b, State: state, Workspace: prev.Workspace, ReadOnly: prev.ReadOnly, Name: "xmesh-saas"}, o.workspace, unlock, func(prompt string) bool { return confirm(ctx, reader, out, prompt) })
+		if err == nil {
+			fmt.Fprintln(out, "已保存本机授权。下次启动请使用新工作区，并检查启动项中的只读选项。")
+		}
 		return err
 	}
-	if o.command != "enable" {
-		return nil
+	err = o.connect(ctx, root, state, reader, out)
+	relaunch := errors.Is(err, saasagent.ErrRelaunch)
+	if !relaunch && (err != nil || o.command != "enable") {
+		return err
 	}
+	// Drop both the legacy installation guard and the platform lock before
+	// the replacement process validates and acquires them again.
 	release()
 	release = nil
-	lock.Close()
+	if err := lock.Close(); err != nil {
+		return err
+	}
 	lock = nil
-	if err := saasdaemon.Enable(ctx, o.server, state); err != nil {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if relaunch {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return replaceProcess(exe, []string{"connector", "run", "--server", o.server})
+	}
+	if err := installDaemon(ctx, o.server, state); err != nil {
 		return err
 	}
 	return waitConnected(ctx, state, o.server, out)
@@ -293,14 +359,28 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	if o.command == "run" {
-		data, e := os.ReadFile(filepath.Join(state, "connector-settings.json"))
-		var settings connectorSettings
-		if e != nil || !saaswire.Decode(data, &settings) || (settings.Route != "private-direct" && settings.Route != "relay") || prev.Device == "" {
-			return errors.New("连接器需要重新启用")
+	settingsPath := filepath.Join(state, "connector-settings.json")
+	var settings connectorSettings
+	data, readErr := os.ReadFile(settingsPath)
+	if readErr == nil {
+		if !saaswire.Decode(data, &settings) || (settings.Route != "private-direct" && settings.Route != "relay") || (settings.Version != 0 && settings.Version != 2) {
+			return errors.New("本机启动设置无效")
 		}
-		o.route.Kind = settings.Route
-		o.stun = settings.STUN
+	} else if !os.IsNotExist(readErr) {
+		return readErr
+	}
+	resume := o.command == "run" || o.command == "enable" && prev.Device != ""
+	if resume {
+		if prev.Device == "" || !hostwire.ValidTenant(prev.Tenant) || !filepath.IsAbs(prev.Workspace) || o.stdin || o.command == "run" && readErr != nil {
+			return errStopped
+		}
+		if err := o.checkGrant(prev); err != nil {
+			return err
+		}
+		o.workspace = prev.Workspace
+		if readErr == nil {
+			o.route.Kind, o.stun = settings.Route, settings.STUN
+		}
 	}
 	// Private deployments opt in with their own discovery endpoint.
 	if o.server == "https://xs2api.com" && o.route.Kind != "relay" && o.stun == "" {
@@ -341,7 +421,7 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	fmt.Fprintf(out, "XMesh SaaS · Agent %s\n平台 %s\n工作区 %s\n", version, o.server, work)
 	pin := b.FP
 	var link hostwire.Link
-	if o.command == "run" && (b.DeviceID == "" || prev.Device != b.DeviceID || prev.Tenant != b.TenantID || prev.Pin != b.FP) {
+	if resume && (work != prev.Workspace || b.DeviceID == "" || prev.Device != b.DeviceID || prev.Tenant != b.TenantID || prev.Pin != b.FP) {
 		return errors.New("连接器授权已失效")
 	}
 	if b.DeviceID == "" {
@@ -379,7 +459,7 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 		if o.readOnly {
 			mode = "只读"
 		}
-		fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、绑定本机允许的 CI 仓库。OAuth 授权的客户端可在工作区内%s文件和查看系统信息。\n", pin, mode)
+		fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、配置 CI 来源并允许已授权工作流以选定执行账户运行。本机模式可使用当前用户权限。OAuth 授权的客户端可在工作区内%s文件和查看系统信息。\n", pin, mode)
 		if !confirm(ctx, in, out, "确认此平台及工作区授权？") {
 			return errors.New("已取消连接")
 		}
@@ -402,20 +482,19 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	if o.route.Kind == "auto" {
 		o.route.Kind = "private-direct"
 	}
+	// A v1 service was only installed after a successful local login. Carry
+	// that intent forward only for the same verified receipt.
+	legacy := readErr == nil && settings.Version == 0 && next == prev
+	if o.command != "run" {
+		settings = connectorSettings{Version: 2, Route: o.route.Kind, STUN: o.stun, Legacy: legacy || settings.Legacy && next == prev}
+		if err := saasagent.WritePrivate(settingsPath, settings); err != nil {
+			return err
+		}
+	}
 	if o.command == "enable" {
-		if _, err := saaslogin.Login(ctx, b.Server, b.TenantID, out); err != nil {
-			return err
-		}
-		return saasagent.WritePrivate(filepath.Join(state, "connector-settings.json"), connectorSettings{Route: o.route.Kind, STUN: o.stun})
+		return nil
 	}
-	var login saasagent.Login
-	if o.command == "run" {
-		login, err = saaslogin.Restore(b.Server, b.TenantID)
-		if err != nil {
-			return err
-		}
-	}
-	return saasagent.Run(ctx, saasagent.Options{Login: login, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Route: o.route, Output: out})
+	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Route: o.route, Output: out})
 }
 
 func confirm(ctx context.Context, in *bufio.Reader, out io.Writer, text string) bool {

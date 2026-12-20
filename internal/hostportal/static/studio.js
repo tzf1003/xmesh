@@ -1,0 +1,1250 @@
+// The portal owns navigation and authentication. Each mount owns its DOM and requests.
+import { requestID } from './control.js';
+
+const protocols = {
+  'openai-completions': 'OpenAI Chat', 'openai-responses': 'OpenAI Responses',
+  'anthropic-messages': 'Anthropic Messages', 'google-generative-ai': 'Gemini 原生',
+};
+const presets = {
+  openai: ['OpenAI', 'https://api.openai.com/v1'],
+  anthropic: ['Anthropic', 'https://api.anthropic.com', 'anthropic-messages'],
+  google: ['Gemini', 'https://generativelanguage.googleapis.com', 'google-generative-ai'],
+  deepseek: ['DeepSeek', 'https://api.deepseek.com/v1'],
+  openrouter: ['OpenRouter', 'https://openrouter.ai/api/v1'],
+  qwen: ['Qwen', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
+  moonshot: ['Moonshot', 'https://api.moonshot.cn/v1'],
+  xai: ['xAI', 'https://api.x.ai/v1'], groq: ['Groq', 'https://api.groq.com/openai/v1'],
+  mistral: ['Mistral', 'https://api.mistral.ai/v1'], local: ['本机服务', 'http://127.0.0.1:11434/v1'],
+  custom: ['自定义网关', ''],
+};
+const vendors = { github: 'GitHub Actions', gitlab: 'GitLab Runner', gitea: 'Gitea Actions', forgejo: 'Forgejo Actions' };
+const protocolName = key => Object.hasOwn(protocols, key) ? protocols[key] : key;
+const vendorName = key => Object.hasOwn(vendors, key) ? vendors[key] : key;
+const bytes = value => new TextEncoder().encode(value).length;
+const words = text => [...new Set(text.trim().split(/[\s,，]+/).filter(Boolean))];
+const modelName = (p, id) => p.model_names && Object.hasOwn(p.model_names, id) ? `${p.model_names[id]} · ${id}` : id;
+const deviceName = d => d.name || d.device_id;
+const version = item => ({ id: item.id, revision: item.revision });
+const time = value => {
+  if (!value) return '';
+  const date = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
+  return Number.isNaN(+date) ? '' : date.toLocaleString('zh-CN', { hour12: false });
+};
+const errors = new Map(Object.entries({
+  upgrade_required: '请先升级设备客户端。', ci_busy: '运行器仍有作业，请等待作业完成。',
+  request_id_conflict: '请求内容已变化，请重新预览。', not_found: '记录已移除，请刷新列表。',
+  revision_conflict: '配置版本已变更，请刷新后核对最新内容。', invalid_request: '请核对填写内容和设备版本。',
+  agent_busy: '设备正在处理其他操作，请稍后再试。', agent_unavailable: '设备管理通道暂不可用，请检查连接和客户端版本。',
+  readonly_device: '设备的本地权限限制了此操作。', pi_failed: 'Pi 请求失败，请检查模型地址、凭据和设备运行环境。',
+  pi_not_configured: '请先向这台设备下发可用的 Pi 配置。', quota_unavailable: '请检查本月 Pi 用量和套餐。',
+  ci_not_allowed: '请核对来源权限和目标范围。', ci_unavailable: '运行器服务暂不可用，请检查设备环境。',
+  ci_failed: '请检查来源授权、目标和运行器状态。', invalid_response: '服务返回的数据不完整，请刷新核对结果。',
+  in_use: '此配置仍有设备或任务在使用。', credential_required: '请重新输入凭据。', unknown_device: '设备列表已变更，请刷新。',
+  interrupted: '回复已中断，请刷新设备会话核对结果。',
+}));
+class Hint extends Error {}
+function check(condition, message) {
+  if (!condition) throw new Hint(message || errors.get('invalid_response'));
+}
+function failure(err) {
+  if (err instanceof Hint) return err.message;
+  if (err?.status === 401) return '登录已过期，请重新登录。';
+  return errors.get(err?.code) || '操作暂时未完成，请刷新核对状态。';
+}
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...children.filter(v => v != null && typeof v !== 'boolean'));
+  return node;
+}
+const row = (...nodes) => el('div', 'st-row', ...nodes);
+const stack = (...nodes) => el('div', 'st-stack', ...nodes);
+const panel = (...nodes) => el('section', 'st-panel', ...nodes);
+const grid = (...nodes) => el('div', 'st-grid', ...nodes);
+const bar = (...nodes) => el('div', 'st-bar', ...nodes);
+const title = text => el('h3', '', text);
+const note = text => el('p', 'st-note', text);
+const pill = (text, tone = '') => el('span', `st-pill ${tone}`, text);
+const empty = (heading, text) => el('div', 'st-empty', title(heading), note(text));
+function button(text, handler, cls = '') {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.addEventListener('click', handler);
+  return b;
+}
+function field(label, input, description) {
+  return el('label', 'st-field', el('span', '', label), input, description && note(description));
+}
+function input(name, value = '', type = 'text', hint = '') {
+  const control = el(type === 'textarea' ? 'textarea' : 'input');
+  if (type !== 'textarea') control.type = type;
+  control.name = name;
+  control.autocomplete = 'off';
+  control.spellcheck = false;
+  control.value = value;
+  control.placeholder = hint;
+  return control;
+}
+function options(select, entries, current) {
+  select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+  if (entries.some(([key]) => key === current)) select.value = current;
+  return select;
+}
+function select(name, entries, current) {
+  const node = el('select');
+  node.name = name;
+  return options(node, Array.isArray(entries) ? entries : Object.entries(entries), current);
+}
+function toggle(label, checked = false) {
+  const box = input('', '', 'checkbox');
+  box.checked = checked;
+  return { box, label: el('label', 'st-check', box, label) };
+}
+function validURL(value, pi) {
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  const loop = /^(localhost|127(?:\.\d+){3}|\[::1\])$/.test(url.hostname);
+  return !url.username && !url.password && !/[\s?#%\\@]/.test(value) &&
+    (url.protocol === 'https:' || (pi && loop && url.protocol === 'http:'));
+}
+function validBaseURL(value, pi) {
+  if (!validURL(value, pi)) return false;
+  const match = /^https?:\/\/(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::(\d+))?((?:\/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)*\/?)$/.exec(value);
+  if (!match || (match[2] && !Number(match[2]))) return false;
+  const host = match[1];
+  if (host.startsWith('[')) return true;
+  return new URL(value).hostname === host.toLowerCase() && host.length <= 253 &&
+    host.split('.').every(label => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
+}
+function devicePicker(devices, local) {
+  const choices = (local ? [local] : devices).map(d => {
+    const { box, label } = toggle(`${deviceName(d)} · ${d.online ? '在线' : '离线，等待上线'}`, !!local);
+    box.value = d.device_id;
+    box.disabled = !!local;
+    label.title = d.device_id;
+    return { d, box, label };
+  });
+  const all = toggle('全选');
+  all.box.onchange = () => choices.forEach(c => { c.box.checked = all.box.checked; });
+  const selected = () => choices.filter(c => c.box.checked).map(c => c.d);
+  const node = el('div', 'st-pick', ...choices.map(c => c.label));
+  node.onchange = () => {
+    const n = selected().length;
+    all.box.checked = n === choices.length;
+    all.box.indeterminate = n > 0 && n < choices.length;
+  };
+  return { selected, node: stack(bar(title('目标设备'), local ? null : all.label), choices.length ? node : note('请先绑定设备。')) };
+}
+
+// Only construct text nodes and known elements, including for partial streamed Markdown.
+function inline(parent, text) {
+  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+  for (const part of text.split(re)) {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) parent.append(el('code', '', part.slice(1, -1)));
+    else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) parent.append(el('strong', '', part.slice(2, -2)));
+    else {
+      const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
+      if (!link) parent.append(part);
+      else {
+        const a = el('a', '', link[1]);
+        a.href = link[2];
+        a.rel = 'noreferrer noopener';
+        a.target = '_blank';
+        parent.append(a);
+      }
+    }
+  }
+}
+function copyButton(text, label = '复制') {
+  const b = button(label, async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = '已复制'; }
+    catch { b.textContent = '请手动复制'; }
+    setTimeout(() => { b.textContent = label; }, 1600);
+  }, 'quiet');
+  return b;
+}
+function codeBlock(text, language) {
+  const code = el('code');
+  const tokens = /(\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:import|from|export|const|let|var|function|func|def|class|return|if|else|while|for|in|async|await|true|false|null|package|new|type|interface|struct|\d+)\b)/g;
+  text.split(tokens).forEach((part, i) => {
+    if (i % 2) code.append(el('span', /^['"]/.test(part) ? 'st-str' : /^[#/]/.test(part) ? 'st-comment' : 'st-keyword', part));
+    else code.append(part);
+  });
+  return el('div', 'st-code', bar(language || '代码', copyButton(text, '复制代码')), el('pre', '', code));
+}
+function markdown(text) {
+  const body = el('div', 'st-prose');
+  let lines, language, list;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      if (lines) { body.append(codeBlock(lines.join('\n'), language)); lines = null; }
+      else { lines = []; language = line.trim().slice(3, 35); list = null; }
+    } else if (lines) lines.push(line);
+    else {
+      const match = /^(#{1,6}|>|[-+*]|\d+\.)\s+(.*)/.exec(line);
+      const marker = match?.[1] || '';
+      const listTag = /^\d/.test(marker) ? 'ol' : /^[-+*]/.test(marker) ? 'ul' : '';
+      if (listTag && list?.localName !== listTag) { list = el(listTag); body.append(list); }
+      if (!listTag) list = null;
+      const part = el(list ? 'li' : marker === '>' ? 'blockquote' : marker ? 'h4' : 'p');
+      inline(part, match ? match[2] : line);
+      (list || body).append(part);
+    }
+  }
+  if (lines) body.append(codeBlock(lines.join('\n'), language));
+  return body;
+}
+async function chatStream(body, signal, delta) {
+  const res = await fetch('/v1/pi/chat', {
+    method: 'POST', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+    referrerPolicy: 'strict-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+    body: JSON.stringify(body), signal,
+  });
+  if (!res.ok) throw { status: res.status, code: (await res.json().catch(() => null))?.error };
+  check(res.body);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const packet = JSON.parse(line);
+        if (packet.error) throw { code: packet.error };
+        if (packet.result) return packet.result;
+        check(typeof packet.delta === 'string');
+        delta(packet.delta);
+      }
+      if (done) throw { code: 'interrupted' };
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+}
+
+async function agent(device_id, action, input, signal) {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal.throwIfAborted();
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, 90000);
+  try {
+    const res = await fetch('/v1/agent', {
+      method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      referrerPolicy: 'strict-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      signal: controller.signal, body: JSON.stringify({ device_id, action, input, request_id: requestID() }),
+    });
+    const body = await res.json().catch(() => null);
+    signal.throwIfAborted();
+    if (res.status !== 200 || body?.error) throw { status: res.status, code: body?.error };
+    check(body?.result != null);
+    return body.result;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+function mount({ root, kind, id, api, signal }) {
+  if (signal.aborted) return;
+  const pi = kind === 'pi';
+  const center = pi ? 'Pi 模型中心' : 'CI 运行器';
+  const device = () => api.devices().find(d => d.device_id === id);
+  const local = id && device();
+  const back = button(`返回${center}`, () => api.open(kind));
+  if (id && !local) return root.replaceChildren(empty('设备已移除', '请选择其它设备。'), back);
+  const heading = local ? `${deviceName(local)} · ${pi ? 'Pi 对话' : center}` : center;
+  const page = stack(), alert = el('p', 'error'), status = pill('');
+  const stop = button('停止生成', () => stream?.abort(), 'st-danger');
+  const progress = el('span', 'st-note');
+  let busy = false, stream, online = local?.online;
+  alert.setAttribute('role', 'alert');
+  progress.setAttribute('role', 'status');
+  stop.hidden = alert.hidden = true;
+  root.classList.add('st-root');
+  root.replaceChildren(bar(row(el('h1', '', heading), local ? status : null),
+    row(local ? back : null, button('任务记录', () => api.open('tasks')), button('刷新', () => api.open(kind, id)))),
+    alert, bar(progress, stop), page);
+  function connectivity() {
+    status.textContent = online ? '在线' : '离线';
+    status.classList.toggle('st-good', !!online);
+  }
+  connectivity();
+  function report(error) {
+    if (signal.aborted) return;
+    alert.textContent = failure(error);
+    alert.hidden = false;
+    alert.scrollIntoView({ block: 'nearest' });
+  }
+  async function run(work, message = '处理中…') {
+    if (busy || signal.aborted) return;
+    busy = page.inert = alert.hidden = true;
+    progress.textContent = message;
+    try { await work(); } catch (err) { report(err); }
+    finally {
+      progress.textContent = '';
+      busy = page.inert = false;
+    }
+  }
+  const act = (label, work, cls) => button(label, () => run(work), cls);
+  const control = async (op, extra) => {
+    const result = await api.control({ op, kind, ...extra });
+    signal.throwIfAborted();
+    return result;
+  };
+  const list = async () => {
+    const result = await control('list');
+    check(Array.isArray(result.items));
+    return result.items;
+  };
+  const send = async (action, input = {}, target = id) => {
+    check(api.devices().find(d => d.device_id === target)?.online, '请等待设备上线后重试。');
+    return agent(target, action, input, signal);
+  };
+  async function chat(input, delta) {
+    stream = new AbortController();
+    stop.hidden = false;
+    stop.scrollIntoView({ block: 'nearest' });
+    try {
+      return await chatStream({ action: 'pi.send', device_id: id, request_id: requestID(), input }, stream.signal, delta);
+    } catch (error) {
+      if (stream.signal.aborted) throw new Hint('已停止生成，请刷新会话核对设备记录。');
+      throw error;
+    } finally { stream = null; stop.hidden = true; }
+  }
+  const view = { pi, api, local, signal, page, run, act, control, list, send, chat, report };
+  function home() {
+    delete page.dataset.editor;
+    if (!local) return catalog(view);
+    if (!device()?.online) {
+      page.replaceChildren(panel(empty('等待设备上线', '连接恢复后将自动刷新。离线期间可以提交下发任务。'),
+        act(pi ? '下发配置' : '添加运行器', () => deploy(view), 'primary')));
+      return;
+    }
+    return pi ? conversations(view) : runners(view);
+  }
+  view.home = home;
+  const poll = local && setInterval(() => {
+    const next = !!device()?.online;
+    if (next === online) return;
+    if (!next) stream?.abort();
+    if (busy) return;
+    online = next;
+    connectivity();
+    if (page.dataset.editor !== 'true') run(home);
+  }, 2000);
+  signal.addEventListener('abort', () => {
+    clearInterval(poll);
+    stream?.abort();
+    root.replaceChildren();
+  }, { once: true });
+  return run(home, '正在读取…');
+}
+
+function describe(item, pi) {
+  const source = !pi && sourceStatus(item);
+  const badges = [pill(`版本 ${item.revision}`)];
+  if (source?.disabled) badges.push(pill('已禁用'));
+  if (source?.expired) badges.push(pill(source.invalidExpiry ? '到期时间无效' : '已过期'));
+  else if (source?.expiresAt) badges.push(pill(`到期 · ${time(source.expiresAt)}`));
+  return stack(bar(title(item.name), row(...badges)),
+    note(`${pi ? protocolName(item.protocol) : vendorName(item.provider)} · ${item.base_url}`),
+    pi ? row(...item.models.map(m => pill(modelName(item, m)))) : note([scopes[item.provider]?.[item.scope] || '绑定时选择目标', item.target || item.repo, credentials[item.provider]?.[item.auth_type]].filter(Boolean).join(' · ')),
+    source?.blocked ? note('此来源已禁用或过期，无法新建绑定。') : null,
+    note(item.has_secret ? '凭据已保存' : '未设置凭据'));
+}
+function sourceStatus(source, now = Date.now()) {
+  const disabled = source.disabled === true;
+  const hasExpiry = source.expires_at !== undefined && source.expires_at !== null && source.expires_at !== '';
+  const expiresAt = hasExpiry && typeof source.expires_at === 'string' ? Date.parse(source.expires_at) : NaN;
+  const invalidExpiry = hasExpiry && !Number.isFinite(expiresAt);
+  const expired = invalidExpiry || (hasExpiry && expiresAt <= now);
+  return { disabled, expired, invalidExpiry, expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0, blocked: disabled || expired };
+}
+function localDateTime(value) {
+  if (!value) return '';
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return '';
+  const date = new Date(timestamp);
+  return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+async function catalog(v) {
+  const { pi, api, page, act } = v;
+  const items = await v.list();
+  const cards = el('div', 'st-cards');
+  for (const item of items) {
+    cards.append(panel(describe(item, pi), row(
+      act('编辑', () => editor(v, item)),
+      pi ? act('测试连接', () => testProfile(v, item)) : canProbe(item) ? act('验证连接', () => testSource(v, item)) : null,
+      act('关联任务', () => related(v, item)),
+      pi ? act('撤销', () => revokeProfile(v, item), 'st-danger') : null,
+      act(pi ? '下发' : '添加运行器', () => deploy(v, item), 'primary'))));
+  }
+  const devices = stack();
+  const search = input('devices', '', 'search', '按设备名称或 ID 搜索');
+  search.setAttribute('aria-label', '搜索设备');
+  function filter() {
+    const q = search.value.trim().toLowerCase();
+    const results = api.devices().filter(d => `${d.name} ${d.device_id}`.toLowerCase().includes(q));
+    devices.replaceChildren(...results.map(d => bar(stack(row(title(deviceName(d)), pill(d.online ? '在线' : '离线', d.online ? 'st-good' : '')), note(d.device_id)),
+      button(pi ? '打开对话' : '管理实例', () => api.open(pi ? 'pi' : 'ci', d.device_id)))));
+    if (!results.length) devices.append(note(q ? '没有匹配的设备。' : '请先绑定设备。'));
+  }
+  search.oninput = filter;
+  filter();
+  const label = pi ? '模型配置' : '运行器来源';
+  page.replaceChildren(bar(title(`${label} · ${items.length}`), act(`新建${label}`, () => editor(v), 'primary')),
+    items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。' : '支持 GitHub、GitLab、Gitea 和 Forgejo。')),
+    panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices));
+}
+function validateModel(m, protocol) {
+  return m.length <= 160 && !/^sk-|^\d+\.\d+\.\d+\.\d+(:|$)/.test(m) &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*([/:][a-zA-Z0-9][a-zA-Z0-9._-]*)*$/.test(m) &&
+    (protocol !== 'google-generative-ai' || !/[/:]/.test(m));
+}
+
+// Parse a single registration invocation into values. Never evaluate command text.
+function registration(text, provider) {
+  const message = '请粘贴一条包含服务地址和令牌的官方注册命令，或手动填写字段。';
+  const line = text.trim().replace(/\\\r?\n/g, ' ');
+  check(line.length <= 12000 && !/[\r\n;&|`$<>\x00]/.test(line), message);
+  const command = {
+    github: /^(?:\.\/|\.\\)?config\.(?:sh|cmd)\s+/,
+    gitlab: /^(?:sudo\s+)?gitlab-runner\s+register\s+/,
+    gitea: /^(?:\.\/)?act_runner\s+register\s+/,
+    forgejo: /^(?:\.\/)?forgejo-runner\s+register\s+/,
+  }[provider];
+  check(command?.test(line), message);
+  let tail = line.replace(command, '').trim();
+  const values = new Map();
+  while (tail) {
+    const flag = /^--(unattended|non-interactive)(?:\s+|$)/.exec(tail);
+    if (flag) { tail = tail.slice(flag[0].length); continue; }
+    const part = /^--(url|instance|token|registration-token|name|description|labels|tag-list)(?:=|\s+)(?:"([^"\\]*)"|'([^']*)'|([^\s'"\\]+))(?:\s+|$)/.exec(tail);
+    check(part, message);
+    const key = ({ instance: 'url', 'registration-token': 'token', description: 'name', 'tag-list': 'labels' })[part[1]] || part[1];
+    check(!values.has(key), message);
+    values.set(key, part[2] ?? part[3] ?? part[4]);
+    tail = tail.slice(part[0].length);
+  }
+  const { url, token, name, labels } = Object.fromEntries(values);
+  check(url && validBaseURL(url, false) && token && !/\s/.test(token), message);
+  const parsed = new URL(url);
+  const repo = provider === 'github' ? parsed.pathname.replace(/^\/|\/$/g, '') : '';
+  return { base_url: repo ? parsed.origin : url, repo, token, name, labels };
+}
+
+function editor(v, item) {
+  const { pi, api, act, page, home } = v;
+  const noun = pi ? '模型配置' : '运行器来源';
+  const choices = pi ? Object.entries(presets).map(([key, [label]]) => [key, label]) : Object.entries(vendors);
+  if (item && !choices.some(([key]) => key === item.provider)) choices.push([item.provider, item.provider]);
+  const provider = select('provider', choices, item?.provider);
+  const name = input('name', item?.name);
+  const protocol = select('protocol', protocols, item?.protocol);
+  const url = input('base_url', item?.base_url, 'url', 'https://');
+  const secret = input('secret', '', 'password', item?.has_secret ? '留空保留，输入新值轮换' : '输入凭据');
+  secret.autocomplete = 'new-password';
+  const models = input('models', item?.models?.join('\n'), 'textarea', '每行一个模型 ID');
+  const preferred = select('default_model', []);
+  const repo = input('repo', item?.repo, 'text', 'owner/repo');
+  const settings = pi && piSettings(item, models, protocol);
+  const auth = select('auth_type', []);
+  const scope = select('scope', []);
+  const uuid = input('uuid', item?.uuid);
+  const disabled = !pi ? toggle('禁用此来源', item?.disabled === true) : null;
+  if (disabled) disabled.box.name = 'disabled';
+  const expires = !pi ? input('expires_at', localDateTime(item?.expires_at), 'datetime-local') : null;
+  const uuidField = field('运行器 UUID', uuid, '请使用 Forgejo 预生成的 UUID 及配套共享密钥。');
+  auth.onchange = () => {
+    uuidField.hidden = auth.value !== 'runner_secret';
+    secret.value = '';
+  };
+  function ciOptions(source) {
+    options(auth, Object.entries(credentials[provider.value]), source?.auth_type);
+    auth.onchange();
+    options(scope, [['', '绑定时选择'], ...Object.entries(scopes[provider.value])], source?.scope || (source?.repo ? 'repo' : ''));
+    repo.value = source?.target || source?.repo || '';
+    scope.onchange();
+  }
+  scope.onchange = () => {
+    repo.disabled = !scope.value || scope.value === 'instance';
+    if (repo.disabled) repo.value = '';
+    repo.placeholder = repo.disabled ? '' : scope.value === 'repo' ? 'owner/repo' : provider.value === 'gitlab' ? '数字 ID' : '名称';
+  };
+  const command = input('command', '', 'password', '粘贴完整的注册命令');
+  command.autocomplete = 'new-password';
+  const preview = stack();
+  let imported;
+  function defaults() {
+    const key = provider.value;
+    if (pi) {
+      const preset = Object.hasOwn(presets, key) ? presets[key] : null;
+      protocol.value = preset?.[2] || 'openai-completions';
+      url.value = preset?.[1] || '';
+    } else {
+      url.value = { github: 'https://github.com', gitlab: 'https://gitlab.com' }[key] || '';
+      ciOptions();
+    }
+    secret.value = command.value = '';
+    imported = null;
+    preview.replaceChildren();
+  }
+  if (!item) defaults();
+  else if (!pi) ciOptions(item);
+  provider.onchange = defaults;
+  function modelOptions() {
+    options(preferred, words(models.value).map(m => [m, m]), preferred.value || item?.default_model);
+  }
+  models.oninput = modelOptions;
+  modelOptions();
+  const parse = act('解析命令', () => {
+    const value = command.value;
+    command.value = '';
+    imported = null;
+    preview.replaceChildren();
+    secret.value = '';
+    imported = registration(value, provider.value);
+    url.value = imported.base_url;
+    auth.value = provider.value === 'gitlab' ? 'runner_token' : 'registration_token';
+    auth.onchange();
+    secret.value = imported.token;
+    scope.value = imported.repo ? (imported.repo.startsWith('enterprises/') ? 'enterprise' : imported.repo.includes('/') ? 'repo' : 'org') : '';
+    scope.onchange();
+    repo.value = imported.repo.replace(/^enterprises\//, '');
+    if (!name.value) name.value = imported.name || imported.repo || new URL(url.value).hostname;
+    preview.replaceChildren(note(`已提取凭据 · ${url.value} · ${repo.value || '实例范围'}`),
+      note(`运行器 ${imported.name || '绑定时填写'} · 标签 ${imported.labels || '绑定时填写'}`));
+    delete imported.token;
+  });
+  const importBox = el('details', 'st-import', el('summary', '', '从官方注册命令导入'), stack(
+    field('注册命令', command, '在本地解析地址、令牌、名称及标签。请核对目标后保存。'), row(parse), preview));
+  const save = act('保存', async () => {
+    const data = { name: name.value.trim(), provider: provider.value, base_url: url.value.trim() };
+    check(data.name && bytes(data.name) <= 128 && !/\p{Cc}/u.test(data.name), '请填写有效的名称。');
+    check(validBaseURL(data.base_url, pi) && bytes(data.base_url) <= (pi ? 1024 : 512),
+      pi ? '请填写 HTTPS 服务地址，本机回环地址也可使用 HTTP。' : '请填写 HTTPS 服务地址。');
+    const changed = item && (data.provider !== item.provider || data.base_url !== item.base_url || (pi ? item.protocol !== protocol.value : item.auth_type !== auth.value));
+    check(!changed || !item.has_secret || secret.value, '服务地址、协议或厂商变更后，请重新输入对应凭据。');
+    if (secret.value) {
+      check(bytes(secret.value) <= (pi ? 4096 : 8192) && /^[!-~]+$/.test(secret.value), '请检查凭据的长度和空白字符。');
+      data.secret = secret.value;
+    }
+    if (pi) {
+      const all = words(models.value);
+      check(all.length && all.length <= 32 && all.every(m => validateModel(m, protocol.value)), '请填写 1 至 32 个符合协议的模型 ID。');
+      data.protocol = protocol.value;
+      data.models = all;
+      data.default_model = preferred.value;
+      settings.read(data);
+    } else {
+      check(!command.value, '请先解析注册命令。');
+      check(auth.value && (data.secret || item?.has_secret), '请选择凭据类型并填写凭据。');
+      data.disabled = disabled.box.checked;
+      if (expires.value) {
+        check(expires.validity.valid, '请检查到期时间。');
+        data.expires_at = new Date(expires.value).toISOString();
+      } else delete data.expires_at;
+      if (data.provider === 'github') check(new URL(data.base_url).pathname === '/', 'GitHub 服务地址只填写站点根地址，仓库在授权目标中填写。');
+      data.auth_type = auth.value;
+      if (auth.value === 'runner_secret') {
+        data.uuid = uuid.value.trim();
+        check(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(data.uuid), '请填写有效的运行器 UUID。');
+        check(data.uuid === item?.uuid || data.secret, '更新 UUID 时请重新输入共享密钥。');
+      }
+      if (scope.value) {
+        data.scope = scope.value;
+        data.target = repo.value.trim();
+        validateTarget(data.scope, data.target);
+        if (scope.value === 'repo') data.repo = data.target;
+      }
+      if (imported) check(data.base_url === imported.base_url, '服务地址已变更，请重新导入匹配的命令。');
+    }
+    const result = await v.control('save', { ...(item && version(item)), data });
+    check(result.item?.id);
+    secret.value = '';
+    api.toast(`${noun}已保存`);
+    if (imported) return deploy(v, result.item, null, imported);
+    return home();
+  }, 'primary');
+  const remove = item && act('删除', async () => {
+    if (!confirm(`确认删除${noun}「${item.name}」？请核对已下发的设备及上游凭据。`)) return;
+    await v.control('delete', version(item));
+    api.toast(`已删除${noun}`);
+    return home();
+  }, 'st-danger');
+  page.replaceChildren(panel(bar(title(`${item ? '编辑' : '新建'}${noun}`), item && pill(`版本 ${item.revision}`)),
+    grid(field('厂商', provider), field('名称', name)), pi ? null : importBox,
+    grid(field('服务地址', url), pi ? field('接口协议', protocol) : field('凭据类型', auth)),
+    pi ? null : uuidField,
+    pi ? null : grid(field('授权范围', scope), field('授权目标', repo)),
+    pi ? null : stack(disabled.label, field('到期时间（本地时间）', expires, '留空表示不设置到期时间。')),
+    field(pi ? 'API Key' : '访问令牌或注册凭据', secret, item?.has_secret ? '已保存凭据。变更服务地址时请重新填写。' : ''),
+    pi ? grid(field('模型列表', models, '每行一个 ID，最多 32 个。'), field('默认模型', preferred)) : null,
+    pi ? settings.node : null,
+    pi && item ? discovery(v, item, models, modelOptions, settings.aliases) : null,
+    bar(row(act('取消', home), save), remove)));
+}
+
+function testProfile(v, item) {
+  const device = select('device', v.api.devices().filter(d => d.online).map(d => [d.device_id, deviceName(d)]));
+  const model = select('model', item.models.map(m => [m, modelName(item, m)]), item.default_model);
+  const result = note('');
+  model.onchange = device.onchange = () => { result.textContent = ''; };
+  const test = v.act('发起测试', async () => {
+    result.textContent = '';
+    check(device.value, '请选择在线设备。');
+    const { profiles } = await v.send('pi.profiles', {}, device.value);
+    const active = profiles?.find(p => p.id === item.id);
+    check(active?.revision === item.revision && active.models.includes(model.value), '请先向该设备下发当前版本和选中的模型。');
+    result.textContent = await testConnection(v, active, model.value, device.value);
+  }, 'primary');
+  v.page.replaceChildren(panel(describe(item, true), grid(field('在线设备', device), field('测试模型', model)),
+    note('由该设备直接请求模型服务，可能产生用量。'), result, row(v.act('返回', v.home), test)));
+}
+async function testConnection(v, profile, model, device) {
+  const result = await v.send('pi.test', { profile_id: profile.id, model }, device);
+  check(result.ok !== false, '模型测试未通过，请核对地址和凭据。');
+  const label = `${model} 连接成功${Number.isFinite(result.latency_ms) ? ` · ${result.latency_ms} 毫秒` : ''}`;
+  v.api.toast(label);
+  return label;
+}
+async function related(v, item) {
+  const { items } = await v.control('tasks', { id: item.id });
+  const devices = new Map(v.api.devices().map(d => [d.device_id, deviceName(d)]));
+  const rows = items.filter(task => task.ref === item.id && task.kind === (v.pi ? 'pi' : 'ci'));
+  v.page.replaceChildren(panel(bar(title(`${item.name} · 关联任务`), v.act('返回', v.home)),
+    note('显示最近任务中的下发与撤销记录。设备当前状态可在详情中查看。'),
+    rows.length ? stack(...rows.map(t => bar(stack(title(devices.get(t.device_id) || t.device_id),
+      note(`${t.action} · 版本 ${t.revision} · ${time(t.updated_at)}`)), stateBadge(t.state),
+      button('设备详情', () => v.api.open(t.kind, t.device_id))))) : note('暂无关联任务。')));
+}
+function singleRunner(source) {
+  return ['registration_token', 'runner_secret'].includes(source.auth_type);
+}
+function canProbe(source) {
+  return ['pat', 'app_token', 'api_token'].includes(source.auth_type);
+}
+async function probe(v, op, source, device, input) {
+  check(v.api.devices().some(d => d.device_id === device && d.online), '请先选择一台在线设备。');
+  const { item } = await v.control(op, { ...version(source), devices: [device], ...(input && { input }) });
+  check(item && item.ok !== false, '请核对来源授权和设备环境。');
+  return item;
+}
+function testSource(v, source) {
+  const device = select('device', v.api.devices().filter(d => d.online).map(d => [d.device_id, deviceName(d)]));
+  const result = note('');
+  device.onchange = () => { result.textContent = ''; };
+  const test = v.act('发起验证', async () => {
+    result.textContent = '';
+    await probe(v, 'test', source, device.value);
+    result.textContent = '来源连接成功';
+  }, 'primary');
+  v.page.replaceChildren(panel(describe(source, false), field('验证设备', device),
+    note('所选设备将使用此来源的凭据访问厂商服务。'), result, row(v.act('返回', v.home), test)));
+}
+function sameSource(binding, source) {
+  const target = binding.target || binding.repo;
+  return binding.provider === 'github' && (!binding.scope || binding.scope === 'repo') && source.provider === 'github' && ['pat', 'app_token'].includes(source.auth_type) &&
+    source.has_secret && !!binding.base_url && !!target &&
+    binding.base_url.replace(/\/$/, '') === source.base_url.replace(/\/$/, '') &&
+    (!source.scope || source.scope === (binding.scope || 'repo')) &&
+    (!(source.target || source.repo) || (source.target || source.repo) === target);
+}
+const ciWord = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+function validateTarget(scope, target) {
+  if (scope === 'instance') return check(!target, '实例范围请留空目标。');
+  if (scope === 'repo') return check(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/.test(target) &&
+    !/\/(?:\.|\.\.)$|\.git$/i.test(target), '请按 owner/repo 填写仓库。');
+  if (['project', 'group'].includes(scope)) return check(/^[1-9][0-9]{0,17}$/.test(target), '请填写项目或群组的数字 ID。');
+  check(ciWord.test(target), '请检查目标名称。');
+}
+async function deploy(v, item, external, imported) {
+  const { pi, local, page, act, home, api } = v;
+  const items = item ? [item] : (await v.list()).filter(x => !external || sameSource(external, x));
+  const noun = pi ? '模型配置' : '运行器来源';
+  const back = act('返回', home);
+  if (!items.length) {
+    page.replaceChildren(panel(empty(`请先创建${noun}`, external ? '接管前请核对厂商、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
+      row(back, button(`管理${noun}`, () => api.open(pi ? 'pi' : 'ci')))));
+    return;
+  }
+  page.dataset.editor = 'true';
+  const picker = devicePicker(api.devices(), local);
+  const source = select('source', items.map(s => [s.id, s.name]));
+  const selected = () => items.find(s => s.id === source.value);
+  const detail = stack(), modelList = row(), preferred = select('default_model', []);
+  const binding = !pi && bindingSettings(external);
+  let choices;
+  function populate() {
+    const s = selected();
+    detail.replaceChildren(describe(s, pi));
+    if (pi) {
+      choices = s.models.map(m => ({ ...toggle(modelName(s, m), true), m }));
+      modelList.replaceChildren(...choices.map(c => c.label));
+      updateDefault(s.default_model);
+    } else {
+      binding.populate(s);
+      if (singleRunner(s)) detail.append(note('此凭据仅限一台设备、一个并发。再次绑定前请轮换凭据。'));
+    }
+  }
+  const picked = () => choices.filter(c => c.box.checked).map(c => c.m);
+  function updateDefault(value) { options(preferred, picked().map(m => [m, m]), value); }
+  source.onchange = populate;
+  modelList.onchange = () => updateDefault(preferred.value);
+  populate();
+  const name = input('name', external?.name || imported?.name || '');
+  const labels = input('labels', external?.labels?.join(', ') || imported?.labels || '', 'text', 'macos, arm64');
+  const mode = select('mode', { isolated: '隔离环境', host: '本机环境' }, external ? 'host' : 'isolated');
+  const host = note('本机作业可以使用运行器账户的文件和工具链。请只绑定受信任的目标。');
+  mode.onchange = () => { host.hidden = mode.value !== 'host'; };
+  mode.onchange();
+  if (external) mode.disabled = name.disabled = labels.disabled = true;
+  const form = panel(bar(title(pi ? '下发模型' : external ? '接管外部运行器' : '添加运行器'), back),
+    field(noun, source), detail,
+    pi ? stack(title('下发模型'), modelList, field('默认模型', preferred)) : stack(
+      grid(field('运行器名称', name), field('执行环境', mode)), field('标签', labels), binding.node, host,
+      external ? note(`保留原注册与工作目录 · ${external.id}`) : note('绑定后将按来源授权接收作业，请核对公开或私有目标的访问范围。')),
+    picker.node);
+  function installInput() {
+    check(selected().has_secret, '请先在来源中设置凭据。');
+    const values = words(labels.value);
+    check(ciWord.test(name.value.trim()), '运行器名称可用字母、数字、下划线、点和短横线，最多 64 个字符。');
+    check(values.length <= 32 && values.every(l => ciWord.test(l)), '最多 32 个标签，每项最多 64 个字母、数字、下划线、点或短横线。');
+    return { name: name.value.trim(), mode: mode.value, labels: values, ...binding.read() };
+  }
+  const validation = note('');
+  if (!pi && !external) {
+    const results = stack();
+    const device = () => {
+      const devices = picker.selected();
+      check(devices.length === 1 && devices[0].online, '探测时请仅选择一台在线设备。');
+      return devices[0].device_id;
+    };
+    const read = act('读取授权目标', async () => {
+      results.replaceChildren();
+      const s = selected();
+      const data = await probe(v, 'targets', s, device());
+      const targets = arrayField(data, 'targets').filter(t => Object.hasOwn(scopes[s.provider], t.scope) &&
+        (!s.scope || s.scope === t.scope) && (!(s.repo || s.target) || (s.repo || s.target) === t.target));
+      const search = input('filter', '', 'search', '搜索仓库或项目');
+      const choices = el('div', 'st-pick');
+      search.oninput = () => {
+        const query = search.value.trim().toLowerCase();
+        choices.replaceChildren(...targets.filter(t => t.target.toLowerCase().includes(query)).map(t =>
+          act(`${scopes[s.provider][t.scope]} · ${t.target}`, () => {
+            binding.choose(t);
+            validation.textContent = '';
+            results.replaceChildren();
+          })));
+        if (!choices.childElementCount) choices.append(note('暂无匹配目标，可以手动填写。'));
+      };
+      search.oninput();
+      results.replaceChildren(field('搜索授权目标', search), choices);
+    });
+    read.hidden = !canProbe(selected());
+    const verify = act('验证配置', async () => {
+      validation.textContent = '';
+      const data = await probe(v, 'validate', selected(), device(), installInput());
+      check(data.mode === mode.value && data.account);
+      validation.textContent = `验证通过 · ${mode.selectedOptions[0].text} · 执行账户 ${data.account}`;
+    });
+    form.addEventListener('input', e => {
+      if (e.target.name !== 'filter') validation.textContent = '';
+      if (e.target === source || picker.node.contains(e.target)) results.replaceChildren();
+    });
+    source.addEventListener('change', () => { read.hidden = !canProbe(selected()); });
+    form.append(note('选择一台在线设备，可使用来源凭据探测授权目标或验证执行环境。'), row(read, verify), results, validation);
+  }
+  const preview = act('预览变更', () => {
+    const s = selected();
+    const devices = picker.selected();
+    check(devices.length && devices.length <= 256, '请选择 1 至 256 台设备。');
+    let input, summary;
+    if (pi) {
+      check(picked().includes(preferred.value), '请至少选择一个模型并指定默认模型。');
+      input = { models: picked(), default_model: preferred.value };
+      summary = stack(note(`下发 ${input.models.join('、')}`), title(`默认模型 · ${input.default_model}`));
+    } else {
+      check(s.has_secret, '请先在来源中设置凭据。');
+      if (external) {
+        check(local && devices.length === 1 && external.id && sameSource(external, s), '请核对原实例、目标和来源。');
+        input = { id: external.id, mode: 'host', preserve_registration: true };
+      } else {
+        check(!singleRunner(s) || devices.length === 1, '此凭据仅支持一台设备。');
+        input = installInput();
+      }
+      const settings = external || input;
+      const values = settings.labels || [];
+      summary = stack(title(`${name.value} · ${mode.selectedOptions[0].text}`),
+        note(`${scopes[s.provider][settings.scope || 'repo']} · ${settings.target || settings.repo || s.base_url}`),
+        note(`标签 · ${values.join('、') || '默认'}`), external ? note(`保留注册 · ${external.id}`) :
+          note(`并发 ${settings.concurrency} · 开机启动${settings.autostart ? '开启' : '关闭'} · 忙碌防休眠${settings.keep_awake ? '开启' : '关闭'}`),
+        validation.textContent ? note(validation.textContent) : null,
+        input.mode === 'host' ? note('作业将使用本机账户权限。') : null);
+    }
+    const request_id = requestID();
+    const submit = act(external ? '确认接管' : pi ? '确认下发' : '确认绑定', async () => {
+      await v.control('deploy', { ...version(s), request_id, ...(external && { takeover: true }), devices: devices.map(d => d.device_id), input });
+      submit.disabled = true;
+      api.toast('已提交，请查看各设备的任务状态。');
+      api.open('tasks');
+    }, 'primary');
+    page.replaceChildren(panel(title(`确认变更 · ${devices.length} 台设备`), title(`${s.name} · 版本 ${s.revision}`),
+      note(`${s.base_url} ${s.repo || ''}`), summary, ...devices.map(d => bar(note(`${deviceName(d)} · ${d.device_id}`),
+        pill(d.online ? '在线' : '等待上线'))), row(act('返回修改', () => page.replaceChildren(form)), submit)));
+  }, 'primary');
+  form.append(row(preview));
+  page.replaceChildren(form);
+}
+
+function message(role, text) {
+  const user = role === 'user';
+  return el('article', `st-message ${user ? 'st-user' : ''}`,
+    bar(title(user ? '你' : 'Pi'), copyButton(text)), user ? el('div', 'st-plain', text) : markdown(text));
+}
+function sessionID(s) { return s.session_id || s.id; }
+function arrayField(result, key) {
+  const value = Array.isArray(result) ? result : result[key];
+  if (value === null) return [];
+  check(Array.isArray(value));
+  return value;
+}
+async function conversations(v) {
+  const { api, page, send, act, run } = v;
+  const profiles = arrayField(await send('pi.profiles'), 'profiles');
+  let sessions, hasMore, index = 0;
+  const pageSize = 12;
+  const profile = select('profile', profiles.map(p => [p.id, p.name]));
+  const model = select('model', []);
+  const active = () => profiles.find(p => p.id === profile.value);
+  const sessionList = stack();
+  const search = input('search', '', 'search', '搜索对话');
+  search.setAttribute('aria-label', '搜索对话');
+  const history = el('div', 'st-history');
+  const thread = el('div', 'st-thread');
+  const caption = title('新对话');
+  const text = input('text', '', 'textarea', '输入消息，Enter 发送，Shift + Enter 换行');
+  text.setAttribute('aria-label', '消息');
+  const submit = button('发送', () => generate(text.value), 'primary');
+  const regenerate = button('重新生成', () => generate(last, true));
+  regenerate.title = '重新生成最后一次回复';
+  const earlier = act('加载更早消息', () => loadHistory(current, before), 'quiet');
+  const unavailable = note('该会话的配置或模型当前不可用。选择已下发的模型即可新建对话。');
+  const info = note('');
+  let current, parent, before, last;
+  async function fetchList(next) {
+    const query = search.value.trim();
+    check(bytes(query) <= 240, '搜索内容最多 240 字节。');
+    const offset = next * pageSize;
+    const result = await send('pi.sessions', { query, offset, limit: pageSize });
+    sessions = arrayField(result, 'sessions');
+    index = next;
+    hasMore = result.has_more ?? (result.total != null ? offset + sessions.length < result.total : sessions.length === pageSize);
+    showList();
+  }
+  function showList() {
+    const results = sessions;
+    sessionList.replaceChildren(...results.map(s => {
+      const b = act('', () => loadHistory(s), 'st-session');
+      b.append(el('strong', '', s.title || '未命名对话'), el('small', '', `${s.model || ''} · ${time(s.updated_at)}`));
+      if (current && sessionID(s) === sessionID(current)) b.setAttribute('aria-current', 'true');
+      return b;
+    }));
+    if (!results.length) sessionList.append(note(search.value ? '未找到匹配的对话。' : '设备上暂无对话。'));
+    if (index || hasMore) {
+      const prev = act('上一页', () => fetchList(index - 1), 'quiet');
+      const next = act('下一页', () => fetchList(index + 1), 'quiet');
+      prev.disabled = index === 0;
+      next.disabled = !hasMore;
+      sessionList.append(bar(prev, note(`第 ${index + 1} 页`), next));
+    }
+  }
+  search.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) run(() => fetchList(0));
+  };
+  const find = act('搜索', () => fetchList(0));
+  const rename = act('重命名', async () => {
+    const value = prompt('对话名称', current.title)?.trim();
+    if (value == null || value === current.title) return;
+    check(value && bytes(value) <= 240 && !/[\x00-\x1f]/.test(value), '对话名称应为 1 到 240 字节。');
+    await send('pi.rename', { session_id: sessionID(current), title: value });
+    caption.textContent = current.title = value;
+    showList();
+  }, 'quiet');
+  const remove = act('删除对话', async () => {
+    if (!confirm(`确认从设备删除「${current.title}」及其全部消息？`)) return;
+    await send('pi.delete', { session_id: sessionID(current) });
+    sessions = sessions.filter(s => sessionID(s) !== sessionID(current));
+    start();
+  }, 'quiet st-danger');
+  const test = act('测试连接', () => testConnection(v, active(), model.value));
+  const runtime = stack();
+  const inspect = act('检查运行环境', async () => {
+    runtime.replaceChildren();
+    const data = await send('pi.runtime');
+    check(typeof data.ok === 'boolean');
+    runtime.replaceChildren(row(pill(data.ok ? '环境就绪' : '需要更新环境', data.ok ? 'st-good' : ''),
+      note(`Node.js ${data.node_version || '未检测到'} · 最低版本 ${data.minimum_node} · Pi 组件${data.bundle ? '已安装' : '缺失'}`)));
+    if (!data.ok) {
+      const link = el('a', '', '下载 Node.js');
+      link.href = 'https://nodejs.org/en/download';
+      link.target = '_blank';
+      link.rel = 'noreferrer noopener';
+      runtime.append(data.bundle ? link : note('请先更新设备客户端。'));
+    }
+  });
+  const revoke = act('撤销配置', async () => {
+    const item = (await v.list()).find(p => p.id === active().id);
+    check(item, '该配置已从中心移除，请核对撤销任务。');
+    return revokeProfile(v, item);
+  }, 'st-danger');
+  function setModels(value) {
+    const p = active();
+    options(model, (p?.models || []).map(m => [m, modelName(p, m)]), value || p?.default_model);
+    if (value && model.value !== value) model.selectedIndex = -1;
+  }
+  function update() {
+    rename.hidden = remove.hidden = !current;
+    earlier.hidden = !before;
+    const ready = !!active() && !!model.value && (!current || (current.model === model.value && current.profile_id === profile.value));
+    unavailable.hidden = ready || !current;
+    text.disabled = submit.disabled = test.disabled = !ready;
+    revoke.disabled = !active();
+    regenerate.hidden = !current || !ready || !last;
+    caption.textContent = current ? current.title || '未命名对话' : '新对话';
+    info.textContent = active() ? `${active().base_url || ''} · 版本 ${active().revision}` : '';
+    showList();
+  }
+  function start(origin = null) {
+    history.querySelector('details')?.remove();
+    parent = origin;
+    current = before = last = null;
+    text.value = '';
+    if (!active() && profiles.length) profile.selectedIndex = 0;
+    if (!model.value || !active()?.models.includes(model.value)) setModels();
+    thread.replaceChildren(parent ? empty('关联新对话', `关联「${parent.title}」，只向新模型发送新消息。`) : profiles.length ? empty('开始对话', '由设备直接请求模型服务，历史记录保存在设备上。') :
+      empty('先下发模型配置', '在模型中心创建配置，或选择现有配置下发到本设备。'));
+    update();
+  }
+  function change(event) {
+    if (event.target === profile) setModels();
+    const origin = current || parent;
+    if (origin && origin.model === model.value && origin.profile_id === profile.value) return run(() => loadHistory(origin));
+    start(origin);
+  }
+  profile.onchange = model.onchange = change;
+  async function loadHistory(s, cursor) {
+    const input = { session_id: sessionID(s), limit: 32 };
+    if (cursor) input.before = cursor;
+    const data = await send('pi.history', input);
+    const messages = arrayField(data, 'messages');
+    const rows = messages.map(m => { check(typeof m.text === 'string'); return message(m.role, m.text); });
+    const oldHeight = history.scrollHeight;
+    if (!cursor) {
+      history.querySelector('details')?.remove();
+      current = s;
+      parent = null;
+      profile.value = s.profile_id;
+      setModels(s.model);
+      text.value = '';
+      last = messages.findLast(m => m.role === 'user')?.text;
+      thread.replaceChildren(...rows);
+    } else thread.prepend(...rows);
+    before = data.next_before;
+    update();
+    history.scrollTop = cursor ? history.scrollTop + history.scrollHeight - oldHeight : history.scrollHeight;
+  }
+  function generate(value, retry = false) {
+    run(async () => {
+      check(value?.trim() && bytes(value) <= 16384 && !value.includes('\0'), '请输入消息，最多 16384 字节。');
+      check(!submit.disabled, '请先选择有效的配置和模型。');
+      const input = { profile_id: profile.value, model: model.value, text: value };
+      if (retry) Object.assign(input, { regenerate: true, text: '' });
+      if (current || parent) input.session_id = sessionID(current || parent);
+      if (!current) thread.replaceChildren();
+      history.querySelector('details')?.remove();
+      const draft = text.value;
+      text.disabled = submit.disabled = true;
+      const partial = el('div', 'st-plain', '正在等待设备回复…');
+      const response = el('article', 'st-message', title('Pi'), partial);
+      const question = !retry && message('user', value);
+      if (question) thread.append(question);
+      thread.append(response);
+      history.scrollTop = history.scrollHeight;
+      text.value = '';
+      let output = '', result;
+      try {
+        result = await v.chat(input, chunk => {
+          const follow = history.scrollHeight - history.clientHeight - history.scrollTop < 80;
+          if (!output) partial.replaceChildren();
+          partial.append(chunk);
+          output += chunk;
+          if (follow) history.scrollTop = history.scrollHeight;
+        });
+        const id = result.session_id || result.session?.id;
+        check(id && (!input.session_id || id === input.session_id || result.session?.parent_id === input.session_id), '请刷新会话查看设备保存的回复。');
+        const answer = result.text || result.reply || output;
+        check(typeof answer === 'string' && answer);
+        if (retry && response.previousElementSibling?.matches('.st-message:not(.st-user)')) response.previousElementSibling.remove();
+        if (current && sessionID(current) !== id) {
+          thread.replaceChildren(message('user', value), response);
+          before = null;
+        }
+        parent = null;
+        last = value;
+        if (retry) text.value = draft;
+        response.replaceWith(message('assistant', answer));
+        history.scrollTop = history.scrollHeight;
+        current = result.session || { id, profile_id: input.profile_id, model: input.model, updated_at: Date.now(),
+          title: result.session?.title || current?.title || value.slice(0, 60) };
+        const refresh = index > 0 || search.value;
+        hasMore ||= sessions.length >= pageSize && !sessions.some(s => sessionID(s) === id);
+        sessions = [current, ...sessions.filter(s => sessionID(s) !== id)].slice(0, pageSize);
+        index = 0;
+        search.value = '';
+        if (refresh) await fetchList(0).catch(v.report);
+      } catch (error) {
+        if (question) question.remove();
+        response.remove();
+        text.value = retry ? draft : value;
+        if (output) {
+          const interrupted = el('details', 'st-import', el('summary', '', '查看中断前的回复'), el('div', 'st-plain', output));
+          history.querySelector('details')?.remove();
+          history.append(interrupted);
+        }
+        throw error;
+      } finally { update(); }
+    }, 'Pi 正在生成回复…');
+  }
+  text.onkeydown = event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      generate(text.value);
+    }
+  };
+  history.append(earlier, thread);
+  await fetchList(0);
+  const sidebar = panel(act('新建对话', start, 'primary'), el('div', 'st-search', search, find), sessionList);
+  const body = panel(grid(field('配置', profile), field('模型', model)),
+    bar(info, row(inspect, test, revoke, act('下发配置', () => deploy(v)))), runtime,
+    bar(caption, row(rename, remove)), unavailable, history,
+    el('div', 'st-compose', text, row(regenerate, submit)));
+  page.replaceChildren(el('div', 'st-chat', sidebar, body));
+  start();
+}
+
+const credentials = {
+  github: { pat: '个人访问令牌', registration_token: '注册令牌', app_token: 'GitHub App 令牌' },
+  gitlab: { runner_token: '运行器认证令牌', api_token: 'API 令牌' },
+  gitea: { registration_token: '注册令牌', api_token: 'API 令牌' },
+  forgejo: { registration_token: '注册令牌', runner_secret: '预生成 UUID 与共享密钥' },
+};
+const scopes = {
+  github: { repo: '仓库', org: '组织', enterprise: '企业' },
+  gitlab: { project: '项目', group: '群组', instance: '实例' },
+  gitea: { repo: '仓库', org: '组织', instance: '实例' },
+  forgejo: { repo: '仓库', user: '用户', org: '组织', instance: '实例' },
+};
+function bindingSettings(external) {
+  const scope = select('scope', []);
+  const target = input('target');
+  const count = input('concurrency', external?.concurrency || 1, 'number');
+  count.min = '1'; count.max = '8';
+  const auto = toggle('开机启动', external?.autostart ?? true);
+  const awake = toggle('忙碌时防休眠', external?.keep_awake ?? true);
+  const node = stack(grid(field('绑定类型', scope), field('目标', target)),
+    grid(field('并发数量', count), row(auto.label, awake.label)));
+  function change() {
+    target.disabled = scope.disabled || scope.value === 'instance';
+    if (scope.value === 'instance') target.value = '';
+    target.placeholder = { repo: 'owner/repo', org: '组织名', project: '项目 ID', group: '群组 ID', user: '用户名', enterprise: '企业名' }[scope.value] || '当前实例';
+  }
+  scope.onchange = change;
+  if (external) scope.disabled = count.disabled = auto.box.disabled = awake.box.disabled = true;
+  function populate(s) {
+    scope.disabled = !!(external || s.scope || s.repo);
+    count.disabled = !!external || singleRunner(s);
+    if (!external && count.disabled) count.value = '1';
+    target.value = external?.target || external?.repo || s.target || s.repo || '';
+    const type = external?.scope || s.scope || (s.repo ? 'repo' : '');
+    options(scope, Object.entries(scopes[s.provider]), type);
+    change();
+  }
+  function read() {
+    const value = target.value.trim();
+    validateTarget(scope.value, value);
+    check(count.validity.valid && +count.value > 0, '并发数量应为 1 至 8 的整数。');
+    return { scope: scope.value, target: value, concurrency: +count.value, autostart: auto.box.checked, keep_awake: awake.box.checked };
+  }
+  function choose(t) {
+    validateTarget(t.scope, t.target);
+    scope.value = t.scope;
+    target.value = t.target;
+    change();
+  }
+  return { node, populate, read, choose };
+}
+const states = new Map(Object.entries({
+  starting: '启动中', busy: '忙碌', running: '运行中', active: '运行中', online: '在线', idle: '空闲', offline: '离线', paused: '已暂停',
+  draining: '排空中', stopped: '已停止', registered: '已注册', installed: '已安装', failed: '失败', error: '异常',
+  succeeded: '已完成', success: '成功', completed: '已完成', cancelled: '已取消', queued: '排队中', external: '外部运行器',
+}));
+function stateBadge(state) {
+  return pill(states.get(state) || '待确认', ['idle', 'online', 'success', 'succeeded'].includes(state) ? 'st-good' : '');
+}
+function jobRow(job) {
+  const link = job.log_url || job.url;
+  let logs;
+  if (link && validURL(link, false)) {
+    logs = el('a', '', '厂商日志');
+    logs.href = link;
+    logs.rel = 'noreferrer noopener';
+    logs.target = '_blank';
+  }
+  return stack(bar(title(job.name || job.id), stateBadge(job.status || job.state)),
+    note([job.source_name || vendorName(job.provider) || job.source_id, job.target || job.repo, job.runner_name || job.runner_id].filter(Boolean).join(' · ')),
+    row(note(time(job.started_at || job.created_at)), job.duration_ms != null ? note(`${job.duration_ms / 1000} 秒`) : null, logs));
+}
+async function runners(v) {
+  const { act, send, api, page, home } = v;
+  const data = await send('ci.list');
+  const managed = data.runners || data.bindings || [];
+  const external = stack(), jobs = stack();
+  function showExternal(list) {
+    external.replaceChildren(...list.map(r => card(r, true)));
+    if (!list.length) external.append(note('暂无已发现的外部实例。'));
+  }
+  function showJobs(list) {
+    jobs.replaceChildren(...list.map(jobRow));
+    if (!list.length) jobs.append(note('设备暂无作业记录。'));
+  }
+  function card(r, isExternal) {
+    const busy = ['busy', 'draining'].includes(r.status) || r.busy;
+    const actions = row();
+    if (isExternal) {
+      const takeover = act('接管', () => deploy(v, null, r), 'primary');
+      takeover.disabled = !!busy;
+      actions.append(takeover);
+    } else {
+      function action(key, label) {
+        const b = act(label, async () => {
+          const impact = key === 'unbind' ? '将解除设备与来源的绑定。' : key === 'remove' ? '将移除本设备上的运行器。' : '';
+          if (!confirm(`确认${label}「${r.name}」？${impact}`)) return;
+          await send(`ci.${key}`, { id: r.id });
+          api.toast(`已提交${label}操作`);
+          return home();
+        }, ['unbind', 'remove'].includes(key) ? 'st-danger' : '');
+        b.disabled = !!busy && key !== 'drain';
+        actions.append(b);
+      }
+      if (['paused', 'failed', 'stopped'].includes(r.status)) action('resume', '恢复');
+      else action('pause', '暂停');
+      if (r.status !== 'draining') action('drain', '排空');
+      action('restart', '重启');
+      action('repair', '修复');
+      if (!r.adopted) action('upgrade', '升级');
+      action('unbind', '解绑');
+      action('remove', '移除');
+    }
+    const target = r.target || r.repo || r.source?.repo;
+    return panel(bar(title(r.name || r.id), stateBadge(r.status)),
+      note([vendorName(r.provider), r.base_url, scopes[r.provider]?.[r.scope], target, r.source?.name || r.source_id].filter(Boolean).join(' · ')),
+      note([r.mode === 'isolated' ? '隔离环境' : '本机环境', r.account, r.adopted && '已接管', r.concurrency && `并发 ${r.concurrency}`,
+        r.autostart && '开机启动', r.keep_awake && '忙碌时防休眠'].filter(Boolean).join(' · ')),
+      r.labels?.length ? row(...r.labels.map(l => pill(l))) : null,
+      busy ? note('请等待当前作业完成后再变更实例。') : null, actions);
+  }
+  const scan = act('发现运行器', async () => showExternal((await send('ci.discover')).external || []));
+  const refreshJobs = act('读取作业', async () => showJobs((await send('ci.jobs')).jobs || []));
+  showExternal(data.external || []);
+  showJobs(data.jobs || []);
+  page.replaceChildren(bar(title(`托管实例 · ${managed.length}`), act('添加运行器', () => deploy(v), 'primary')),
+    managed.length ? el('div', 'st-cards', ...managed.map(r => card(r, r.managed === false))) :
+      panel(empty('此设备还没有运行器', '选择已保存的来源添加实例，或发现设备上已有的运行器。')),
+    panel(bar(title('外部运行器'), scan), external), panel(bar(title('作业记录'), refreshJobs), jobs));
+}
+
+function piSettings(item, models, protocol) {
+  const aliases = input('model_names', Object.entries(item?.model_names || {}).map(([id, label]) => `${id}=${label}`).join('\n'),
+    'textarea', '模型 ID=显示名称');
+  const limits = {
+    temperature: ['温度', 2], max_tokens: ['最大输出 Token', 32768], context_window: ['上下文长度', 2097152],
+    timeout_seconds: ['超时秒数', 75], concurrency: ['并发限制', 8],
+  };
+  const controls = Object.entries(limits).map(([key, [label, max]]) => {
+    const node = input(key, item?.[key] ?? '', 'number', `最高 ${max}`);
+    node.min = '0'; node.max = String(max);
+    if (key === 'temperature') node.step = 'any';
+    return { key, label, node };
+  });
+  const reasoning = select('reasoning', { '': '服务默认', off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '最高' }, item?.reasoning);
+  const stream = select('stream', { '': '服务默认', true: '开启', false: '关闭' }, String(item?.stream));
+  const node = el('details', 'st-import', el('summary', '', '显示名称、推理参数与请求策略'), stack(
+    field('显示名称', aliases, '每行填写一组模型 ID 和显示名称，用等号分隔。'),
+    grid(...controls.map(c => field(c.label, c.node)), field('推理强度', reasoning), field('流式输出', stream))));
+  function read(data) {
+    const names = [];
+    for (const line of aliases.value.split('\n').filter(s => s.trim())) {
+      const i = line.indexOf('='), id = line.slice(0, i).trim(), label = line.slice(i + 1).trim();
+      check(i > 0 && words(models.value).includes(id) && label && bytes(label) <= 240, '请核对模型 ID 和对应的显示名称。');
+      names.push([id, label]);
+    }
+    if (names.length) data.model_names = Object.fromEntries(names);
+    for (const { key, label, node } of controls) {
+      check(node.validity.valid && !(key === 'temperature' && +node.value > 1 && protocol.value === 'anthropic-messages'), `请核对${label}的取值范围。`);
+      if (node.value) data[key] = +node.value;
+    }
+    check(!data.context_window || data.context_window > (data.max_tokens || 2048) + 128, '上下文长度需比最大输出多 128 个 Token 以上。');
+    if (reasoning.value) data.reasoning = reasoning.value;
+    if (stream.value) data.stream = stream.value === 'true';
+  }
+  return { node, read, aliases };
+}
+
+function revokeProfile(v, item) {
+  v.page.dataset.editor = 'true';
+  const picker = devicePicker(v.api.devices(), v.local);
+  let request_id = requestID();
+  picker.node.addEventListener('change', () => { request_id = requestID(); });
+  const submit = v.act('确认撤销', async () => {
+    const devices = picker.selected();
+    check(devices.length && devices.length <= 256, '请选择 1 至 256 台设备。');
+    if (!confirm(`从 ${devices.map(deviceName).join('、')} 撤销「${item.name}」？`)) return;
+    await v.control('revoke', { ...version(item), request_id, devices: devices.map(d => d.device_id) });
+    v.api.open('tasks');
+  }, 'st-danger');
+  v.page.replaceChildren(panel(title('撤销设备授权'), describe(item, true), picker.node,
+    note('离线设备上线后执行撤销。如需彻底终止访问，请同时在供应商处轮换或吊销密钥。'), row(v.act('返回', v.home), submit)));
+}
+function discovery(v, item, models, update, aliases) {
+  const device = select('device', v.api.devices().filter(d => d.online).map(d => [d.device_id, deviceName(d)]));
+  const results = stack();
+  const discover = v.act('获取模型', async () => {
+    check(device.value, '请选择在线设备。');
+    const result = await v.send('pi.discover', { profile_id: item.id }, device.value);
+    const found = arrayField(result, 'models').filter(m => validateModel(m, item.protocol));
+    const choices = found.map(m => ({ m, ...toggle(modelName(result, m), words(models.value).includes(m)) }));
+    const add = v.act('添加所选模型', () => {
+      const all = [...new Set([...words(models.value), ...choices.filter(c => c.box.checked).map(c => c.m)])];
+      check(all.length <= 32, '每个配置最多 32 个模型。');
+      const named = new Set(aliases.value.split('\n').map(line => line.split('=')[0].trim()));
+      const extra = choices.filter(c => c.box.checked && !named.has(c.m) && Object.hasOwn(result.model_names || {}, c.m))
+        .map(c => `${c.m}=${result.model_names[c.m]}`);
+      aliases.value = [aliases.value, ...extra].filter(Boolean).join('\n');
+      models.value = all.join('\n');
+      update();
+      results.replaceChildren();
+    });
+    results.replaceChildren();
+    if (result.truncated) results.append(note('仅显示部分模型，其他模型可以手动添加。'));
+    results.append(found.length ? stack(el('div', 'st-pick', ...choices.map(c => c.label)), row(add)) : note('此设备未返回可用模型。'));
+  });
+  return el('details', 'st-import', el('summary', '', '从已下发的配置获取模型'), stack(field('在线设备', device), row(discover), results));
+}
+
+window.xmeshStudio.mount('pi', mount);
+window.xmeshStudio.mount('ci', mount);

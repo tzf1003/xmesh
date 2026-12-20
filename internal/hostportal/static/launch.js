@@ -33,7 +33,7 @@ function portable(origin, target, version, sha, extra, saas) {
   return `(set -e; d=$(mktemp -d); trap 'rm -f "$d/${program}"; rmdir "$d"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 300 '${url}' -o "$d/${program}"; (cd "$d" && echo '${sha}  ${program}' | ${hash} -c -); chmod 700 "$d/${program}"; "$d/${program}" connect --server '${origin}'${extra})`;
 }
 
-const saasVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-saas\.(?:0|[1-9]\d*)$/;
+export const saasVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-saas\.(?:0|[1-9]\d*)$/;
 const classicVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export function setupLaunch({ approve, refresh }) {
@@ -142,7 +142,7 @@ export function setupLaunch({ approve, refresh }) {
   $('launch').addEventListener('click', () => open('connect'));
   $('connector-open').addEventListener('click', () => open('connector'));
   $('agent-migrate').addEventListener('click', () => {
-    $('agent').close();
+    $('agent').querySelector('.close').click();
     open('migrate');
   });
   target.addEventListener('change', () => { autoSelect = false; $('forget').checked = false; render(); });

@@ -74,7 +74,7 @@ async function fixture(t, responses = {}) {
       if (request.method() !== (post ? 'POST' : 'GET') || (post &&
         (headers.origin !== origin || headers['content-type'] !== 'application/json'))) faults.push(`bad headers for ${name}`);
       const response = routes[name];
-      if (post && !['signup', 'login', 'revoke', 'connect/approve', 'agent', 'agent/result'].includes(name) && request.postData() !== '{}') faults.push(`bad payload for ${name}`);
+      if (post && !['signup', 'login', 'revoke', 'connect/approve', 'agent', 'agent/result', 'control'].includes(name) && request.postData() !== '{}') faults.push(`bad payload for ${name}`);
       if (response === 'offline') return route.abort('failed');
       if (typeof response === 'function') return response(route, request.postDataJSON());
       if (response) return route.fulfill(response);
@@ -894,9 +894,9 @@ test('optional SaaS release rejects malformed metadata, keeps manual commands an
     { json: { ...release, sha256: { 'linux-arm64': 'A'.repeat(64), 'darwin-arm64': 'f'.repeat(63), 'other': 'b'.repeat(64) } } },
   ]) {
     routes.saas = manifest;
-    const response = page.waitForResponse('**/saas/manifest.json');
+    const finished = page.waitForResponse('**/saas/manifest.json');
     await page.click('#launch');
-    await (await response).finished();
+    await finished;
     await page.click('#copy-command');
     assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct`);
     await expect(page.locator('#saas-portable option')).toHaveCount(0);
@@ -1323,4 +1323,203 @@ test('approval follows local consent until a new device is online', async t => {
   await page.clock.fastForward(2600);
   await expect(page.locator('#connect')).toBeHidden();
   await expect(page.locator('#devices .online')).toHaveCount(1);
+});
+
+async function managedV2(t) {
+  const fixture = await managed(t);
+  const { page, status, routes } = fixture;
+  Object.assign(status, { capabilities: ['config.v2', 'connector.v2', 'ci.v2', 'pi.v2'], platform: 'linux', arch: 'amd64',
+    workspace: '/srv/workspace', tools: ['sys.info', 'fs.read', 'fs.download'], connector: { state: 'disabled', enabled: false } });
+  const commands = [];
+  routes.control = async (route, body) => {
+    commands.push(body);
+    const response = fixture.control?.(body);
+    return route.fulfill(response || { json: { items: [] } });
+  };
+  await page.setViewportSize({ width: 1440, height: 980 });
+  const open = async () => {
+    await page.locator('#devices .manage').nth(1).click();
+    await expect(page.locator('#agent-tabs')).toBeVisible();
+  };
+  return Object.assign(fixture, { commands, open });
+}
+
+test('control v2 metadata saves independently of config, respects conflicts and distinguishes missing heartbeats', async t => {
+  const fx = await managedV2(t);
+  const { page, status, commands, routes } = fx;
+  const report = { version: status.version, connector_state: 'ready', protocol: 'xmesh-agent-v2', reported_at: build.last_seen };
+  routes.overview.json.devices = [studio, { ...build, report }, { ...laptop, report: { ...report, connector_state: 'disabled' } }];
+  await page.click('#refresh');
+  const reports = page.locator('#devices .device-report');
+  await expect(reports.first()).toHaveText('在线 · 尚未上报');
+  await expect(reports.nth(1)).toContainText('xmesh-agent-v2 · 连接器已就绪');
+  await expect(reports.last().locator('time')).toHaveAttribute('datetime', report.reported_at);
+  await capture(page, 'control-overview');
+  await fx.open();
+  await page.fill('#agent-directory', 'draft');
+  await page.click('#tab-profile');
+  const data = { name: '上海构建机', alias: 'builder', group: '研发', tags: ['linux', '构建'], notes: '工作区每日同步' };
+  for (const [key, value] of Object.entries(data)) await page.fill(`#profile-form [name=${key}]`, Array.isArray(value) ? 'linux, 构建，linux' : value);
+  fx.control = body => ({ json: { item: { ...body.data, revision: body.revision + 1 } } });
+  await page.click('#profile-form button');
+  await expect(page.locator('#profile-revision')).toHaveText('资料版本 1');
+  assert.deepEqual(commands, [{ op: 'metadata', id: build.device_id, revision: 0, data }]);
+  await expect(page.locator('#agent-name')).toHaveText(data.name);
+  await expect(page.locator('#devices h3').nth(1)).toHaveText(data.name);
+  await capture(page, 'control-profile');
+  await page.fill('#profile-form textarea', '并发修改');
+  await page.click('#agent-refresh');
+  await expect(page.locator('#profile-form button')).toBeEnabled();
+  fx.control = () => ({ status: 409, json: { error: 'revision_conflict' } });
+  await page.click('#profile-form button');
+  await expect(page.locator('#agent-error')).toContainText('资料已更新');
+  assert.equal(commands.at(-1).revision, 1);
+  await expect(page.locator('#profile-form textarea')).toHaveValue('并发修改');
+  await expect(page.locator('#agent-directory')).toHaveValue('draft');
+  await checkWidths(page);
+  await page.click('#agent .close');
+  routes.overview.json.devices[1].metadata = { ...data, revision: 8 };
+  await page.click('#refresh');
+  await fx.open();
+  await page.click('#tab-profile');
+  await expect(page.locator('#profile-revision')).toHaveText('资料版本 8');
+  await expect(page.locator('#profile-form [name=tags]')).toHaveValue('linux，构建');
+  fx.control = () => anonymous;
+  await page.click('#profile-form button');
+  await expect(page.locator('#console')).toBeHidden();
+  await expect(page.locator('#profile-form textarea')).toHaveValue('');
+  await expect(page.locator('#profile-id')).toBeEmpty();
+});
+
+test('control v2 signed update verifies restart and target, exports only diagnostic fields and scopes audit', async t => {
+  const fx = await managedV2(t);
+  const { page, status, responses, requests } = fx;
+  status.connector = { state: 'ready', path: 'udp', quic_rtt_ms: 13, url: 'http://127.0.0.1:6333/mcp', authorization_url: 'private', error: 'private' };
+  await fx.open();
+  await page.click('#tab-maintenance');
+  await expect(page.locator('#active-tools')).toContainText('fs.read');
+  const download = page.waitForEvent('download');
+  await page.click('#diagnostic-export');
+  const report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  assert.deepEqual(report, { version: status.version, platform: 'linux', arch: 'amd64', revision: 7, access: 'readonly', retention_days: 30,
+    tool_count: 3, connector: { state: 'ready', path: 'udp', quic_rtt_ms: 13 } });
+  const release = { current: status.version, latest: 'v0.1.0-saas.10', restarting: false, verified: true };
+  for (const invalid of [{ verified: false }, { current: 'v0.1.0-saas.2' }, { latest: 'v0.1.0-saas.0' }, { latest: 'v1.0.0' }]) {
+    responses['update.check'] = { json: { result: { ...release, ...invalid } } };
+    await page.click('#update-check');
+    await expect(page.locator('#agent-error')).toContainText('签名');
+    await expect(page.locator('#update-apply')).toBeDisabled();
+  }
+  responses['update.check'] = { json: { result: release } };
+  await page.click('#update-check');
+  await expect(page.locator('#update-apply')).toBeEnabled();
+  assert.deepEqual(requests.at(-1), statusInput('update.check'));
+  await capture(page, 'control-update');
+  status.runners = [{ repo: 'team/demo', name: 'worker', status: 'busy' }];
+  await page.click('#agent-refresh');
+  await expect(page.locator('#update-note')).toContainText('CI');
+  await expect(page.locator('#update-apply')).toBeDisabled();
+  await expect(page.locator('#service-relaunch')).toBeDisabled();
+  status.runners = [];
+  await page.click('#agent-refresh');
+  responses['update.apply'] = route => {
+    status.started_at = '2026-02-01T00:00:00Z';
+    status.version = release.latest;
+    return route.fulfill({ json: { result: { ...release, restarting: true } } });
+  };
+  await page.click('#update-apply');
+  await expect(page.locator('#confirm-text')).toContainText(release.latest);
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-feedback')).toContainText(`已确认版本 ${release.latest}`);
+  await expect(page.locator('#update-current')).toHaveText(release.latest);
+  assert.deepEqual(requests.slice(-2), [statusInput('update.apply'), statusInput('status')]);
+  fx.control = () => ({ json: { items: [build, studio].map((d, i) => ({ id: `event-${i}`, device_id: d.device_id,
+    action: 'update.apply', state: 'complete', updated_at: d.last_seen })) } });
+  await page.click('#device-audit');
+  await expect(page.locator('.event-row')).toHaveCount(1);
+  await expect(page.locator('.event-row')).toContainText('已完成');
+  await expect(page.locator('.event-row')).toContainText(build.name);
+  await checkWidths(page);
+});
+
+test('control v2 full config preview, staged reboot, rollback and kernel reload use distinct receipts', async t => {
+  const { page, open, status, requests, responses } = await managedV2(t);
+  status.readonly_lock = true;
+  await open();
+  await expect(page.locator('#config-form [value=developer]')).toBeDisabled();
+  await expect(page.locator('#device-root')).toHaveText(status.workspace);
+  await page.click('#config-form summary');
+  await page.fill('#config-form [name=stun]', '127.0.0.1:3333');
+  await page.click('#config-apply');
+  await expect(page.locator('#agent-error')).toContainText('STUN');
+  assert.equal(requests.length, 1);
+  const settings = { log_level: 'warn', ci_drain_seconds: 42, default_cwd: 'src', max_file_size: '64MiB', max_call_duration: '30s', calls_per_hour: 200, max_concurrent: 3,
+    route: 'relay', stun: 'off', connector_port: 8811, disable_udp: true, max_rtt_ms: 500, max_jitter_ms: 125, max_loss_pct: 3,
+    backoff_ms: 10000, max_backoff_ms: 90000, signal_timeout_ms: 3000, direct_timeout_ms: 2000, relay_timeout_ms: 5000, stall_timeout_ms: 4500 };
+  for (const [key, value] of Object.entries(settings)) {
+    const field = page.locator(`#config-form [name=${key}]`);
+    if (['route', 'disable_udp', 'log_level'].includes(key)) await field.selectOption(String(value));
+    else await field.fill(String(value));
+  }
+  await page.uncheck('#config-form [value="fs.download"]');
+  const input = { ...status.config, ...settings, disabled_tools: ['fs.download'] };
+  const plan = { ok: true, revision: 8, mode: 'process_restart', restart_required: true };
+  responses['config.preview'] = { json: { result: plan } };
+  responses['config.apply'] = route => {
+    status.pending_config = { ...input, revision: 8 };
+    return route.fulfill({ json: { result: plan } });
+  };
+  await page.click('#config-apply');
+  await expect(page.locator('#confirm-text')).toContainText('需单独重启进程');
+  assert.deepEqual(requests.at(-1), statusInput('config.preview', input));
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-feedback')).toContainText('已暂存版本 8');
+  assert.deepEqual(requests.at(-2), statusInput('config.apply', input));
+  await expect(page.locator('#agent-revision')).toHaveText('版本 7');
+  await expect(page.locator('#update-apply')).toBeDisabled();
+  responses['config.rollback'] = route => {
+    status.pending_config = null;
+    return route.fulfill({ json: { result: { ok: true, revision: 7, mode: 'unchanged' } } });
+  };
+  await page.click('#device-rollback');
+  await page.click('#agent-continue');
+  await expect(page.locator('#staged-changes')).toBeHidden();
+  assert.deepEqual(requests.at(-2), statusInput('config.rollback', { revision: 7 }));
+  status.pending_config = { ...input, revision: 8 };
+  await page.click('#agent-refresh');
+  await expect(page.locator('#staged-changes')).toBeVisible();
+  responses['service.relaunch'] = route => {
+    status.started_at = '2026-03-10T00:00:00Z';
+    status.config = status.pending_config;
+    status.pending_config = null;
+    return route.fulfill({ json: { result: { ok: true, restarting: true } } });
+  };
+  await page.click('#service-relaunch');
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-feedback')).toContainText('已确认配置版本 8');
+  assert.deepEqual(requests.at(-2), statusInput('service.relaunch'));
+  await page.click('#agent-restart');
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-feedback')).toHaveText('内核已重载');
+  assert.deepEqual(requests.at(-2), statusInput('service.reload'));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await capture(page, 'control-device');
+  if (process.env.XMESH_PORTAL_SCREENSHOTS) await page.screenshot({ path: `${process.env.XMESH_PORTAL_SCREENSHOTS}/control-configuration.png`, fullPage: true });
+  await checkWidths(page);
+});
+
+test('managed startup toggles next login and refreshes the read-only certificate fingerprint', async t => {
+  const { page, open, status, responses } = await managedV2(t);
+  status.certificate_fingerprint = 'test-fingerprint';
+  status.startup = { supported: true, enabled: false, recovery: true };
+  responses['service.startup'] = route => {
+    assert.deepEqual(route.request().postDataJSON().input, { enabled: true });
+    status.startup.enabled = true;
+    return route.fulfill({ json: { result: status.startup } });
+  };
+  await open();
+  await expect(page.locator('#device-fingerprint')).toHaveText(status.certificate_fingerprint);
+  await page.click('#service-startup');
+  await page.click('#agent-continue');
+  await expect(page.locator('#service-startup')).toHaveText('关闭登录自启');
 });

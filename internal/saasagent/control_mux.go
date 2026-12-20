@@ -1,0 +1,134 @@
+package saasagent
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/coder/websocket"
+	"github.com/tzf1003/xmesh/internal/saaslink"
+	"github.com/tzf1003/xmesh/internal/saaswire"
+	"strings"
+	"sync"
+	"time"
+)
+
+func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *saaslink.Target) {
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	var mu sync.Mutex
+	pending := map[string]context.CancelFunc{}
+	receipts := make(map[string]chan struct{})
+	ws.SetReadLimit(saaswire.MaxMessage)
+	send := func(r saaswire.Reply) {
+		if saaswire.Send(ctx, ws, r) != nil {
+			cancel()
+		}
+	}
+	changed := make(chan struct{}, 1)
+	wg.Go(func() {
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		for {
+			s.management.Lock()
+			rev := s.settings.Revision
+			s.management.Unlock()
+			raw, _ := json.Marshal(saaswire.Heartbeat{ConnectorState: s.snapshot().State, Version: s.opt.Version, Revision: rev, Protocol: saaswire.ProtocolV2})
+			send(saaswire.Reply{ID: "event.status", Result: raw})
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			case <-changed:
+			case <-s.connectorChanges():
+			}
+		}
+	})
+	for {
+		typ, b, e := ws.Read(ctx)
+		var cmd saaswire.Command
+		if e != nil || typ != websocket.MessageBinary || !saaswire.Decode(b, &cmd) || cmd.ID == "" {
+			return
+		}
+		if cmd.Action == "link.cancel" {
+			target.Cancel(cmd.ID)
+			continue
+		}
+		mu.Lock()
+		if cmd.Action == "control.received" {
+			if ready := receipts[cmd.ID]; ready != nil {
+				delete(receipts, cmd.ID)
+				close(ready)
+			}
+			mu.Unlock()
+			continue
+		}
+		if cmd.Action == "control.cancel" {
+			if stop := pending[cmd.ID]; stop != nil {
+				stop()
+			}
+			mu.Unlock()
+			continue
+		}
+		if pending[cmd.ID] != nil {
+			mu.Unlock()
+			return
+		}
+		if len(pending) >= 16 {
+			mu.Unlock()
+			send(saaswire.Reply{ID: cmd.ID, Error: "agent_busy"})
+			continue
+		}
+		call, stop := context.WithTimeout(ctx, saaswire.Timeout-5*time.Second)
+		pending[cmd.ID] = stop
+		mu.Unlock()
+		wg.Go(func() {
+			defer stop()
+			var result any
+			var code string
+			if strings.HasPrefix(cmd.Action, "link.") {
+				result, code = target.Command(cmd)
+			} else {
+				result, code = s.onceStream(call, cmd, func(delta string) {
+					if delta != "" && call.Err() == nil {
+						send(saaswire.Reply{ID: cmd.ID, Delta: delta})
+					}
+				})
+			}
+			r := saaswire.Reply{ID: cmd.ID, Error: code}
+			if code == "" {
+				raw, err := json.Marshal(result)
+				if err != nil || len(raw) > saaswire.MaxMessage-256 {
+					r.Error = "agent_failed"
+				} else {
+					r.Result = raw
+				}
+			}
+			mu.Lock()
+			delete(pending, cmd.ID)
+			var received chan struct{}
+			if code == "" && (cmd.Action == "service.relaunch" || cmd.Action == "update.apply") {
+				received = make(chan struct{})
+				receipts[cmd.ID] = received
+			}
+			mu.Unlock()
+			send(r)
+			if strings.HasPrefix(cmd.Action, "connector.") || strings.HasPrefix(cmd.Action, "config.") {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			}
+			if received != nil {
+				// Let the controller consume the final reply before closing the socket.
+				// A disconnected controller cannot block a committed local restart.
+				select {
+				case <-received:
+				case <-ctx.Done():
+				case <-time.After(3 * time.Second):
+				}
+				s.restart()
+			}
+		})
+	}
+}

@@ -1,5 +1,7 @@
+import { reportLine } from './device.js';
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
+import { setupControl } from './control.js';
 import { setupAgent } from './agent.js';
 
 const $ = id => document.getElementById(id);
@@ -95,7 +97,8 @@ function notice(id, text = '') {
   $(id).hidden = !text;
 }
 
-function toast(text) {
+function toast(text, type) {
+  $('toast').classList.toggle('failure', type === 'error');
   clearTimeout(toastTimer);
   notice('toast', text);
   toastTimer = setTimeout(() => notice('toast'), 3000);
@@ -130,7 +133,7 @@ function setSignup(enabled) {
 
 function resetOverview({ keepData = false } = {}) {
   clearTimeout(pairingPoll);
-  agent.close();
+  control.reset();
   for (const button of $('devices').querySelectorAll('.manage')) button.disabled = true;
   $('binding').close();
   $('connect').close();
@@ -252,7 +255,15 @@ function renderTime(element, raw) {
   element.title = date.toLocaleString('zh-CN', { hour12: false });
 }
 
-const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut });
+const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut,
+  saveTemplate: config => control.fromDevice(config), tenant: () => account?.tenant_id,
+  metadataSaved(device) {
+    const row = [...$('devices').children].find(row => row.querySelector('code').title === device.device_id);
+    row?.replaceWith(deviceRow(device));
+  },
+  openStudio: (kind, id) => control.open(kind, id),
+});
+const control = setupControl({ api, agent, message, toast, signOut, renderTime, reportLine });
 
 function deviceRow(device) {
   const row = $('device-row').content.firstElementChild.cloneNode(true);
@@ -267,6 +278,7 @@ function deviceRow(device) {
   const times = row.querySelectorAll('time');
   renderTime(times[0], device.last_seen);
   renderTime(times[1], device.bound_at);
+  row.querySelector('.device-report').replaceWith(reportLine(device, renderTime));
   const manage = row.querySelector('.manage');
   function updateControl() {
     const lookup = !device.online && agent.hasPending(id);
@@ -279,7 +291,7 @@ function deviceRow(device) {
   manage.addEventListener('click', () => {
     if (busy || manage.disabled) return;
     if (!device.online) $('agent').addEventListener('close', updateControl, { once: true });
-    agent.open(id, name, code.textContent, device.online);
+    control.open('device', id);
   });
   const button = row.querySelector('.revoke');
   button.setAttribute('aria-label', `撤销 ${name} 的绑定`);
@@ -340,6 +352,7 @@ function render(data) {
     throw new APIError('设备或用量数据无效。');
   }
   const unlimited = usage.plan === 'unlimited';
+  for (const device of devices) if (device.metadata?.name) device.name = device.metadata.name;
   knownDevices = new Set(devices.map(d => d.device_id));
   const rows = devices.map(deviceRow);
   const online = devices.filter(d => d.online).length;
@@ -370,6 +383,7 @@ function render(data) {
   $('limit-hint').hidden = !full;
   $('add').title = full ? '已达设备上限，请撤销闲置设备或升级套餐' : '';
   $('overview').hidden = false;
+  control.update(devices);
   notice('updated', `更新于 ${clock.format(new Date())}`);
   return devices;
 }
@@ -403,7 +417,7 @@ function followLaunch() {
   const before = knownDevices, owner = account, deadline = Date.now() + 120000;
   const check = async () => {
     if (account !== owner || Date.now() >= deadline) return;
-    if (!busy && !document.hidden && !$('agent').open) {
+    if (!busy && !document.hidden && !$('overview-page').hidden) {
       let devices;
       await perform($('refresh'), 'console-error', async () => { devices = await refresh(); });
       if (!devices || account !== owner) return;

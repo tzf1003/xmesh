@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -25,6 +24,7 @@ func (s *Service) manage(ctx context.Context, id *device.Identity) error {
 	b := s.opt.Binding
 	link := hostwire.Link{Server: b.Server, FP: b.FP}
 	u := "wss://" + strings.TrimPrefix(b.Server, "https://") + "/v1/relay/" + b.TenantID + "/agent"
+	protocol := saaswire.ProtocolV2
 	delay := time.Second
 	for ctx.Err() == nil {
 		if err := id.Refresh(ctx, s.opt.State); err != nil {
@@ -32,25 +32,33 @@ func (s *Service) manage(ctx context.Context, id *device.Identity) error {
 		}
 		client := &http.Client{Transport: link.Transport(id), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		dial, stop := context.WithTimeout(ctx, 45*time.Second)
-		ws, resp, err := websocket.Dial(dial, u, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{saaswire.Protocol}})
+		ws, resp, err := websocket.Dial(dial, u, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{protocol}})
 		stop()
 		client.CloseIdleConnections()
 		if err == nil {
-			if ws.Subprotocol() != saaswire.Protocol {
+			if ws.Subprotocol() != protocol {
 				ws.CloseNow()
 				return ErrUnavailable
 			}
+			if err := s.confirmSettings(); err != nil {
+				ws.CloseNow()
+				return err
+			}
 			delay = time.Second
-			fmt.Fprintln(s.opt.Output, "已连接平台，Agent 管理已就绪。按 Ctrl+C 退出。")
+			s.logMessage("info", "已连接平台，Agent 管理已就绪。按 Ctrl+C 退出。")
 			s.serveControl(ctx, ws)
 			ws.CloseNow()
-		} else if resp != nil && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404) {
+		} else if resp != nil && (resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404) {
+			if protocol == saaswire.ProtocolV2 {
+				protocol = saaswire.Protocol
+				continue
+			}
 			return ErrUnavailable
 		}
 		if ctx.Err() != nil {
 			break
 		}
-		fmt.Fprintln(s.opt.Output, "管理连接中断，正在重连。")
+		s.logMessage("warn", "管理连接中断，正在重连。")
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -73,6 +81,10 @@ func (s *Service) serveControl(parent context.Context, ws *websocket.Conn) {
 	defer s.path.Online(false)
 	target := s.network.Target(ctx, s.acceptPrivate)
 	defer target.Close()
+	if ws.Subprotocol() == saaswire.ProtocolV2 {
+		s.serveMux(ctx, ws, target)
+		return
+	}
 	commands := saaswire.Commands(ctx, cancel, ws, target.Cancel)
 	for {
 		select {
@@ -117,9 +129,15 @@ type outcome struct {
 }
 
 func (s *Service) once(ctx context.Context, cmd saaswire.Command) (any, string) {
-	if cmd.Action == "status" {
+	return s.onceStream(ctx, cmd, nil)
+}
+func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit func(string)) (any, string) {
+	switch cmd.Action {
+	case "status", "pi.profiles", "pi.history", "pi.sessions", "ci.list", "ci.status", "connector.status":
 		return s.dispatch(ctx, cmd)
 	}
+	s.recentMu.Lock()
+	defer s.recentMu.Unlock()
 	now := time.Now()
 	for id, o := range s.recent {
 		if !now.Before(o.until) {
@@ -137,7 +155,10 @@ func (s *Service) once(ctx context.Context, cmd saaswire.Command) (any, string) 
 	if len(s.recent) >= 128 {
 		return nil, "agent_busy"
 	}
-	result, code := s.dispatch(ctx, cmd)
+	s.recent[cmd.ID] = outcome{hash: h, until: now.Add(saaswire.Timeout), code: "agent_busy"}
+	s.recentMu.Unlock()
+	result, code := s.dispatchStream(ctx, cmd, emit)
+	s.recentMu.Lock()
 	s.recent[cmd.ID] = outcome{h, time.Now().Add(2 * time.Minute), result, code}
 	return result, code
 }

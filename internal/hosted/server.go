@@ -28,6 +28,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/oauth"
 	"github.com/tzf1003/xmesh/internal/privdir"
+	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 type Options struct {
@@ -40,6 +41,7 @@ type Options struct {
 	SaaSClients              http.Handler
 }
 type Platform struct {
+	control   *controlStore
 	opts      Options
 	authority string
 	ctx       context.Context
@@ -60,6 +62,7 @@ type attempt struct {
 }
 
 type tenant struct {
+	control    *controlStore
 	results    commandResults
 	id         string
 	ctx        context.Context
@@ -142,6 +145,9 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	if p.usage, e = hostbilling.Open(filepath.Join(o.Dir, "billing"), o.Issuer); e != nil {
 		return nil, e
 	}
+	if p.control, e = openControl(o.Dir); e != nil {
+		return nil, e
+	}
 	mux := http.NewServeMux()
 	p.router = mux
 	p.accounts.Register(mux)
@@ -157,6 +163,12 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.HandleFunc("POST /v1/connect/approve", p.manage)
 	mux.HandleFunc("POST /v1/revoke", p.manage)
 	mux.HandleFunc("POST /v1/agent", p.manage)
+	mux.HandleFunc("POST /v1/connector/{tenant}/start", p.connectorDevice)
+	mux.HandleFunc("POST /v1/connector/{tenant}/poll", p.connectorDevice)
+	mux.HandleFunc("GET /v1/connector/{tenant}/callback", p.connectorCallback)
+	for _, path := range []string{"/v1/control", "/v1/pi/chat", "/v1/pi/profiles", "/v1/pi/deployments", "/v1/pi/sessions", "/v1/ci/sources", "/v1/ci/bindings", "/v1/devices/{id}/config", "/v1/devices/{id}/connector", "/v1/tasks"} {
+		mux.HandleFunc("POST "+path, p.manage)
+	}
 	mux.HandleFunc("GET /v1/relay/{tenant}/agent", p.agentRelay)
 	mux.HandleFunc("POST /v1/bootstrap/redeem", p.redeem)
 	mux.HandleFunc("GET /v1/relay/{tenant}/mesh/v2/link", p.relay)
@@ -175,11 +187,16 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.HandleFunc("GET /v1/relay/{tenant}/private", p.privateRelay)
 	mux.Handle("/", hostportal.Handler())
 	p.connect = newConnectStore(ctx)
+	p.control.wg.Go(func() { p.control.run(p) })
 	success = true
 	return p, nil
 }
 func (p *Platform) Close() {
 	p.cancel()
+	if p.control != nil {
+		p.control.wg.Wait()
+		p.control.db.Close()
+	}
 	if p.connect != nil {
 		<-p.connect.done
 	}
@@ -247,7 +264,7 @@ func (p *Platform) getTenant(id string) (*tenant, error) {
 	if e != nil {
 		return nil, e
 	}
-	t := &tenant{id: id, identity: key, trust: trust, reg: p.reg, billing: p.usage, surface: p.opts.Surface, admission: p.opts.Admission, usage: p.opts.Usage}
+	t := &tenant{control: p.control, id: id, identity: key, trust: trust, reg: p.reg, billing: p.usage, surface: p.opts.Surface, admission: p.opts.Admission, usage: p.opts.Usage}
 	if e = t.reconcile(p.ctx); e != nil {
 		return nil, e
 	}
@@ -468,7 +485,7 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/overview":
-		respond(w, 200, map[string]any{"tenant_id": t.id, "email": a.Email, "mcp_url": p.opts.Issuer + "/t/" + t.id + "/mcp", "devices": t.devices(), "usage": p.usage.Snapshot(t.id)})
+		respond(w, 200, map[string]any{"tenant_id": t.id, "email": a.Email, "mcp_url": p.opts.Issuer + "/t/" + t.id + "/mcp", "devices": t.ownerDevices(), "usage": p.usage.Snapshot(t.id)})
 	case "/v1/bootstrap":
 		if !readJSON(r, &struct{}{}) {
 			reject(w, 400, "invalid_request")
@@ -482,7 +499,13 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 		respond(w, 201, invite)
 	case "/v1/agent/result":
 		t.agentResult(w, r)
-	case "/v1/agent":
+	case "/v1/agent", "/v1/pi/sessions":
+		t.manageAgent(w, r)
+	case "/v1/pi/chat":
+		t.chat(w, r)
+	case "/v1/control", "/v1/pi/profiles", "/v1/pi/deployments", "/v1/ci/sources", "/v1/ci/bindings", "/v1/tasks":
+		p.control.handle(t, w, r)
+	case "/v1/devices/" + r.PathValue("id") + "/config", "/v1/devices/" + r.PathValue("id") + "/connector":
 		t.manageAgent(w, r)
 	case "/v1/revoke":
 		var in struct {
@@ -519,12 +542,14 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 }
 
 type deviceView struct {
-	ID         string     `json:"device_id"`
-	Name       string     `json:"name"`
-	Online     bool       `json:"online"`
-	BoundAt    time.Time  `json:"bound_at"`
-	LastSeen   *time.Time `json:"last_seen"`
-	Generation uint64     `json:"-"`
+	Metadata   *deviceMetadata     `json:"metadata,omitempty"`
+	Report     *saaswire.Heartbeat `json:"report,omitempty"`
+	ID         string              `json:"device_id"`
+	Name       string              `json:"name"`
+	Online     bool                `json:"online"`
+	BoundAt    time.Time           `json:"bound_at"`
+	LastSeen   *time.Time          `json:"last_seen"`
+	Generation uint64              `json:"-"`
 }
 
 func (t *tenant) devices() []deviceView {
@@ -545,6 +570,27 @@ func (t *tenant) devices() []deviceView {
 			v.LastSeen = &last
 		}
 		out = append(out, v)
+	}
+	return out
+}
+
+// Management reports and private annotations are visible only to the account owner.
+func (t *tenant) ownerDevices() []deviceView {
+	out := t.devices()
+	for i := range out {
+		v := &out[i]
+		if t.control != nil {
+			t.control.readMetadata(t.id, v)
+		}
+		t.enrollment.Lock()
+		ch := t.agents[v.ID]
+		t.enrollment.Unlock()
+		if ch != nil && ch.generation == v.Generation && ch.ctx.Err() == nil && ch.mux != nil {
+			ch.mux.Lock()
+			v.Report = ch.mux.report
+			ch.mux.Unlock()
+		}
+
 	}
 	return out
 }

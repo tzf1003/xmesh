@@ -63,6 +63,11 @@ if ($task) {
 } elseif ($p.Op -ne 'enable') {
     [Console]::Write('absent'); exit 0
 }
+if ($p.Op -in @('startup', 'startup_off', 'startup_on')) {
+    if ($p.Op -ne 'startup') { $task.Enabled = ($p.Op -eq 'startup_on') }
+    if ($task.Enabled) { [Console]::Write('on') } else { [Console]::Write('off') }
+    exit 0
+}
 if ($p.Op -eq 'status') {
     [Console]::Write([int]$task.State); exit 0
 }

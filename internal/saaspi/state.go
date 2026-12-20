@@ -113,6 +113,23 @@ func (m *Manager) read() (session, error) {
 // Hold the binding lock across inference as well as publication. Reset and
 // Configure cannot race a late reply, even from a second Manager or process.
 func (m *Manager) update(ctx context.Context, apply func(*session) error) error {
+	return m.locked(ctx, func() error {
+		s, err := m.read()
+		if err != nil {
+			return err
+		}
+		if err := apply(&s); err != nil || s.Provider == "" {
+			return err
+		}
+		raw, err := json.Marshal(s)
+		if err != nil || len(raw) > maxState || !s.valid() {
+			return ErrState
+		}
+		return m.publish(ctx, "session.json", raw)
+	})
+}
+
+func (m *Manager) locked(ctx context.Context, apply func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -133,17 +150,10 @@ func (m *Manager) update(ctx context.Context, apply func(*session) error) error 
 		return ErrState
 	}
 	defer lock.Close()
-	s, err := m.read()
-	if err != nil {
-		return err
-	}
-	if err := apply(&s); err != nil || s.Provider == "" {
-		return err
-	}
-	raw, err := json.Marshal(s)
-	if err != nil || len(raw) > maxState || !s.valid() {
-		return ErrState
-	}
+	return apply()
+}
+
+func (m *Manager) publish(ctx context.Context, name string, raw []byte) error {
 	f, err := os.CreateTemp(m.dir, ".session-*")
 	if err != nil {
 		return ErrState
@@ -158,7 +168,7 @@ func (m *Manager) update(ctx context.Context, apply func(*session) error) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if atomicfile.Replace(f.Name(), filepath.Join(m.dir, "session.json")) != nil {
+	if atomicfile.Replace(f.Name(), filepath.Join(m.dir, name)) != nil {
 		return ErrState
 	}
 	return nil

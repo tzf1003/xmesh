@@ -1,0 +1,290 @@
+package saasagent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/saasdaemon"
+	"github.com/tzf1003/xmesh/internal/saaslink"
+	"github.com/tzf1003/xmesh/internal/saaslogin"
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+// Only the control lock serializes lifecycle changes. The worker publishes
+// snapshots independently so waiting for its shutdown never blocks a reader.
+type connectorControl struct {
+	changes  chan struct{}
+	op       sync.Mutex
+	parent   context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	diagnose chan chan struct{}
+	mu       sync.RWMutex
+	status   saaswire.ConnectorStatus
+	listener *localListener
+}
+type ConnectorStatus struct {
+	saaswire.ConnectorStatus
+	saaslink.Metrics
+}
+
+func (s *Service) connectorChanges() <-chan struct{} { return s.connectorControl.changes }
+
+// Coalesce notifications while the control stream is reconnecting. Readers
+// always fetch the latest snapshot instead of replaying old consent URLs.
+func (c *connectorControl) notify() {
+	select {
+	case c.changes <- struct{}{}:
+	default:
+	}
+}
+
+func (c *connectorControl) publish(st saaswire.ConnectorStatus, l *localListener) {
+	c.mu.Lock()
+	c.status, c.listener = st, l
+	c.mu.Unlock()
+	c.notify()
+}
+func (s *Service) snapshot() ConnectorStatus {
+	c := &s.connectorControl
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v := ConnectorStatus{ConnectorStatus: c.status}
+	if v.State == "" {
+		v.State = "disabled"
+	}
+	if c.listener != nil {
+		v.Metrics = c.listener.monitor.Status()
+		if v.Trace == "" && (v.Path == "relay" || v.Path == "https") {
+			v.Path = ""
+		}
+		control := s.path.Status()
+		v.Reconnects = control.Reconnects
+		if control.Path == "offline" || control.Path == "connecting" || v.Error != "" {
+			v.Path = "offline"
+			v.PathStats = saaslink.PathStats{}
+		}
+	}
+	return v
+}
+func (s *Service) connectorStatus() any { return s.snapshot() }
+
+type connectorPreference struct {
+	Server  string `json:"server"`
+	Device  string `json:"device"`
+	Pin     string `json:"pin"`
+	Enabled bool   `json:"enabled"`
+}
+
+func (s *Service) preference(enabled bool) connectorPreference {
+	b := s.opt.Binding
+	return connectorPreference{b.Server, b.DeviceID, b.FP, enabled}
+}
+func (s *Service) connectorPath() string { return filepath.Join(s.root, "connector-enabled.json") }
+func (s *Service) startConnectorControl(ctx context.Context) func() {
+	c := &s.connectorControl
+	c.parent = ctx
+	c.changes = make(chan struct{}, 1)
+	os.Remove(filepath.Join(s.opt.State, "connector.json"))
+	data, err := os.ReadFile(s.connectorPath())
+	var pref connectorPreference
+	switch {
+	case os.IsNotExist(err):
+		pref = s.preference(s.opt.LegacyConnector || s.opt.Login != nil)
+	case err != nil || !saaswire.Decode(data, &pref) || pref != s.preference(pref.Enabled):
+		pref = connectorPreference{}
+		c.publish(saaswire.ConnectorStatus{State: "error", Error: "invalid_settings"}, nil)
+	}
+	if pref.Enabled {
+		s.startConnector(false)
+	}
+	stop, err := saasdaemon.StartIPC(ctx, s.opt.State, func(ctx context.Context, cmd saaswire.Command) (any, string) {
+		if cmd.Action == "connector.status" {
+			return s.connectorStatus(), ""
+		}
+		return s.dispatch(ctx, cmd)
+	})
+	if err != nil {
+		s.logMessage("error", "本机 IPC 启动失败，请检查状态目录权限和回环网络。")
+		stop = func() {}
+	}
+	return func() { stop(); c.op.Lock(); defer c.op.Unlock(); c.stop() }
+}
+func (c *connectorControl) stop() {
+	if c.cancel != nil {
+		c.cancel()
+		<-c.done
+		c.cancel = nil
+		c.diagnose = nil
+	}
+}
+func (s *Service) manageConnector(ctx context.Context, cmd saaswire.Command) (any, string) {
+	if saaswire.ParseConnector(cmd) == nil {
+		return nil, "invalid_request"
+	}
+	if cmd.Action == "connector.status" {
+		return s.connectorStatus(), ""
+	}
+	c := &s.connectorControl
+	c.op.Lock()
+	defer c.op.Unlock()
+	if ctx.Err() != nil || c.parent == nil || c.parent.Err() != nil {
+		return nil, "connector_unavailable"
+	}
+	st := s.snapshot()
+	switch cmd.Action {
+	case "connector.disable":
+		c.stop()
+		if WritePrivate(s.connectorPath(), s.preference(false)) != nil {
+			c.publish(saaswire.ConnectorStatus{State: "error", Error: "save_failed"}, nil)
+			return nil, "connector_failed"
+		}
+		c.publish(saaswire.ConnectorStatus{State: "disabled"}, nil)
+	case "connector.diagnose":
+		if c.diagnose != nil && (st.Running || st.State == "error") {
+			done := make(chan struct{})
+			select {
+			case c.diagnose <- done:
+				select {
+				case <-done:
+				case <-ctx.Done():
+				case <-c.done:
+				}
+			case <-ctx.Done():
+			case <-c.done:
+			}
+		}
+	default:
+		if st.State == "authorizing" || st.State == "starting" || cmd.Action == "connector.enable" && st.Running {
+			return st, ""
+		}
+		c.stop()
+		first := s.startConnector(true)
+		select {
+		case <-first:
+		case <-ctx.Done():
+		case <-time.After(8 * time.Second):
+		}
+	}
+	return s.connectorStatus(), ""
+}
+func (s *Service) startConnector(authorize bool) <-chan struct{} {
+	c := &s.connectorControl
+	ctx, cancel := context.WithCancel(c.parent)
+	c.cancel = cancel
+	c.done = make(chan struct{})
+	c.diagnose = make(chan chan struct{})
+	st := saaswire.ConnectorStatus{Enabled: true, State: "starting"}
+	c.publish(st, nil)
+	first := make(chan struct{})
+	ready := sync.OnceFunc(func() { close(first) })
+	go func() {
+		defer close(c.done)
+		defer cancel()
+		defer ready()
+		b := s.opt.Binding
+		login := s.opt.Login
+		fail := func(code string) { st.State = "error"; st.Error = code; c.publish(st, nil) }
+		expired := func() {
+			c.publish(saaswire.ConnectorStatus{Enabled: true, State: "expired", Error: "authorization_required"}, nil)
+		}
+		if authorize {
+			pending, err := saaslogin.BeginCloud(ctx, b, s.network.ID)
+			if err != nil {
+				fail("authorization_failed")
+				return
+			}
+			c.publish(saaswire.ConnectorStatus{Enabled: true, State: "authorizing", AuthorizationURL: pending.URL, ExpiresAt: &pending.ExpiresAt}, nil)
+			ready()
+			session, err := pending.Wait(ctx)
+			if err != nil {
+				if errors.Is(err, saaslogin.ErrLoginRequired) || errors.Is(err, context.DeadlineExceeded) {
+					expired()
+				} else {
+					fail("authorization_failed")
+				}
+				return
+			}
+			login = session
+			c.publish(st, nil)
+		} else if login == nil {
+			session, err := saaslogin.Restore(b.Server, b.TenantID)
+			if errors.Is(err, saaslogin.ErrLoginRequired) {
+				expired()
+				return
+			}
+			if err != nil {
+				fail("keyring_unavailable")
+				return
+			}
+			login = session
+		}
+		var l *localListener
+		var closed <-chan struct{}
+		defer func() {
+			if l != nil {
+				l.stop()
+			}
+		}()
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		var reply chan struct{}
+		for ctx.Err() == nil {
+			check, stop := context.WithTimeout(ctx, 10*time.Second)
+			token, err := login.Token(check)
+			if err == nil {
+				_, err = s.network.Devices(check, token)
+			}
+			stop()
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, saaslogin.ErrLoginRequired) || errors.Is(err, saaswire.ErrTicket) {
+				expired()
+				return
+			}
+			if err != nil {
+				st.State = "error"
+				st.Error = "platform_unavailable"
+			} else {
+				st.Authorized = true
+				if l == nil {
+					l, err = s.listen(ctx, login)
+					if err != nil {
+						fail("listen_failed")
+						return
+					}
+					closed = l.done
+					if WritePrivate(s.connectorPath(), s.preference(true)) != nil {
+						fail("save_failed")
+						return
+					}
+				}
+				st.State = "ready"
+				st.Running = true
+				st.Error = ""
+			}
+			c.publish(st, l)
+			ready()
+			if reply != nil {
+				close(reply)
+				reply = nil
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-closed:
+				st.Running = false
+				fail("listener_closed")
+				return
+			case <-tick.C:
+			case reply = <-c.diagnose:
+			}
+		}
+	}()
+	return first
+}

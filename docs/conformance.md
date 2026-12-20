@@ -198,3 +198,12 @@ python3 docs/contracts/schemas/check_examples.py
 ```
 
 正例在 `docs/contracts/schemas/examples/`，反例在同目录的 `invalid/`。这一步不代替上表的行为测试，它只保证错误、租约、审计和配置的形状没有被改松。
+
+
+### SaaS 管理通道
+
+| 编号 | 观察点 |
+| --- | --- |
+| CON-SAAS-01 | 离线模型下发、租户隔离、请求去重、密钥轮换和加密信封 |
+| CON-SAAS-02 | 连接中断后回读实际配置，避免重复执行 |
+| CON-SAAS-03 | 运行器绑定回读、来源引用保护和解绑 |

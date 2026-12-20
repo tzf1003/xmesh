@@ -29,6 +29,7 @@ type commandKey struct {
 }
 
 type commandEntry struct {
+	action      string
 	fingerprint [sha256.Size]byte
 	value       commandOutcome
 	expires     time.Time // running commands have no expiry
@@ -108,7 +109,7 @@ func (t *tenant) currentCommandLocked(key commandKey) bool {
 	return ok && grant.Generation == key.generation && t.reg.active(t.id, key.device)
 }
 
-// On success the caller owns ch.busy. Looking up an earlier command and
+// On success the caller owns a channel slot. Looking up an earlier command and
 // reserving a new one are atomic with respect to reconnects and revocations.
 func (t *tenant) beginCommand(key commandKey, tracked bool, action string, input any) (*agentChannel, commandOutcome) {
 	var fingerprint [sha256.Size]byte
@@ -142,14 +143,20 @@ func (t *tenant) beginCommand(key commandKey, tracked bool, action string, input
 	if tracked && !t.results.hasRoom(now) {
 		return nil, commandOutcome{Error: "result_cache_full"}
 	}
-	if !ch.busy.TryLock() {
+	if !ch.reserve() {
 		return nil, commandOutcome{Error: "agent_busy"}
 	}
 	if tracked {
 		if t.results == nil {
 			t.results = make(commandResults)
 		}
-		t.results[key] = commandEntry{fingerprint: fingerprint, value: commandOutcome{State: "running"}}
+		if t.control != nil && durableAction(action) {
+			if v, found := t.control.reserveCommand(t.id, key, fingerprint); found {
+				ch.release()
+				return nil, v
+			}
+		}
+		t.results[key] = commandEntry{action: action, fingerprint: fingerprint, value: commandOutcome{State: "running"}}
 	}
 	return ch, commandOutcome{}
 }
@@ -157,7 +164,7 @@ func (t *tenant) beginCommand(key commandKey, tracked bool, action string, input
 func (t *tenant) finishCommand(key commandKey, tracked bool, ch *agentChannel, reply saaswire.Reply) commandOutcome {
 	value := commandOutcome{State: "complete"}
 	switch {
-	case tracked && reply.Error == "agent_unavailable" && ch.ctx.Err() != nil:
+	case tracked && reply.Error == "agent_unavailable" && (ch.mux != nil || ch.ctx.Err() != nil):
 		// A transport failure cannot tell us whether a side effect occurred.
 		value.State = "unknown"
 	case reply.Error != "":
@@ -175,6 +182,9 @@ func (t *tenant) finishCommand(key commandKey, tracked bool, ch *agentChannel, r
 	}
 	if tracked {
 		entry := t.results[key]
+		if t.control != nil && durableAction(entry.action) {
+			t.control.completeCommand(t.id, key, entry.action, value)
+		}
 		entry.value = value
 		entry.expires = time.Now().Add(commandTTL)
 		t.results[key] = entry
@@ -209,6 +219,9 @@ func (t *tenant) agentResult(w http.ResponseWriter, r *http.Request) {
 	if !current {
 		reject(w, 404, "unknown_device")
 		return
+	}
+	if !found && t.control != nil {
+		entry.value, found = t.control.previousCommand(t.id, key, nil)
 	}
 	if !found {
 		respond(w, 200, commandOutcome{State: "unknown"})

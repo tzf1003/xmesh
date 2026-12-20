@@ -14,6 +14,8 @@ func TestPortal(t *testing.T) {
 	for path, mime := range map[string]string{
 		"/": "text/html", "/bind": "text/html", "/portal/portal.css": "text/css",
 		"/portal/portal.js": "text/javascript", "/portal/bind.js": "text/javascript", "/portal/launch.js": "text/javascript",
+		"/portal/control.js": "text/javascript", "/portal/device.js": "text/javascript", "/portal/config.js": "text/javascript", "/portal/control.css": "text/css",
+		"/portal/studio.js": "text/javascript", "/portal/studio.css": "text/css",
 		"/portal/agent.js": "text/javascript", "/portal/agent.css": "text/css",
 		"/portal/mark.svg": "image/svg+xml", "/portal/mesh.svg": "image/svg+xml", "/portal/icons.svg": "image/svg+xml",
 	} {

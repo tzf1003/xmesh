@@ -3,16 +3,25 @@ package saasagent
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/saasci"
+	"github.com/tzf1003/xmesh/internal/saasdaemon"
 	"github.com/tzf1003/xmesh/internal/saaspi"
+	"github.com/tzf1003/xmesh/internal/saasupdate"
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 func (s *Service) dispatch(ctx context.Context, cmd saaswire.Command) (out any, code string) {
-	s.management.Lock()
-	defer s.management.Unlock()
+	return s.dispatchStream(ctx, cmd, nil)
+}
+func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit func(string)) (out any, code string) {
+	if cmd.Action == "update.apply" || cmd.Action == "status" || strings.HasPrefix(cmd.Action, "config.") || strings.HasPrefix(cmd.Action, "service.") {
+		s.management.Lock()
+		defer s.management.Unlock()
+	}
 	in := cmd.Parse()
 	if in == nil || len(cmd.ID) != 32 {
 		return nil, "invalid_request"
@@ -36,6 +45,9 @@ func (s *Service) dispatch(ctx context.Context, cmd saaswire.Command) (out any, 
 			event["error"] = code
 		}
 		if err := s.log.Write(event); err != nil {
+			if code == "" && s.ci != nil && (cmd.Action == "update.apply" || cmd.Action == "service.relaunch") {
+				s.ci.CancelRestart()
+			}
 			out = nil
 			code = "audit_unavailable"
 		}
@@ -48,21 +60,69 @@ func (s *Service) dispatch(ctx context.Context, cmd saaswire.Command) (out any, 
 			runners = s.ci.Status()
 		}
 		status := map[string]any{"role": "agent", "version": s.opt.Version, "started_at": s.started, "route": s.opt.Route.Kind, "direction": "outbound", "config": s.settings, "runners": runners, "pi": saaswire.Model{Provider: provider, Model: model}}
-		if s.opt.Login != nil {
-			status["connector"] = s.path.Status()
+		status["connector"] = s.connectorStatus()
+		status["platform"] = runtime.GOOS
+		status["arch"] = runtime.GOARCH
+		status["readonly_lock"] = s.opt.ReadOnly
+		status["workspace"] = s.opt.Workspace
+		status["certificate_fingerprint"] = s.opt.Binding.FP
+		if info, err := saasdaemon.Startup(ctx, s.opt.Binding.Server, s.opt.State, nil); err == nil {
+			status["startup"] = info
 		}
+		status["device_id"] = s.opt.Binding.DeviceID
+		status["tools"] = s.settings.Tools()
+		status["pending_config"] = s.pendingConfig()
+		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "ci.v2"}
 		return status, ""
+	case "config.preview":
+		return s.planConfig(in.(saaswire.Config))
 	case "config.apply":
-		if code := s.activate(in.(saaswire.Config), true); code != "" {
+		return s.applyConfig(in.(saaswire.Config))
+	case "config.rollback":
+		return s.rollbackConfig(in.(saaswire.Revision).Value)
+	case "service.startup":
+		value, err := saasdaemon.Startup(ctx, s.opt.Binding.Server, s.opt.State, in.(saaswire.Startup).Enabled)
+		if err != nil {
+			return nil, "apply_failed"
+		}
+		return value, ""
+	case "update.check":
+		result, err := saasupdate.Managed(ctx, s.opt.Version, false)
+		if err != nil {
+			return nil, "update_failed"
+		}
+		return result, ""
+	case "service.relaunch", "update.apply":
+		if s.restart == nil {
+			return nil, "agent_unavailable"
+		}
+		if cmd.Action == "update.apply" && s.pendingConfig() != nil {
+			return nil, "agent_busy"
+		}
+		if code := s.prepareRestart(ctx); code != "" {
 			return nil, code
 		}
-	case "service.restart":
+		if cmd.Action == "update.apply" {
+			result, err := saasupdate.Managed(ctx, s.opt.Version, true)
+			if err != nil {
+				if s.ci != nil {
+					s.ci.CancelRestart()
+				}
+				return nil, "update_failed"
+			}
+			return result, ""
+		}
+		return map[string]bool{"ok": true, "restarting": true}, ""
+	case "service.restart", "service.reload":
 		if code := s.activate(s.settings, false); code != "" {
 			return nil, code
 		}
 	case "ci.bind", "ci.unbind":
 		if s.ci == nil {
 			return nil, "ci_unavailable"
+		}
+		if _, ok := in.(saaswire.Repository); !ok {
+			return nil, "invalid_request"
 		}
 		op := s.ci.Bind
 		if cmd.Action == "ci.unbind" {
@@ -103,6 +163,21 @@ func (s *Service) dispatch(ctx context.Context, cmd saaswire.Command) (out any, 
 			return nil, "pi_failed"
 		}
 	default:
+		if strings.HasPrefix(cmd.Action, "connector.") {
+			return s.manageConnector(ctx, cmd)
+		}
+		if strings.HasPrefix(cmd.Action, "pi.") {
+			if emit == nil {
+				emit = func(string) {}
+			}
+			return s.pi.Manage(ctx, cmd, emit)
+		}
+		if strings.HasPrefix(cmd.Action, "ci.") {
+			if s.ci == nil {
+				return nil, "ci_unavailable"
+			}
+			return s.ci.Manage(ctx, cmd)
+		}
 		return nil, "invalid_request"
 	}
 	return map[string]bool{"ok": true}, ""

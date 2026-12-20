@@ -111,8 +111,12 @@ func (a *account) discover(ctx context.Context) error {
 }
 
 func (a *account) register(ctx context.Context, redirect string) (string, error) {
+	return a.registerClient(ctx, redirect, "XMesh SaaS Connector")
+}
+
+func (a *account) registerClient(ctx context.Context, redirect, name string) (string, error) {
 	data, err := json.Marshal(map[string]any{
-		"client_name": "XMesh SaaS Connector", "redirect_uris": []string{redirect},
+		"client_name": name, "redirect_uris": []string{redirect},
 		"token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"},
 	})
 	if err != nil {

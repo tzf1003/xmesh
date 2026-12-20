@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,7 @@ import { test } from 'node:test';
 const { chromium, expect } = createRequire(new URL('../../ui/package.json', import.meta.url))('@playwright/test');
 const { SERVER_BIN, SAAS_BIN, PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } = process.env;
 
-test('loopback console, managed Agent, lost restart response and embedded Pi', {
+test('loopback console, managed Agent, lost reload response and embedded Pi', {
   skip: !SERVER_BIN || !SAAS_BIN, timeout: 90000,
 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'hp-'));
@@ -29,7 +29,7 @@ test('loopback console, managed Agent, lost restart response and embedded Pi', {
     const { messages } = JSON.parse(body);
     turns.push(messages.filter(m => m.role !== 'system').length);
     res.setHeader('Content-Type', 'text/event-stream');
-    for (const [delta, finish_reason] of [[{ role: 'assistant', content: `reply ${turns.length}` }, null], [{}, 'stop']]) {
+    for (const [delta, finish_reason] of [[{ content: `reply ${turns.length}` }, null], [{}, 'stop']]) {
       res.write(`data: ${JSON.stringify({ id: 'chatcmpl-1', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     }
     res.end('data: [DONE]\n\n');
@@ -80,17 +80,25 @@ test('loopback console, managed Agent, lost restart response and embedded Pi', {
       faults.push('external request');
       return route.abort();
     }
-    if (url.pathname === '/v1/agent') actions.push(req.postDataJSON().action);
+    if (['/v1/agent', '/v1/pi/chat'].includes(url.pathname)) actions.push(req.postDataJSON().action);
     if (url.pathname === '/v1/agent/result') actions.push('lookup');
     return route.continue();
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => faults.push(error.name));
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.locator(`.st-root [name=${name}]`);
+  const capture = async name => {
+    const dir = process.env.XMESH_PORTAL_SCREENSHOTS;
+    if (dir) await page.screenshot({ path: join(dir, `loopback-${name}.png`), fullPage: true });
+  };
+  t.after(() => t.diagnostic(`Agent operations: ${actions.join(', ')}`));
+  const loginSecret = randomBytes(24).toString('hex');
   await page.goto(origin);
   await page.click('#switch');
   await page.fill('#email', 'local@example.invalid');
-  await page.locator('#credentials input[autocomplete=new-password]').fill(randomBytes(24).toString('hex'));
+  await page.locator('#credentials input[autocomplete=new-password]').fill(loginSecret);
   await page.click('#signin');
   const bootstrap = page.waitForResponse('**/v1/bootstrap');
   await page.click('#add');
@@ -104,15 +112,16 @@ test('loopback console, managed Agent, lost restart response and embedded Pi', {
   await page.check('[name=access][value=readonly]');
   await page.fill('#agent-retention', '14');
   await page.click('#config-apply');
+  await page.click('#agent-continue');
   await expect(page.locator('#agent-revision')).toHaveText('版本 2');
 
   // Drop the confirmed reply at the browser boundary, after the actual device
-  // and platform have completed the restart and recorded its outcome.
+  // and platform have completed the reload and recorded its outcome.
   await page.evaluate(() => {
     const fetch = window.fetch;
     window.fetch = async (path, init) => {
       const response = await fetch(path, init);
-      if (path === '/v1/agent' && JSON.parse(init.body).action === 'service.restart' && response.ok) {
+      if (path === '/v1/agent' && JSON.parse(init.body).action === 'service.reload' && response.ok) {
         window.fetch = fetch;
         throw new TypeError('interrupted');
       }
@@ -121,31 +130,100 @@ test('loopback console, managed Agent, lost restart response and embedded Pi', {
   });
   await page.click('#agent-restart');
   await page.click('#agent-continue');
-  await expect(page.locator('#agent-feedback')).toHaveText('重启请求已接受');
-  assert.deepEqual(actions, ['status', 'config.apply', 'status', 'service.restart', 'lookup', 'status']);
+  await expect(page.locator('#agent-feedback')).toHaveText('内核已重载');
+  assert.deepEqual(actions, ['status', 'config.preview', 'config.apply', 'status', 'service.reload', 'lookup', 'status']);
   await expect(page.locator('#agent-directory')).toHaveValue('src');
   await expect(page.locator('#agent-retention')).toHaveValue('14');
   await expect(page.locator('[name=access][value=readonly]')).toBeChecked();
+  await page.click('#tab-profile');
+  await page.fill('#profile-form [name=name]', '本地构建机');
+  await page.fill('#profile-form [name=tags]', 'loopback, test');
+  await page.click('#profile-form button');
+  await expect(page.locator('#profile-revision')).toHaveText('资料版本 1');
+  await page.click('#tab-config');
+  await capture('device');
+  await page.click('#config-copy');
+  await page.fill('#template-name', '本地只读模板');
+  await page.fill('#template-agent-retention', '15');
+  await click('保存模板');
+  await page.check('.targets input');
+  page.once('dialog', dialog => dialog.accept());
+  await click('下发到 1 台设备');
+  const completed = name => expect(page.locator('.event-row').filter({ hasText: name })).toContainText('已完成', { timeout: 16000 });
+  await completed('本地只读模板');
+  await page.click('[data-kind=overview]');
+  await page.click('#refresh');
+  await expect(page.locator('#devices h3')).toHaveText('本地构建机');
+  await page.click('.manage:enabled');
+  await expect(page.locator('#agent-retention')).toHaveValue('15');
   await page.click('#tab-ci');
-  await page.fill('#repo', 'example/private');
-  await page.click('#repo-form button');
-  await expect(page.locator('#agent-error')).toContainText('未授权');
+  await expect(page.locator('.st-root')).toContainText('托管实例 · 0');
+  await click('读取作业');
+  await expect.poll(() => actions.at(-1)).toBe('ci.jobs');
+  await expect(page.locator('.st-root [role=status]')).toBeEmpty();
+  await expect(page.locator('.st-root [role=alert]')).toBeHidden();
+  await page.click('[data-kind=pi]');
+  await click('新建模型配置');
+  await field('provider').selectOption('local');
+  await field('name').fill('回环模型');
+  await field('base_url').fill(`http://127.0.0.1:${provider.address().port}/v1`);
+  await field('models').fill('mock-chat');
+  await field('secret').fill(key);
+  await click('保存');
+  await click('下发');
+  await page.getByLabel('全选').check();
+  await click('预览变更');
+  const deploy = page.waitForResponse(r => r.url() === origin + '/v1/control' && r.request().postDataJSON().op === 'deploy');
+  await click('确认下发');
+  assert.equal((await (await deploy).json()).error, undefined);
+  await completed('回环模型');
+  await capture('tasks');
+  await page.click('[data-kind=overview]');
+  await page.click('.manage:enabled');
   await page.click('#tab-pi');
-  await page.fill('#pi-provider', 'local');
-  await page.fill('#pi-model', 'mock-chat');
-  await page.click('#pi-form button');
-  await expect(page.locator('#pi-current')).toHaveText('local / mock-chat');
+  await expect(field('model')).toHaveValue('mock-chat');
   for (const n of [1, 2, 3]) {
     if (n === 3) {
-      await page.click('#pi-reset');
-      await page.click('#agent-continue');
-      await expect(page.locator('#pi-empty')).toBeVisible();
+      await capture('pi');
+      await click('新建对话');
+      await expect(page.locator('.st-message')).toHaveCount(0);
     }
-    await page.fill('#pi-text', `message ${n}`);
-    await page.click('#pi-send');
-    await expect(page.locator('.reply p').last()).toHaveText(`reply ${n}`, { timeout: 12000 });
+    await expect(field('text')).toBeEnabled();
+    await field('text').fill(`message ${n}`);
+    await click('发送');
+    await expect(page.locator('.st-message:not(.st-user):has(button)').last()).toContainText(`reply ${n}`, { timeout: 12000 });
   }
   assert.deepEqual(turns, [1, 3, 1]);
-  assert.deepEqual(actions.slice(6), ['ci.bind', 'pi.configure', 'status', 'pi.chat', 'pi.chat', 'pi.reset', 'status', 'pi.chat']);
+  assert.equal(actions.filter(a => a === 'pi.send').length, 3);
+  await page.click('[data-kind=audit]');
+  await expect(page.locator('.event-row').filter({ hasText: 'service.reload' }).first()).toContainText('已完成');
+  await capture('audit');
+  // A fresh login has no shared cookies, tab state or cached transcript.
+  const second = await chromium.launch({ executablePath: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args: ['--no-proxy-server'] });
+  try {
+    const other = await second.newPage({ ignoreHTTPSErrors: true, serviceWorkers: 'block', locale: 'zh-CN' });
+    other.setDefaultTimeout(10000);
+    await other.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await other.goto(origin);
+    await other.fill('#email', 'local@example.invalid');
+    await other.locator('#credentials input[autocomplete^=current-]').fill(loginSecret);
+    await other.click('#signin');
+    await other.click('.manage:enabled');
+    await other.click('#tab-pi');
+    await other.locator('.st-session').filter({hasText:'message 1'}).click();
+    await expect(other.locator('.st-message').last()).toContainText('reply 2');
+    await other.locator('.st-root [name=text]').fill('message 4');
+    await other.getByRole('button',{name:'发送',exact:true}).click();
+    await expect(other.locator('.st-message').last()).toContainText('reply 4', {timeout:12000});
+    assert.deepEqual(turns, [1, 3, 1, 5]);
+    if (process.env.XMESH_PORTAL_SCREENSHOTS) await other.screenshot({path:join(process.env.XMESH_PORTAL_SCREENSHOTS, 'loopback-resume.png'),fullPage:true});
+  } finally { await second.close(); }
+  const databases = (await readdir(join(root,'edge'))).filter(n=>n.startsWith('control.sqlite3'));
+  assert.ok(databases.length);
+  for (const file of databases) {
+    const bytes = await readFile(join(root,'edge',file));
+    for (const value of [key,'message 4','reply 4']) assert.equal(bytes.includes(value),false);
+  }
+  t.diagnostic('Fresh browser continued first session with five input messages. No cleartext fixture key or turn in control database.');
   assert.deepEqual(faults, []);
 });

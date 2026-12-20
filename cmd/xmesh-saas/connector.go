@@ -11,23 +11,26 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tzf1003/xmesh/internal/filelock"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/privdir"
-	"github.com/tzf1003/xmesh/internal/saaslink"
+	"github.com/tzf1003/xmesh/internal/saasagent"
+	"github.com/tzf1003/xmesh/internal/saasdaemon"
 	"github.com/tzf1003/xmesh/internal/saaslogin"
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 type connectorSettings struct {
-	Route string `json:"route"`
-	STUN  string `json:"stun,omitempty"`
+	Version int    `json:"version,omitempty"`
+	Legacy  bool   `json:"legacy_connector,omitempty"`
+	Route   string `json:"route"`
+	STUN    string `json:"stun,omitempty"`
 }
+
+var openConnectorConsent = saaslogin.OpenCloudConsent
 
 var errStopped = errors.New("连接器未就绪，请检查本机授权和后台服务")
 
@@ -58,34 +61,38 @@ func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 func (t localTransport) CloseIdleConnections() { t.tr.CloseIdleConnections() }
 
-// A stale runtime file left by a crash is not proof of a running instance.
-func running(state string) bool {
-	if privdir.Verify(state) != nil {
-		return false
+func (o options) checkGrant(c consent) error {
+	if o.readOnly && !c.ReadOnly {
+		return errors.New("请先通过 connect --readonly 确认只读权限")
 	}
-	probe, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	defer cancel()
-	lock, err := filelock.Acquire(probe, state+".lock")
-	if err == nil {
-		lock.Close()
-		return false
+	if o.workspace != "" {
+		path, err := filepath.Abs(o.workspace)
+		if err != nil {
+			return err
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || real != c.Workspace {
+			return errors.New("请先通过 connect 确认工作区变更")
+		}
 	}
-	return errors.Is(err, context.DeadlineExceeded)
+	return nil
 }
-func local(state, origin string) (string, *http.Client, error) {
-	if !running(state) {
-		return "", nil, errStopped
-	}
+
+func local(ctx context.Context, state, origin string) (string, *http.Client, error) {
 	c, err := readConsent(state, origin)
 	if err != nil {
 		return "", nil, err
+	}
+	var live saasagent.ConnectorStatus
+	if saasdaemon.CallIPC(ctx, state, "connector.status", &live) != nil || !live.Running || !live.Authorized || live.State != "ready" {
+		return "", nil, errStopped
 	}
 	var endpoint struct {
 		URL string `json:"url"`
 		Ref string `json:"local_token_ref"`
 	}
 	raw, err := os.ReadFile(filepath.Join(state, "connector.json"))
-	if err != nil || !saaswire.Decode(raw, &endpoint) {
+	if err != nil || !saaswire.Decode(raw, &endpoint) || endpoint.URL != live.URL {
 		return "", nil, errStopped
 	}
 	u, err := url.Parse(endpoint.URL)
@@ -98,66 +105,75 @@ func local(state, origin string) (string, *http.Client, error) {
 	}
 	return endpoint.URL, &http.Client{Transport: localTransport{u.Host, secret, &http.Transport{DialContext: (&net.Dialer{Timeout: time.Second}).DialContext}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
-func status(ctx context.Context, state, origin string) (saaslink.Metrics, error) {
-	var m saaslink.Metrics
-	u, client, err := local(state, origin)
+func connectorCommand(ctx context.Context, state, origin, action string, out io.Writer) error {
+	c, err := readConsent(state, origin)
 	if err != nil {
-		return m, err
+		return err
 	}
-	defer client.CloseIdleConnections()
-	ctx, stop := context.WithTimeout(ctx, 2*time.Second)
+	var st saasagent.ConnectorStatus
+	if err := saasdaemon.CallIPC(ctx, state, "connector."+action, &st); err != nil {
+		return err
+	}
+	if action != "enable" && action != "reauthorize" {
+		return json.NewEncoder(out).Encode(map[string]any{"connector": st})
+	}
+	ctx, stop := context.WithTimeout(ctx, 6*time.Minute)
 	defer stop()
-	r, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(u, "/mcp")+"/status", nil)
-	res, err := client.Do(r)
-	if err != nil {
-		return m, errStopped
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&m) != nil || m.URL != u {
-		return m, errStopped
-	}
-	return m, nil
-}
-func showStatus(ctx context.Context, state, origin string, out io.Writer) error {
-	m, err := status(ctx, state, origin)
-	if err != nil {
-		var runtime struct {
-			Route  string `json:"route"`
-			Online bool   `json:"online"`
-		}
-		raw, e := os.ReadFile(filepath.Join(state, "runtime.json"))
-		if e != nil || !saaswire.Decode(raw, &runtime) || !running(state) {
-			return err
-		}
-		return json.NewEncoder(out).Encode(runtime)
-	}
-	route := "relay"
-	if m.Path == "lan" || m.Path == "ipv6" || m.Path == "udp" {
-		route = "private-direct"
-	}
-	return json.NewEncoder(out).Encode(map[string]any{"route": route, "connector": m})
-}
-func waitConnected(ctx context.Context, state, origin string, out io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	for ctx.Err() == nil {
-		if m, e := status(ctx, state, origin); e == nil && m.Path != "connecting" && m.Path != "offline" {
-			fmt.Fprintln(out, "本地 MCP 已就绪", m.URL, "\nAI 客户端配置", filepath.Join(state, "mcp-stdio.json"))
+	opened := false
+	for {
+		switch st.State {
+		case "ready":
+			if !st.Running || !st.Authorized || st.URL == "" {
+				return errStopped
+			}
+			fmt.Fprintln(out, "本地 MCP 已就绪", st.URL, "\nAI 客户端配置", filepath.Join(state, "mcp-stdio.json"))
 			return nil
+		case "authorizing":
+			if !opened {
+				opened = true
+				fmt.Fprintln(out, "请在浏览器或云端控制台确认设备和 MCP 授权。")
+				if err := openConnectorConsent(ctx, origin, c.Tenant, st.AuthorizationURL); err != nil {
+					fmt.Fprintln(out, "请从控制台打开此设备的连接器授权页面。")
+				}
+			}
+		case "starting":
+		case "expired":
+			return saaslogin.ErrLoginRequired
+		default:
+			return errStopped
 		}
 		select {
 		case <-ctx.Done():
-			return errStopped
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		st = saasagent.ConnectorStatus{}
+		if err := saasdaemon.CallIPC(ctx, state, "connector.status", &st); err != nil {
+			return err
+		}
+	}
+}
+
+func waitConnected(ctx context.Context, state, origin string, out io.Writer) error {
+	wait, stop := context.WithTimeout(ctx, 45*time.Second)
+	defer stop()
+	for {
+		var st saasagent.ConnectorStatus
+		if saasdaemon.CallIPC(wait, state, "connector.status", &st) == nil {
+			return connectorCommand(ctx, state, origin, "enable", out)
+		}
+		select {
+		case <-wait.Done():
+			return saasdaemon.ErrIPC
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
-	return errStopped
 }
 
 // Stdio clients can consume generated config without a secret in any config
 // file, command line, environment variable or shell history.
 func stdio(ctx context.Context, state, origin string) error {
-	endpoint, client, err := local(state, origin)
+	endpoint, client, err := local(ctx, state, origin)
 	if err != nil {
 		return err
 	}

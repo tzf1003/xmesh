@@ -1,64 +1,176 @@
-# 设备端 Pi 对话
+# SaaS Pi device interface
 
-设备端 `saasagent` 向 `saaspi.New` 传入当前设备的租户私有目录。平台先核对账号、设备登记和管理会话，设备再校验 provider 与模型。Agent 的工作区授权应始终排除设备状态目录。
+This package bundles the device-side Pi conversation worker used by
+`internal/saaspi`. The authenticated owner management channel carries requests
+and streamed text. Provider traffic goes directly from the device to the
+configured model endpoint.
 
-## 构建与分发
+## Build and verify
 
-在仓库根目录使用 Node.js ≥ 22.19 和 Go 1.27.1。先生成 worker，再编译 `cmd/xmesh-saas`。同一份 JS 可用于全部 Go 交叉编译目标。
+Use Node.js 22.19 or later. Build the bundled worker before release builds of
+the Go agent.
 
 ```sh
 rtk npm --prefix packages/saas-pi ci --ignore-scripts --no-audit --no-fund
 rtk npm --prefix packages/saas-pi run build
-rtk env XMESH_PI_REQUIRE_BUNDLE=1 go test -mod=readonly -count=1 -race ./internal/saaspi
+rtk env XMESH_PI_REQUIRE_BUNDLE=1 go test -mod=readonly -count=1 -race ./internal/saaspi ./internal/saaswire
 ```
 
-如需在短路径执行 Mach-O，将 `node_modules/@esbuild/darwin-<arch>/bin/esbuild` 复制到私有 `/tmp` 子目录，用 `ESBUILD_BINARY_PATH` 指向该副本，并把 `GOTMPDIR` 指向该目录。
+The build writes a compressed CommonJS worker to
+`internal/saaspi/assets/worker.cjs.gz`, which is embedded in the Go binary.
+Each invocation extracts it to the private Pi state directory and removes the
+temporary file after use. The worker receives its request through standard
+input and returns newline-delimited JSON frames through standard output.
 
-构建将 [Pi Agent SDK](https://www.npmjs.com/package/@earendil-works/pi-agent-core) 和 [Pi AI](https://www.npmjs.com/package/@earendil-works/pi-ai) 的两个适配器打成 `internal/saaspi/assets/worker.cjs.gz`。该文件由 Git 忽略，Go 自动内嵌。仅源码构建可通过编译，缺少内嵌文件时对话返回 `ErrWorker`。发布测试设置 `XMESH_PI_REQUIRE_BUNDLE=1` 可让缺包直接报错。`TestEmbeddedPi` 运行实际内嵌脚本，以本机 HTTP 模拟服务检查请求和多轮历史。
+## Management actions
 
-目标设备需有同平台 Node.js ≥ 22.19。优先使用 `xmesh-saas` 可执行文件同目录的 `node` 或 `node.exe`，其次使用设备服务的 `PATH`。安装目录和 `PATH` 仅允许可信本地管理员或服务所有者写入。运行时只需 Go 程序和 Node.js，worker 每轮从内嵌资源解压到私有目录，退出后删除。使用随包 Node.js 时一并分发对应的许可文件。
+The agent accepts these actions on the authenticated owner channel. Request
+objects reject unknown fields. The command `id` is a 32-character hexadecimal
+request identifier and is used by `pi.stop` to identify a running `pi.send`.
 
-## 模型与凭据
-
-凭据由设备服务的环境注入。仅向该服务提供允许此设备访问的 provider 密钥。更新环境后重新启动设备服务。远端配置只接受下表标识与模型名。缺少设备凭据时可以保存模型，调用 `Chat` 返回 `ErrNotConfigured`。
-
-| provider | 设备环境变量 | 服务 |
+| Action | Input fields | Successful result |
 | --- | --- | --- |
-| `local` 或 `openai-compatible` | `XMESH_PI_LOCAL_BASE_URL`、`XMESH_PI_LOCAL_API_KEY` | 回环上的 OpenAI Chat Completions |
-| `openai` | `XMESH_PI_OPENAI_API_KEY` | OpenAI Chat Completions |
-| `anthropic` | `XMESH_PI_ANTHROPIC_API_KEY` | Anthropic Messages |
-| `google` | `XMESH_PI_GOOGLE_API_KEY` | Gemini OpenAI 兼容接口 |
-| `deepseek` | `XMESH_PI_DEEPSEEK_API_KEY` | DeepSeek |
-| `openrouter` | `XMESH_PI_OPENROUTER_API_KEY` | OpenRouter |
-| `xai` | `XMESH_PI_XAI_API_KEY` | xAI |
-| `groq` | `XMESH_PI_GROQ_API_KEY` | Groq |
-| `mistral` | `XMESH_PI_MISTRAL_API_KEY` | Mistral |
-| `qwen` | `XMESH_PI_QWEN_API_KEY` | 阿里云百炼中国内地兼容接口 |
-| `moonshot` | `XMESH_PI_MOONSHOT_API_KEY` | Moonshot 中国区 |
+| `pi.public_key` | `{}` | `{ "public_key": "base64-encoded 32 bytes" }` |
+| `pi.deploy` | `{ "sealed": "base64-encoded sealed bytes" }` | `{ "profile": profile }` |
+| `pi.remove` | `profile_id`, `revision` | `{ "ok": true }` |
+| `pi.profiles` | `{}` | `{ "profiles": [profile, ...] }` |
+| `pi.presets` | `{}` | `{ "presets": [...] }` |
+| `pi.runtime` | `{}` | Node and worker availability fields |
+| `pi.discover` or `pi.models` | `profile_id` | `models`, `model_names`, `truncated` |
+| `pi.test` | `profile_id`, optional `model` | `ok`, `latency_ms`, `model` |
+| `pi.send` | `profile_id`, optional `model`, optional `session_id`, `text` | `session_id`, `session`, `text` |
+| `pi.send` regeneration | `profile_id`, `session_id`, `regenerate: true` | New assistant text and updated session |
+| `pi.stop` | `request_id` | `{ "stopped": boolean }` |
+| `pi.sessions` | optional `query`, `profile_id`, `offset`, `limit` | `sessions`, `total`, optional `next_offset` |
+| `pi.history` | `session_id`, optional `before`, `limit` | `session`, `messages`, `total`, `next_before` |
+| `pi.rename` | `session_id`, `title` | `{ "session": summary }` |
+| `pi.delete` | `session_id` | `{ "ok": true }` |
 
-云端地址见 [provider.go](../../internal/saaspi/provider.go)。模型需支持对应接口和流式文本。模型 ID 最多 160 字节，可含字母、数字、点、下划线、连字符，分段可用 `/` 或 `:`，每段以字母或数字开头。
+An active streamed `pi.send` emits `delta` frames using its command ID and ends
+with a result frame. A configured `stream: false` suppresses intermediate
+deltas. The request remains cancellable while provider output is being read.
 
-## 回环联调
+A profile has the following public shape. `secret` is accepted only inside the
+sealed deployment and is never returned. `has_secret` is a status boolean.
 
-设备进程环境设置 `XMESH_PI_LOCAL_BASE_URL=http://127.0.0.1:11434/v1` 和 `XMESH_PI_LOCAL_API_KEY`。免鉴权模拟服务也应设置独立的随机测试值。地址支持 HTTP 或 HTTPS，主机限回环 IP 或 `localhost`，路径填写 API 根路径。设备拒绝重定向。密钥仅通过子进程标准输入传递给选定适配器。
-
-| 管理动作 | `input` | 成功的 `result` |
-| --- | --- | --- |
-| `pi.configure` | `{"provider":"local","model":"mock-chat"}` | `{"ok":true}` |
-| `pi.chat` | `{"text":"你好"}` | `{"text":"收到"}` |
-| `pi.reset` | `{}` | `{"ok":true}` |
-
-模拟服务接收 `POST /v1/chat/completions`，检查 Bearer 头、`model`、`messages`、`stream: true` 和 `max_tokens: 2048`。返回 `Content-Type: text/event-stream`，每个事件后保留空行。
-
-```text
-data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"收到"},"finish_reason":null}]}
-
-data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
-
-data: [DONE]
-
+```json
+{
+  "id": "company-gateway",
+  "name": "Company gateway",
+  "revision": 12,
+  "provider": "custom",
+  "protocol": "openai-completions",
+  "base_url": "https://models.example/v1",
+  "models": ["model-a", "model-b"],
+  "default_model": "model-a",
+  "model_names": {"model-a": "Model A"},
+  "temperature": 0.2,
+  "max_tokens": 2048,
+  "context_window": 32768,
+  "reasoning": "medium",
+  "timeout_seconds": 60,
+  "stream": true,
+  "concurrency": 2,
+  "has_secret": true
+}
 ```
 
-设备串行处理同一目录的写操作，等待和推理共用 75 秒预算，并遵循更早的调用方截止时间。输入上限 16 KiB，回复上限 2,048 tokens 和 32 KiB，解码后的上游流上限 2 MiB。仅接收正常结束的非空文本。工具集为空，工具调用、错误、截断、超限和取消的轮次均丢弃。
+Optional profile fields can be omitted. Supported protocol values are
+`openai-completions`, `openai-responses`, `anthropic-messages`, and
+`google-generative-ai`. Models are limited to 32 entries per profile. The
+default model must belong to the assigned model list. Provider and model IDs,
+addresses, reasoning settings, sampling settings and limits are validated on
+the device.
 
-模型选择与最近 12 轮、合计最多 64 KiB 的完整问答明文存于 `<租户目录>/pi/session.json`。Unix 目录为 `0700`，文件为 `0600`，Windows 采用私有目录 ACL。重置保留模型，换模型或 provider 清空历史。更换本地主机端点后，下一次请求从新对话开始。API Key 和上游错误正文不写入状态。清空只影响设备保存的对话，已发送的内容受所选服务的保留策略约束。
+## Deployment and credentials
+
+The Go result of `pi.public_key` has a `[]byte` value. JSON on the management
+wire serializes byte slices as base64 strings. The platform obtains each
+device's 32-byte receive key with `pi.public_key`, decodes that value,
+serializes a complete `PiProfile`, seals it with `saaswire.SealPi`, base64
+encodes the resulting `sealed` bytes and sends them using `pi.deploy`. The deployment channel must
+already authenticate the platform as the owner of that device.
+
+The device stores the receive private key and provider credential in the
+operating system credential service. Profile metadata and conversation history
+are held under the tenant-private state directory. Credential values are
+segmented into bounded credential-service entries and are not included in
+profiles, history, logs or error responses.
+
+Every deployment is a complete assigned snapshot. Equal revisions can update
+the authorized model subset and default model when the credential and other
+profile settings are unchanged. Credential changes require a higher revision.
+Removal records the revision high-water mark and clears local credential
+entries. A later deployment can restore the profile at the same revision as a
+removal, provided it is not below that high-water mark. The platform must
+revoke or rotate the corresponding provider credential to prevent use outside
+this device.
+
+`pi.profiles` returns profile IDs, revisions, authorized models, defaults and
+non-secret profile settings. It never returns API key material. API responses
+are bounded to the management message limit.
+
+## Protocols and model discovery
+
+`base_url` is an API root selected by the platform. The device validates its
+scheme, host, path and port, disallows URL user information and query strings,
+and rejects HTTP except for loopback endpoints. Provider redirects are not
+followed. Local endpoints therefore need to be reachable from the device.
+
+| Protocol | Chat route | Credential header | Model discovery |
+| --- | --- | --- | --- |
+| `openai-completions` | `POST /chat/completions` | `Authorization: Bearer` | `GET /models` |
+| `openai-responses` | `POST /responses` | `Authorization: Bearer` | `GET /models` |
+| `anthropic-messages` | `POST /v1/messages` | `x-api-key` | `GET /v1/models` |
+| `google-generative-ai` | `POST /v1beta/models/{model}:streamGenerateContent` | `x-goog-api-key` | `GET /v1beta/models` |
+
+The SDK adapter handles each protocol's message, sampling, output-token and
+reasoning parameters. Discovery is read-only and paginates supported provider
+model-list responses. Discovered IDs are returned to the caller and can be
+used only after they are included in a deployed assignment.
+
+Available presets include OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter,
+Qwen, Moonshot, xAI, Groq, Mistral, local loopback and custom gateways. A
+preset supplies defaults for provider, protocol and address. The platform
+selects model IDs and can override the address before sealing a profile.
+
+## Conversations and history
+
+Sessions and complete user/assistant turns are persisted on the device. The
+history API returns messages in chronological order and supports backwards
+pagination. Session listing supports pagination and case-insensitive full-text
+search through titles, model IDs and message text.
+
+Changing the selected profile, model or destination while continuing an
+existing session creates a linked session with `parent_id`; the source session
+is retained. Regeneration replaces the most recent assistant response in the
+same session. Rename and delete operate on a selected session. Existing
+single-session state is imported as session ID `legacy` when the Pi catalog is
+first initialized. Deleting the imported session also clears the legacy copy
+so it is not imported again.
+
+The full stored history is retained subject to the per-session 128 MiB safety
+limit. Before a request, the device selects the most recent complete turns
+that fit the configured context window and output allowance. Input is limited
+to 16 KiB and assistant output to 32 KiB. Failed, cancelled, tool-call,
+truncated or over-limit responses are not committed as turns. Text is stored
+on the device and is sent to the configured provider when continuing a
+conversation.
+
+The agent cancels work on `pi.stop`, request cancellation, profile revocation
+and profile changes. A stop accepted before the atomic history commit leaves
+the turn uncommitted. Once that commit starts, `pi.stop` reports
+`stopped: false`. A same-session request is serialized. Per-profile
+concurrency defaults to one and can be configured up to eight. The outer
+management request deadline is 80 seconds; profile timeout can be set from one
+to 75 seconds.
+
+## Verification boundaries
+
+Tests use temporary state directories, a mocked credential service and local
+HTTP test servers. They verify protocol requests, streaming and non-streaming
+responses, model discovery, session migration and management actions. These
+checks do not establish operation against an installed device runtime, a real
+operating-system credential service, a live provider, or a cloud-to-device
+deployment path. The platform remains responsible for encrypted cloud storage,
+scheduling and dispatch.

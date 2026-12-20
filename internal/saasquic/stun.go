@@ -49,14 +49,27 @@ func (e *Endpoint) startDiscovery(server string) error {
 	return nil
 }
 
+// ManagedSTUN distinguishes an owner-supplied public service from a trusted
+// private deployment's local setting. The marker stays inside the process.
+func ManagedSTUN(server string) string {
+	if server == "off" || server == "" {
+		return ""
+	}
+	return "public-stun:" + server
+}
+
 func (e *Endpoint) stunRefresh(server string) (func(), error) {
+	server, managed := strings.CutPrefix(server, "public-stun:")
+	allowed := func(ip netip.Addr) bool {
+		return (!managed || publicIP(ip)) && e.allowedIP(ip)
+	}
 	host, port, err := net.SplitHostPort(strings.TrimPrefix(server, "stun:"))
 	n, perr := strconv.ParseUint(port, 10, 16)
 	if err != nil || perr != nil || n == 0 || host == "" || len(host) > 253 || strings.ContainsAny(host, "/?#@% ") {
 		return nil, errSTUN
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if !e.allowedIP(ip) {
+		if !allowed(ip) {
 			return nil, errSTUN
 		}
 	} else if e.loop && !strings.EqualFold(host, "localhost") {
@@ -76,7 +89,7 @@ func (e *Endpoint) stunRefresh(server string) (func(), error) {
 			for _, ip := range ips {
 				// Resolver results may use the IPv4-mapped form even for A records.
 				ip = ip.Unmap()
-				if s == e.socket(ip) && e.allowedIP(ip) {
+				if s == e.socket(ip) && allowed(ip) {
 					server := netip.AddrPortFrom(ip, uint16(n))
 					wg.Go(func() { e.discover(ctx, s, server) })
 					break
