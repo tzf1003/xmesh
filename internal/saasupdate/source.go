@@ -3,6 +3,7 @@ package saasupdate
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -15,9 +16,12 @@ import (
 )
 
 const (
-	githubRoot = "https://github.com/tzf1003/xmesh/releases/download"
-	githubAPI  = "https://api.github.com/repos/tzf1003/xmesh/releases"
+	githubReleases = "https://github.com/tzf1003/xmesh/releases"
+	githubRoot     = githubReleases + "/download"
+	githubAPI      = "https://api.github.com/repos/tzf1003/xmesh/releases"
 )
+
+var errDiscoveryLimit = errors.New("GitHub 发布列表查询达到限额，请稍后重试或通过 --version 指定版本")
 
 type source struct {
 	offline, root string
@@ -77,7 +81,19 @@ func (s source) open(ctx context.Context, path string) (io.ReadCloser, error) {
 		return nil, errors.New("下载失败，请核对网络和 HTTPS 证书")
 	}
 	if resp.StatusCode != http.StatusOK {
+		limited := strings.HasPrefix(path, githubAPI+"?") && resp.StatusCode == http.StatusTooManyRequests
+		if strings.HasPrefix(path, githubAPI+"?") && resp.StatusCode == http.StatusForbidden {
+			limited = resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+			if !limited {
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+				message := strings.ToLower(string(body))
+				limited = strings.Contains(message, "rate limit") || strings.Contains(message, "rate-limit")
+			}
+		}
 		resp.Body.Close()
+		if limited {
+			return nil, errDiscoveryLimit
+		}
 		return nil, fmt.Errorf("发布服务返回 HTTP %d", resp.StatusCode)
 	}
 	return resp.Body, nil
@@ -100,6 +116,9 @@ func (s source) newest(ctx context.Context) (string, error) {
 	var best string
 	for page := 1; page <= 10; page++ {
 		data, err := s.read(ctx, fmt.Sprintf("%s?per_page=100&page=%d", githubAPI, page), 16<<20)
+		if errors.Is(err, errDiscoveryLimit) {
+			return s.newestFromFeed(ctx, best)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -123,6 +142,46 @@ func (s source) newest(ctx context.Context) (string, error) {
 	}
 	if best == "" {
 		return "", errors.New("未找到 SaaS 预发布版本，请用 --version 指定版本")
+	}
+	return best, nil
+}
+
+// The public feed is a version hint when the unauthenticated REST quota is
+// exhausted. Never follow feed links. resolve constructs the usual download
+// URLs and verifies the publisher, channel, version and signature as before.
+func (s source) newestFromFeed(ctx context.Context, best string) (string, error) {
+	data, err := s.read(ctx, githubReleases+".atom", 2<<20)
+	if err != nil {
+		return "", errors.Join(errDiscoveryLimit, err)
+	}
+	var feed struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2005/Atom feed"`
+		Entries []struct {
+			ID    string `xml:"http://www.w3.org/2005/Atom id"`
+			Links []struct {
+				Rel  string `xml:"rel,attr"`
+				Href string `xml:"href,attr"`
+			} `xml:"http://www.w3.org/2005/Atom link"`
+		} `xml:"http://www.w3.org/2005/Atom entry"`
+	}
+	if xml.Unmarshal(data, &feed) != nil {
+		return "", errDiscoveryLimit
+	}
+	// A truncated feed may omit a more recent version seen on an earlier
+	// page of the API. Keep the higher of the two candidates.
+	for _, entry := range feed.Entries {
+		for _, link := range entry.Links {
+			v, ok := strings.CutPrefix(link.Href, githubReleases+"/tag/saas-")
+			if !ok || link.Rel != "alternate" || !validVersion(v) || !strings.HasSuffix(entry.ID, "/saas-"+v) {
+				continue
+			}
+			if best == "" || compare(v, best) > 0 {
+				best = v
+			}
+		}
+	}
+	if best == "" {
+		return "", errDiscoveryLimit
 	}
 	return best, nil
 }

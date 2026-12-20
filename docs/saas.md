@@ -65,6 +65,8 @@ rtk xmesh-saas update
 
 `connector disable` 仅停用本机 MCP，设备管理、Pi 与 CI 继续运行。控制台可管理官方服务的下次登录自启。需要解除绑定时，`disconnect` 在本机确认后移除官方启动项并清除本机授权。平台上的设备登记需单独撤销。备份含设备私钥，按密钥材料保护和处置。更新程序只读取 SaaS 通道，按内置发行公钥验签并拒绝回退。更新后重启使用新版本。
 
+从 `v0.1.0-saas.7` 起，GitHub 版本列表查询触发限流时，客户端会改从该仓库的公开发布订阅查找版本。旧版设备遇到这一情况时，可用 `xmesh-saas update --check --version v0.1.0-saas.7` 核对目标，确认后执行 `xmesh-saas update --version v0.1.0-saas.7` 并重启 Agent。
+
 ### 本机工作区授权
 
 暂停该平台的 Agent 后，在设备终端执行 `xmesh-saas approve --server https://xs2api.com --workspace /absolute/workspace`。仅在允许平台授予工作区写权限时添加 `--unlock-readonly`。核对平台、设备、证书指纹和路径后确认。已有待重启配置时请先完成应用或回滚。下次启动项需使用新工作区，启动参数 `--readonly` 仍会限制写入。连接器的启停与重新授权可在 Agent 运行时执行。
