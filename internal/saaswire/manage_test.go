@@ -10,7 +10,9 @@ func TestManagementCommands(t *testing.T) {
 		action, input string
 		valid         bool
 	}{
-		{"status", `{}`, true}, {"service.restart", `{}`, true}, {"pi.reset", `{}`, true},
+		{"status", `{}`, true}, {"status", `{"config_only":true}`, true},
+		{"status", `{"config_only":"true"}`, false}, {"status", `{"config_only":true,"extra":1}`, false},
+		{"service.restart", `{"config_only":true}`, false}, {"service.restart", `{}`, true}, {"pi.reset", `{}`, true},
 		{"ci.bind", `{"repo":"owner/repo"}`, true}, {"ci.unbind", `{"repo":"owner/repo"}`, true},
 		{"pi.configure", `{"provider":"openai","model":"small"}`, true},
 		{"pi.chat", `{"text":"hello"}`, true},

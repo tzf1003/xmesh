@@ -554,6 +554,25 @@ func TestSettingsTrialAudit(t *testing.T) {
 	check(false)
 }
 
+// A template readback must work before Pi, runners and the OS service
+// manager are available. It must also retain the trial rollback receipt.
+func TestSettingsOnlyStatus(t *testing.T) {
+	s := bootSettings(t, settingsFixture(t))
+	cmd := saaswire.Command{ID: fmt.Sprintf("%032x", 1), Action: "status", Input: json.RawMessage(`{"config_only":true}`)}
+	for _, attempt := range []string{"", fmt.Sprintf("%032x", 2)} {
+		s.rolledBackAttempt = attempt
+		result, code := s.once(t.Context(), cmd)
+		info, ok := result.(map[string]any)
+		want := map[string]any{"config": s.settings}
+		if attempt != "" {
+			want["rolled_back_attempt"] = attempt
+		}
+		if code != "" || !ok || !reflect.DeepEqual(info, want) {
+			t.Fatalf("unexpected template status, error=%q", code)
+		}
+	}
+}
+
 func TestSettingsDispatch(t *testing.T) {
 	s := bootSettings(t, settingsFixture(t))
 	s.pi = saaspi.New(s.root)

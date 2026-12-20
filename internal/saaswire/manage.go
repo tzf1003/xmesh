@@ -19,6 +19,11 @@ const ProtocolV2 = "xmesh-agent-v2"
 const MaxMessage = 256 << 10
 const Timeout = 85 * time.Second
 
+// StatusInput keeps template verification independent of inventory probes.
+type StatusInput struct {
+	ConfigOnly bool `json:"config_only,omitempty"`
+}
+
 type Startup struct {
 	Enabled *bool `json:"enabled,omitempty"`
 }
@@ -68,7 +73,12 @@ func (cmd Command) Parse() any {
 		if Decode(cmd.Input, &p) {
 			return p
 		}
-	case "status", "update.check", "update.apply", "service.restart", "service.reload", "service.relaunch", "pi.reset":
+	case "status":
+		var p StatusInput
+		if Decode(cmd.Input, &p) {
+			return p
+		}
+	case "update.check", "update.apply", "service.restart", "service.reload", "service.relaunch", "pi.reset":
 		var p struct{}
 		if Decode(cmd.Input, &p) {
 			return p

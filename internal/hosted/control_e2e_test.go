@@ -258,7 +258,20 @@ func TestControlConfigRecovery(t *testing.T) {
 	current := settings
 	current.Revision = 5
 	current.RetentionDays = 12
-	f.replyV2(t, f.receive(t, "", "status"), record{"config": current})
+	// Existing v2 Agents reject new status fields. Only retry a read,
+	// using the legacy empty input and a fresh command identifier.
+	read := f.receive(t, "", "status")
+	if string(read.Input) != `{"config_only":true}` {
+		t.Fatal("template requested the full device inventory")
+	}
+	if err := saaswire.Send(t.Context(), f.ws, saaswire.Reply{ID: read.ID, Error: "invalid_request"}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := f.receive(t, "", "status")
+	if string(legacy.Input) != "{}" || legacy.ID == read.ID {
+		t.Fatal("missing compatible status read")
+	}
+	f.replyV2(t, legacy, record{"config": current})
 	cmd := f.receive(t, id, "config.apply")
 	if cmd.Parse().(saaswire.Config).Revision != 5 {
 		t.Fatal("missing base version")
@@ -279,7 +292,11 @@ func TestControlConfigRecovery(t *testing.T) {
 	f.connectV2(t)
 	f.p.control.notify()
 	settings.Revision = 6
-	f.replyV2(t, f.receive(t, "", "status"), record{"config": settings})
+	readback := f.receive(t, "", "status")
+	if string(readback.Input) != `{"config_only":true}` {
+		t.Fatal("recovery requested the full device inventory")
+	}
+	f.replyV2(t, readback, record{"config": settings})
 	f.waitTask(t, id, "succeeded")
 	f.controlOperation(t, record{"op": "retry", "id": id}, 409)
 }

@@ -14,11 +14,28 @@ import (
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
+// Keep the active revision, staged config and rollback receipt consistent.
+// Runner discovery, Pi and OS service queries can block independently.
+func (s *Service) statusSettings(only bool) map[string]any {
+	s.management.Lock()
+	defer s.management.Unlock()
+	status := map[string]any{"config": copyConfig(s.settings)}
+	if s.rolledBackAttempt != "" {
+		status["rolled_back_attempt"] = s.rolledBackAttempt
+	}
+	if !only {
+		status["started_at"] = s.started
+		status["tools"] = s.settings.Tools()
+		status["pending_config"] = s.pendingConfig()
+	}
+	return status
+}
+
 func (s *Service) dispatch(ctx context.Context, cmd saaswire.Command) (out any, code string) {
 	return s.dispatchStream(ctx, cmd, nil)
 }
 func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit func(string)) (out any, code string) {
-	if cmd.Action == "update.apply" || cmd.Action == "status" || strings.HasPrefix(cmd.Action, "config.") || strings.HasPrefix(cmd.Action, "service.") {
+	if cmd.Action == "update.apply" || strings.HasPrefix(cmd.Action, "config.") || strings.HasPrefix(cmd.Action, "service.") {
 		s.management.Lock()
 		defer s.management.Unlock()
 	}
@@ -54,12 +71,20 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 	}()
 	switch cmd.Action {
 	case "status":
+		only := in.(saaswire.StatusInput).ConfigOnly
+		status := s.statusSettings(only)
+		if only {
+			return status, ""
+		}
 		provider, model := s.pi.Model()
 		runners := []saasci.Runner{}
 		if s.ci != nil {
 			runners = s.ci.Status()
 		}
-		status := map[string]any{"role": "agent", "version": s.opt.Version, "started_at": s.started, "route": s.opt.Route.Kind, "direction": "outbound", "config": s.settings, "runners": runners, "pi": saaswire.Model{Provider: provider, Model: model}}
+		status["role"], status["version"] = "agent", s.opt.Version
+		status["route"], status["direction"] = s.opt.Route.Kind, "outbound"
+		status["runners"] = runners
+		status["pi"] = saaswire.Model{Provider: provider, Model: model}
 		status["connector"] = s.connectorStatus()
 		status["platform"] = runtime.GOOS
 		status["arch"] = runtime.GOARCH
@@ -70,11 +95,6 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 			status["startup"] = info
 		}
 		status["device_id"] = s.opt.Binding.DeviceID
-		status["tools"] = s.settings.Tools()
-		status["pending_config"] = s.pendingConfig()
-		if s.rolledBackAttempt != "" {
-			status["rolled_back_attempt"] = s.rolledBackAttempt
-		}
 		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "ci.v2"}
 		return status, ""
 	case "config.preview":

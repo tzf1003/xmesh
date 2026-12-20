@@ -355,7 +355,12 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 	}
 	var expected saaswire.Config
 	readConfig := func() (saaswire.Config, bool, bool) {
-		reply := t.exchange(ctx, j.device, ch, saaswire.Command{ID: newTraceID(), Action: "status", Input: asRaw(record{})})
+		// A full status can wait for the service manager or for a runner
+		// registration. Older v2 Agents reject the new field explicitly.
+		reply := t.exchange(ctx, j.device, ch, saaswire.Command{ID: newTraceID(), Action: "status", Input: asRaw(saaswire.StatusInput{ConfigOnly: true})})
+		if reply.Error == "invalid_request" {
+			reply = t.exchange(ctx, j.device, ch, saaswire.Command{ID: newTraceID(), Action: "status", Input: asRaw(record{})})
+		}
 		var s struct {
 			Config     saaswire.Config `json:"config"`
 			RolledBack string          `json:"rolled_back_attempt"`
