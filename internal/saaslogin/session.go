@@ -34,9 +34,10 @@ const (
 var ErrLoginRequired = errors.New("连接器需要重新登录")
 
 var (
-	errTarget  = errors.New("请核对已绑定设备的平台地址和租户")
-	errStorage = errors.New("无法安全读写系统钥匙串，请检查系统凭据服务和访问授权")
-	errInvalid = errors.New("连接器登录记录无效，请清除本机登录后重试")
+	errTarget = errors.New("请核对已绑定设备的平台地址和租户")
+	// ErrStorageUnavailable means the system credential service cannot be used yet.
+	ErrStorageUnavailable = errors.New("无法安全读写系统钥匙串，请检查系统凭据服务和访问授权")
+	errInvalid            = errors.New("连接器登录记录无效，请清除本机登录后重试")
 	// CTR-OAUTH-01 issues opaque identifiers and bearer values using base64url.
 	opaque        = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,512}$`)
 	defaultClient = newClient(nil, openBrowser)
@@ -124,7 +125,7 @@ func (a *account) readLocal() (string, error) {
 		return "", ErrLoginRequired
 	}
 	if err != nil {
-		return "", errStorage
+		return "", ErrStorageUnavailable
 	}
 	if len(value) != 43 {
 		return "", errInvalid
@@ -142,7 +143,7 @@ func (a *account) load() (*credential, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, errStorage
+		return nil, ErrStorageUnavailable
 	}
 	var cred credential
 	if len(raw) > 2560 || jsonv2.Unmarshal([]byte(raw), &cred, jsonv2.RejectUnknownMembers(true)) != nil ||
@@ -152,7 +153,7 @@ func (a *account) load() (*credential, error) {
 		return nil, errInvalid
 	}
 	cred.Local, err = a.readLocal()
-	if errors.Is(err, errStorage) {
+	if errors.Is(err, ErrStorageUnavailable) {
 		return nil, err
 	}
 	if err != nil || localHash(cred.Local) != cred.LocalHash || cred.Local == cred.Access || cred.Local == cred.Refresh {
@@ -167,10 +168,10 @@ func (a *account) save(cred *credential, initial bool) error {
 	cred.LocalHash = localHash(cred.Local)
 	data, err := json.Marshal(cred)
 	if err != nil || len(data) > 2560 {
-		return errStorage
+		return ErrStorageUnavailable
 	}
 	if initial && keyring.Set(localService, a.user, cred.Local) != nil {
-		return errStorage
+		return ErrStorageUnavailable
 	}
 	if keyring.Set(service, a.user, string(data)) == nil {
 		if stored, err := a.load(); err == nil && stored != nil && *stored == *cred {
@@ -180,7 +181,7 @@ func (a *account) save(cred *credential, initial bool) error {
 	if initial {
 		_ = a.forget()
 	}
-	return errStorage
+	return ErrStorageUnavailable
 }
 
 // Session keeps its local bearer separate from its rotating OAuth grant.
@@ -373,10 +374,10 @@ func (a *account) forget() error {
 	var result error
 	for _, name := range []string{localService, service} {
 		if err := keyring.Delete(name, a.user); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-			result = errStorage
+			result = ErrStorageUnavailable
 		}
 		if _, err := keyring.Get(name, a.user); !errors.Is(err, keyring.ErrNotFound) {
-			result = errStorage
+			result = ErrStorageUnavailable
 		}
 	}
 	return result

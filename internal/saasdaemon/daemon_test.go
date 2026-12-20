@@ -74,9 +74,13 @@ func TestLaunchAgent(t *testing.T) {
 	data, err := s.installed()
 	var plist struct {
 		Args []string `xml:"dict>array>string"`
+		Path string   `xml:"dict>dict>string"`
 	}
 	if err != nil || xml.Unmarshal(data, &plist) != nil || !slices.Equal(plist.Args, []string{s.executable, "connector", "run", "--server", testOrigin}) {
 		t.Fatalf("invalid program arguments %q, %v", plist.Args, err)
+	}
+	if plist.Path != "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" {
+		t.Fatal("launchd needs the standard package manager paths for Pi and native runners")
 	}
 	if runtime.GOOS == "darwin" {
 		if err := exec.CommandContext(t.Context(), "/usr/bin/plutil", "-lint", s.path()).Run(); err != nil {

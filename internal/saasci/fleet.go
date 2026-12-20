@@ -37,6 +37,7 @@ type instance struct {
 	dir       string
 	processes []*listener
 	lease     *os.File
+	rollback  *adoptionRollback
 }
 
 type fleet struct {
@@ -119,17 +120,27 @@ func (f *fleet) restore() {
 }
 func auto(in request) bool { return in.Autostart == nil || *in.Autostart }
 func (f *fleet) save() error {
+	return f.publish(nil)
+}
+func (f *fleet) publish(ready func() bool) error {
 	rows := make([]record, 0, len(f.items))
 	for _, i := range f.items {
+		if i.rollback != nil {
+			continue // provisional owner draining a job from a failed handoff
+		}
 		rows = append(rows, i.record)
 	}
 	slices.SortFunc(rows, func(a, b record) int { return strings.Compare(a.Request.ID, b.Request.ID) })
-	return saveJSON(f.dir, fleetFile, map[string]any{"items": rows})
+	return saveJSONIf(f.dir, fleetFile, map[string]any{"items": rows}, ready)
 }
 func (f *fleet) close() {
 	f.gate <- struct{}{}
 	defer func() { <-f.gate }()
 	for _, i := range f.items {
+		if i.rollback != nil {
+			// The manager context has already shut down all children.
+			_ = f.finishRollback(i)
+		}
 		i.close()
 	}
 }
@@ -147,6 +158,12 @@ func (i *instance) stop() {
 	i.processes = nil
 }
 func (i *instance) state() string {
+	if i.rollback != nil {
+		if i.rollback.failed {
+			return "failed"
+		}
+		return "draining"
+	}
 	if i.Paused {
 		for _, p := range i.processes {
 			if p.state() == "busy" {
@@ -296,9 +313,17 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 			return nil, code
 		}
 	}
-	return f.snapshot(false), ""
+	out := f.snapshot(false)
+	if cmd.Action == "ci.takeover" {
+		for _, b := range out.Runners {
+			if b.ID == in.ID && b.Status == "failed" {
+				return nil, "ci_failed"
+			}
+		}
+	}
+	return out, ""
 }
-func (f *fleet) install(ctx context.Context, in request, adopt bool) (code string) {
+func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 	var ext external
 	if adopt {
 		var ok bool
@@ -315,7 +340,19 @@ func (f *fleet) install(ctx context.Context, in request, adopt bool) (code strin
 	public := in
 	public.Source.Secret = ""
 	if prev := f.items[in.ID]; prev != nil {
+		if prev.rollback != nil {
+			return "ci_busy"
+		}
 		if prev.Adopted == adopt && reflect.DeepEqual(prev.Request, public) {
+			if adopt && !prev.ownsRegistration() {
+				return "ci_failed"
+			}
+			if adopt && !prev.adoptionReady() {
+				if prev.state() == "failed" {
+					return "ci_failed"
+				}
+				return "ci_busy"
+			}
 			return ""
 		}
 		return "revision_conflict"
@@ -336,64 +373,30 @@ func (f *fleet) install(ctx context.Context, in request, adopt bool) (code strin
 		}
 	}
 	i := &instance{record: record{Request: public, Adopted: adopt}, dir: f.path(in.ID)}
+	if adopt {
+		return f.adopt(ctx, i, in, ext)
+	}
+	if err := os.Mkdir(i.dir, 0700); err != nil {
+		return "ci_failed"
+	}
 	committed := false
-	var old handoff
-	var stopped bool
 	defer func() {
 		if !committed {
-			i.stop()
-			if stopped && old.restore() != nil {
-				code = "ci_failed"
-			}
 			i.close()
+			_ = i.removeManaged()
 			delete(f.items, in.ID)
 		}
 	}()
-	if adopt {
-		if err := f.verifyExternal(ctx, in, ext, "idle"); err != nil {
-			return ciCode(err)
-		}
-		if err := f.claim(ctx, i, ext); err != nil {
-			return ciCode(err)
-		}
-		if ext.service {
-			var err error
-			old, err = f.service(ctx, ext, f.dir)
-			if err != nil {
-				return ciCode(err)
-			}
-			if active, err := f.running(ctx, ext.dir, true); err != nil || active {
-				return "ci_busy"
-			}
-			if err = old.stop(ctx); err != nil {
-				return ciCode(err)
-			}
-			stopped = true
-		}
-		if err := f.verifyExternal(ctx, in, ext, "offline"); err != nil {
-			return ciCode(err)
-		}
-	} else {
-		if err := os.Mkdir(i.dir, 0700); err != nil {
+	for slot := 0; slot < in.Concurrency; slot++ {
+		dir := i.slot(slot)
+		if os.Mkdir(dir, 0700) != nil {
 			return "ci_failed"
 		}
-		defer func() {
-			if !committed {
-				i.stop()
-				_ = os.RemoveAll(i.dir)
-			}
-		}()
-		for slot := 0; slot < in.Concurrency; slot++ {
-			dir := i.slot(slot)
-			if os.Mkdir(dir, 0700) != nil {
-				return "ci_failed"
-			}
-			if in.Source.Provider == "gitlab" && i.initManager(dir) != nil {
-				return "ci_failed"
-			}
-			if err := f.prepare(ctx, slotRequest(in, slot), dir, false); err != nil {
-				return ciCode(err)
-			}
+		if in.Source.Provider == "gitlab" && i.initManager(dir) != nil {
+			return "ci_failed"
+		}
+		if err := f.prepare(ctx, slotRequest(in, slot), dir, false); err != nil {
+			return ciCode(err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -401,19 +404,6 @@ func (f *fleet) install(ctx context.Context, in request, adopt bool) (code strin
 	}
 	if err := f.launch(i); err != nil {
 		return ciCode(err)
-	}
-	if adopt {
-		if err := f.verifyExternal(ctx, in, ext, "online"); err != nil {
-			return ciCode(err)
-		}
-	}
-	if adopt && i.state() == "failed" {
-		return "ci_failed"
-	}
-	if stopped {
-		if err := old.disable(ctx); err != nil {
-			return ciCode(err)
-		}
 	}
 	if ctx.Err() != nil {
 		return ciCode(ctx.Err())
@@ -448,7 +438,7 @@ func (f *fleet) launch(i *instance) error {
 	}
 	for n := 0; n < i.Request.Concurrency; n++ {
 		dir := i.slot(n)
-		if !realDir(dir) {
+		if !realDir(dir) || i.ensureWork(n) != nil {
 			i.stop()
 			return errState
 		}
@@ -470,6 +460,12 @@ func (f *fleet) change(ctx context.Context, id, action string) string {
 		}
 		return "ci_not_allowed"
 	}
+	if i.rollback != nil {
+		if i.rollback.failed && (remove || action == "ci.repair") {
+			return ciCode(f.finishRollback(i))
+		}
+		return "ci_busy"
+	}
 	if i.Detached > 0 && !remove {
 		return "ci_not_allowed"
 	}
@@ -481,6 +477,13 @@ func (f *fleet) change(ctx context.Context, id, action string) string {
 	}
 	if i.Adopted && action == "ci.upgrade" {
 		return "ci_not_allowed"
+	}
+	// A Worker can be visible before its start line reaches the local log.
+	// Do not stop an adopted slot on the strength of an idle log alone.
+	if i.Adopted && len(i.processes) != 0 && !i.Paused && i.state() != "busy" {
+		if active, err := f.running(ctx, i.dir, true); err != nil || active {
+			return "ci_busy"
+		}
 	}
 	if action == "ci.drain" {
 		if i.Paused {
@@ -532,7 +535,7 @@ func (f *fleet) change(ctx context.Context, id, action string) string {
 	i.stop()
 	if remove {
 		i.close()
-		if !i.Adopted && os.RemoveAll(i.dir) != nil {
+		if !i.Adopted && i.removeManaged() != nil {
 			return "ci_failed"
 		}
 		return ""

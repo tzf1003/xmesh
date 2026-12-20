@@ -174,9 +174,10 @@ func (c *controlStore) syncPi(tx *sql.Tx, tenant string, r controlRequest, data 
 	}
 	defer rows.Close()
 	type assignment struct {
-		device string
-		gen    uint64
-		models []string
+		device       string
+		gen          uint64
+		models       []string
+		defaultModel string
 	}
 	var targets []assignment
 	for rows.Next() {
@@ -189,7 +190,7 @@ func (c *controlStore) syncPi(tx *sql.Tx, tenant string, r controlRequest, data 
 		if e != nil || !saaswire.Decode(raw, &p) {
 			return "storage_unavailable"
 		}
-		targets = append(targets, assignment{j.device, j.generation, p.Models})
+		targets = append(targets, assignment{j.device, j.generation, p.Models, p.DefaultModel})
 	}
 	if rows.Err() != nil {
 		return "storage_unavailable"
@@ -202,10 +203,13 @@ func (c *controlStore) syncPi(tx *sql.Tx, tenant string, r controlRequest, data 
 	for _, target := range targets {
 		r.Op = "deploy"
 		models := slices.DeleteFunc(target.models, func(m string) bool { return !slices.Contains(p.Models, m) })
+		input := record{"models": models}
 		if revoke || len(models) == 0 {
 			r.Op = "revoke"
+		} else if slices.Contains(models, target.defaultModel) {
+			input["default_model"] = target.defaultModel
 		}
-		r.Input = asRaw(record{"models": models})
+		r.Input = asRaw(input)
 		if _, code := c.queue(tx, tenant, r, data, map[string]uint64{target.device: target.gen}); code != "" {
 			return code
 		}
@@ -283,18 +287,21 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 		}
 		defer ch.release()
 	}
-	var res sql.Result
-	var err error
+	var commandID string
 	if j.verifyOnly {
-		res, err = c.db.ExecContext(ctx, `UPDATE jobs SET check_after=unixepoch()+60 WHERE tenant=? AND id=? AND state='unknown' AND check_after<=unixepoch()`, t.id, j.id)
+		err := c.db.QueryRowContext(ctx, `UPDATE jobs SET check_after=unixepoch()+60 WHERE tenant=? AND id=? AND state='unknown' AND check_after<=unixepoch()
+			RETURNING COALESCE(attempt_id,id)`, t.id, j.id).Scan(&commandID)
+		if err != nil {
+			return
+		}
 	} else {
-		res, err = c.db.ExecContext(ctx, `UPDATE jobs SET state='running',updated=? WHERE tenant=? AND id=? AND state='queued'`, stamp(), t.id, j.id)
-	}
-	if err != nil {
-		return
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return
+		// Claim the persisted attempt atomically. The job ID still identifies
+		// the task, its encrypted payload and any CI binding across retries.
+		err := c.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated=? WHERE tenant=? AND id=? AND state='queued'
+			RETURNING COALESCE(attempt_id,id)`, stamp(), t.id, j.id).Scan(&commandID)
+		if err != nil {
+			return
+		}
 	}
 	finish := func(state, code string, receipt []byte) {
 		tx, e := c.db.Begin()
@@ -346,21 +353,28 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 			return
 		}
 	}
-	cmd := saaswire.Command{ID: j.id, Action: j.action, Input: raw}
 	var expected saaswire.Config
-	readConfig := func() (saaswire.Config, bool) {
+	readConfig := func() (saaswire.Config, bool, bool) {
 		reply := t.exchange(ctx, j.device, ch, saaswire.Command{ID: newTraceID(), Action: "status", Input: asRaw(record{})})
 		var s struct {
-			Config saaswire.Config `json:"config"`
+			Config     saaswire.Config `json:"config"`
+			RolledBack string          `json:"rolled_back_attempt"`
 		}
 		ok := reply.Error == "" && json.Unmarshal(reply.Result, &s) == nil && s.Config.Valid()
-		return s.Config, ok
+		return s.Config, ok, ok && commandID != "" && s.RolledBack == commandID
 	}
 	if j.verifyOnly {
 		// A missing acknowledgement is not permission to repeat an operation.
 		if j.kind == "template" {
-			actual, ok := readConfig()
-			if !ok || !saaswire.Decode(raw, &expected) || !sameConfig(expected, actual) {
+			actual, ok, rolledBack := readConfig()
+			if !ok || !saaswire.Decode(raw, &expected) {
+				return
+			}
+			if rolledBack && actual.Revision+1 == expected.Revision {
+				finish("failed", "config_rolled_back", asRaw(actual))
+				return
+			}
+			if !sameConfig(expected, actual) {
 				return
 			}
 			finish("succeeded", "", asRaw(actual))
@@ -369,14 +383,19 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 		}
 		return
 	}
+	cmd := saaswire.Command{ID: commandID, Action: j.action, Input: raw}
 	if j.kind == "template" {
-		current, ok := readConfig()
+		current, ok, _ := readConfig()
 		if !ok {
 			finish("failed", "agent_unavailable", nil)
 			return
 		}
 		if !saaswire.Decode(raw, &expected) {
 			finish("failed", "invalid_config", nil)
+			return
+		}
+		if commandID != j.id && sameConfig(expected, current) {
+			finish("succeeded", "", asRaw(current))
 			return
 		}
 		expected.Revision = current.Revision
@@ -412,11 +431,14 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 	}
 	reply := t.exchange(ctx, j.device, ch, cmd)
 	if reply.Error != "" {
-		state := "failed"
-		if reply.Error == "agent_unavailable" {
+		state, code := "failed", saaswire.ErrorCode(reply.Error)
+		// The acknowledgement, final audit entry or Pi credential cleanup
+		// can fail after the write commits. Resolve these by readback only.
+		switch code {
+		case "agent_unavailable", "agent_failed", "audit_unavailable", "pi_failed":
 			state = "unknown"
 		}
-		finish(state, saaswire.ErrorCode(reply.Error), nil)
+		finish(state, code, nil)
 		return
 	}
 	if j.kind == "template" {
@@ -432,7 +454,8 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 		if plan.Restart {
 			resp := t.exchange(ctx, j.device, ch, saaswire.Command{ID: newTraceID(), Action: "service.relaunch", Input: asRaw(record{})})
 			if resp.Error != "" && resp.Error != "agent_unavailable" {
-				finish("failed", saaswire.ErrorCode(resp.Error), nil)
+				// config.apply already staged the revision. Do not submit it again.
+				finish("unknown", saaswire.ErrorCode(resp.Error), nil)
 				return
 			}
 			next := t.awaitAgent(ctx, key, ch)
@@ -443,7 +466,11 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 			ch = next
 			defer ch.release()
 		}
-		actual, ok := readConfig()
+		actual, ok, rolledBack := readConfig()
+		if rolledBack && actual.Revision+1 == expected.Revision {
+			finish("failed", "config_rolled_back", asRaw(actual))
+			return
+		}
 		if !ok || !sameConfig(expected, actual) {
 			finish("unknown", "verification_failed", nil)
 			return

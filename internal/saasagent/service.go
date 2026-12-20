@@ -55,15 +55,16 @@ type Service struct {
 	recentMu         sync.Mutex
 	recent           map[string]outcome
 
-	opt      Options
-	root     string
-	log      *audit.Logger
-	pi       *saaspi.Manager
-	ci       *saasci.Manager
-	mu       sync.RWMutex // accepts can race an apply; configuration commands are serialized on one channel
-	current  *agent.Agent
-	settings saaswire.Config
-	started  time.Time
+	opt               Options
+	root              string
+	log               *audit.Logger
+	pi                *saaspi.Manager
+	ci                *saasci.Manager
+	mu                sync.RWMutex // accepts can race an apply; configuration commands are serialized on one channel
+	current           *agent.Agent
+	settings          saaswire.Config
+	started           time.Time
+	rolledBackAttempt string // prior failed trial, carried through the recovery boot
 }
 
 func Run(ctx context.Context, opt Options) error {
@@ -97,7 +98,8 @@ func Run(ctx context.Context, opt Options) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	s.restart = func() { stop(ErrRelaunch) }
-	if s.trialSettings() {
+	trial := s.trialSettings()
+	if trial {
 		watch := time.AfterFunc(60*time.Second, func() {
 			s.management.Lock()
 			defer s.management.Unlock()
@@ -118,13 +120,17 @@ func Run(ctx context.Context, opt Options) error {
 			fmt.Fprintln(opt.Output, "当前网络无法启动 UDP，已选择云端中继。")
 		}
 	}
-	s.log, err = audit.New(filepath.Join(dir, "audit"), retention(settings))
+	s.log, err = audit.New(filepath.Join(dir, "audit"), s.startupRetention(settings))
 	if err != nil {
 		return err
 	}
 	s.log.MetadataOnly()
 	defer s.log.Close()
 	if code := s.activate(settings, false); code != "" {
+		if trial {
+			s.logMessage("error", "试运行配置激活失败，将重启并恢复已确认的配置。")
+			return ErrRelaunch
+		}
 		return fmt.Errorf("无法启动 Agent，请检查工作区与配置 (%s)", code)
 	}
 	defer func() { s.current.Close() }()
@@ -139,8 +145,18 @@ func Run(ctx context.Context, opt Options) error {
 	err = hostclient.RunManaged(ctx, opt.State, opt.Binding, id, s.accept, s.log, func(active context.Context) error {
 		stopConnector := s.startConnectorControl(active)
 		defer stopConnector()
+		if trial {
+			if err := s.connectorControl.waitTrialListener(active, settings.ConnectorPort); err != nil {
+				return err
+			}
+		}
 		return s.manage(active, id)
 	})
+	if trial && ctx.Err() == nil && s.trialSettings() {
+		// loadSettings discards the attempted candidate on the next boot.
+		s.logMessage("error", "试运行配置未通过确认，将重启并恢复已确认的配置。")
+		return ErrRelaunch
+	}
 	if errors.Is(context.Cause(ctx), ErrRelaunch) {
 		return ErrRelaunch
 	}

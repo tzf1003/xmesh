@@ -84,6 +84,11 @@ func saveBindings(dir string, next bindings) error {
 }
 
 func saveJSON(dir, name string, next any) error {
+	return saveJSONIf(dir, name, next, nil)
+}
+
+// Perform the final liveness check after the potentially slow write and sync.
+func saveJSONIf(dir, name string, next any, ready func() bool) error {
 	data, err := json.Marshal(next)
 	if err != nil {
 		return errState
@@ -96,7 +101,10 @@ func saveJSON(dir, name string, next any) error {
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
-	if closeErr := f.Close(); err != nil || closeErr != nil || atomicfile.Replace(f.Name(), filepath.Join(dir, name)) != nil {
+	if closeErr := f.Close(); err != nil || closeErr != nil || ready != nil && !ready() {
+		return errState
+	}
+	if atomicfile.Replace(f.Name(), filepath.Join(dir, name)) != nil {
 		return errState
 	}
 	return nil

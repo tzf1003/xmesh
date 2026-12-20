@@ -49,7 +49,7 @@ func (f *fleet) api(ctx context.Context, s saaswire.CISource, method, path strin
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := f.client.Do(req)
+	resp, err := f.providerRequest(s.Provider, req)
 	if err != nil {
 		return ErrUnavailable
 	}

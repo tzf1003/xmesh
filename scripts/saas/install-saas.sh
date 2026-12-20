@@ -5,7 +5,7 @@ umask 077
 publisher='@@PUBLISHER@@'
 version='@@VERSION@@'
 root='@@ROOT@@'
-server='' offline='' migrate=false readonly_mode=false launch=true
+server='' offline='' migrate=false readonly_mode=false launch=true background=false
 fail() { printf 'xmesh-saas: %s\n' "$1" >&2; exit 1; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -19,14 +19,15 @@ while [ "$#" -gt 0 ]; do
       shift 2 ;;
     --migrate) migrate=true; shift ;;
     --readonly) readonly_mode=true; shift ;;
+    --background) background=true; shift ;;
     --no-launch) launch=false; shift ;;
-    --help|-h) echo 'bash install-saas.sh --server https://mesh.example.com [--version v0.1.0-saas.1] [--migrate] [--readonly] [--offline DIR] [--no-launch]'; exit 0 ;;
+    --help|-h) echo 'bash install-saas.sh --server https://mesh.example.com [--version v0.1.0-saas.1] [--migrate] [--readonly] [--background] [--offline DIR] [--no-launch]'; exit 0 ;;
     *) fail 'Unknown argument. See --help.' ;;
   esac
 done
 if "$launch"; then
   [[ "$server" =~ ^https://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[1-9][0-9]{0,4})?/?$ ]] || fail 'Supply an HTTPS origin using --server.'
-elif "$migrate"; then fail '--migrate requires launching connect.'; fi
+elif "$migrate" || "$background"; then fail '--migrate and --background require launching connect.'; fi
 [[ "$publisher" =~ ^[A-Za-z0-9+/]{68}$ ]] || fail 'Use the published installer with a pinned publisher key.'
 case "$(uname -s)" in
   Darwin) os=darwin ;;
@@ -90,6 +91,7 @@ if "$launch"; then
   args=(connect --server "$server")
   if "$migrate"; then args+=(--migrate); fi
   if "$readonly_mode"; then args+=(--readonly); fi
+  if "$background"; then args+=(--background); fi
   rm -rf "$tmp"
   trap - EXIT
   exec "$cli" "${args[@]}"

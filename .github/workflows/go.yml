@@ -186,6 +186,23 @@ jobs:
           } else {
             'supported=true' >> $env:GITHUB_OUTPUT
           }
+      - name: SaaS user service registration, startup controls and cleanup
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        shell: bash
+        env:
+          LOGIN_SESSION: ${{ steps.windows-session.outputs.supported }}
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then
+            ext=".exe"
+            if [ "$LOGIN_SESSION" != true ]; then
+              echo "::notice::Session 0 supports the Task Scheduler query only. A full login test requires an interactive user session."
+              export XMESH_TEST_SAAS_QUERY_ONLY=1
+            fi
+          fi
+          export XMESH_TEST_SAAS_LOGIN_BINARY="$RUNNER_TEMP/xmesh-saas$ext"
+          go build -o "$XMESH_TEST_SAAS_LOGIN_BINARY" ./cmd/xmesh-saas
+          go test ./cmd/xmesh-saas -run '^TestNativeSaaSLoginService$' -count=1 -v -timeout=180s
       - name: macOS LaunchAgent install, MCP verification and cleanup
         if: runner.os == 'macOS'
         run: go test -race ./cmd/xmesh -run '^TestOnboardingNativeService$' -count=1 -v -timeout=180s

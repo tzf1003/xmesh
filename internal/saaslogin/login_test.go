@@ -88,10 +88,10 @@ func TestCallbackFailure(t *testing.T) {
 func TestKeyringUnavailable(t *testing.T) {
 	f := newHostedLogin(t)
 	keyring.MockInitWithError(errors.New(randomValue()))
-	if s, err := Login(t.Context(), f.origin, testTenant, nil); s != nil || err != errStorage {
+	if s, err := Login(t.Context(), f.origin, testTenant, nil); s != nil || err != ErrStorageUnavailable {
 		t.Fatal("login accepted keyring failure")
 	}
-	if s, err := Restore(f.origin, testTenant); s != nil || err != errStorage || Forget(f.origin, testTenant) != errStorage {
+	if s, err := Restore(f.origin, testTenant); s != nil || err != ErrStorageUnavailable || Forget(f.origin, testTenant) != ErrStorageUnavailable {
 		t.Fatal("expected sanitized keyring errors")
 	}
 	if f.requests.Load() != 0 || f.opened.Load() != 0 {
@@ -103,7 +103,7 @@ func TestKeyringUnavailable(t *testing.T) {
 		keyring.MockInitWithError(errors.New(randomValue()))
 		return err
 	}
-	if s, err := Login(t.Context(), f.origin, testTenant, nil); s != nil || err != errStorage {
+	if s, err := Login(t.Context(), f.origin, testTenant, nil); s != nil || err != ErrStorageUnavailable {
 		t.Fatal("login activated a grant after a failed write")
 	}
 }

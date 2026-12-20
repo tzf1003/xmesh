@@ -885,6 +885,33 @@ test('SaaS portable commands select a compatible platform and verify the matchin
   await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connector enable --server '${origin}' --route relay`);
 });
 
+test('only an installed Agent offers login startup, and read-only is explicit and reset on reopen', async t => {
+  const { page } = await fixture(t, { saas: { json: release } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin);
+  await page.click('#launch');
+  await page.selectOption('#client-target', 'saas');
+  await page.check('#migrate');
+  await page.check('#launch-background');
+  await page.check('#launch-readonly');
+  await page.click('#copy-command');
+  assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct --migrate --readonly --background`);
+  await expect(page.locator('#launch-hint')).toContainText('MCP 连接器单独授权');
+  await checkWidths(page);
+  await capture(page, 'login-service-mobile');
+  await page.selectOption('#client-target', 'saas-linux-arm64');
+  await expect(page.locator('#launch-background-option')).toBeHidden();
+  await expect(page.locator('#launch-command')).toContainText('--migrate --readonly');
+  await expect(page.locator('#launch-command')).not.toContainText('--background');
+  await page.selectOption('#client-target', 'connector');
+  await expect(page.locator('#launch-options')).toBeHidden();
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connector enable --server '${origin}'`);
+  await page.keyboard.press('Escape');
+  await page.click('#launch');
+  await page.selectOption('#client-target', 'saas');
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connect --server '${origin}' --route private-direct`);
+});
+
 test('optional SaaS release rejects malformed metadata, keeps manual commands and respects an explicit target', async t => {
   const { page, routes } = await fixture(t);
   await page.goto(origin);
@@ -1343,6 +1370,24 @@ async function managedV2(t) {
   };
   return Object.assign(fixture, { commands, open });
 }
+
+test('connector distinguishes a locked login keyring, failed consent storage and a port conflict', async t => {
+  const { page, status, open } = await managedV2(t);
+  status.connector = { enabled: true, state: 'error', error: 'keyring_unavailable' };
+  await open();
+  await page.click('#tab-connector');
+  await expect(page.locator('#connector-notice')).toContainText('连接器会自动重试');
+  for (const [error, hint] of [
+    ['authorization_storage_failed', '设备未能保存本次授权'],
+    ['listen_failed', '端口是否已被占用'],
+    ['unknown_error_from_device', '请运行诊断'],
+  ]) {
+    status.connector.error = error;
+    await page.click('#agent-refresh');
+    await expect(page.locator('#connector-notice')).toContainText(hint);
+    await expect(page.locator('#copy-connector-config')).toBeHidden();
+  }
+});
 
 test('control v2 metadata saves independently of config, respects conflicts and distinguishes missing heartbeats', async t => {
   const fx = await managedV2(t);

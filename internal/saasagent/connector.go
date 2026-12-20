@@ -62,11 +62,12 @@ func (s *Service) listen(ctx context.Context, login Login) (*localListener, erro
 	s.mu.RLock()
 	port := s.settings.ConnectorPort
 	s.mu.RUnlock()
-	if port == 0 {
+	automatic := port == 0
+	if automatic {
 		port = 17689
 	}
 	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
+	if err != nil && automatic {
 		ln, err = net.Listen("tcp4", "127.0.0.1:0")
 	}
 	if err != nil {

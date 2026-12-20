@@ -43,7 +43,7 @@ func TestProviderTicket(t *testing.T) {
 			if err != nil || tok != want {
 				t.Fatal("ticket", err)
 			}
-			v := registration(in, tok)
+			v := registration(in, tok, "_work")
 			if strings.Contains(strings.Join(v.args, " "), tok) || !strings.Contains(strings.Join(v.env, " ")+v.input, tok) {
 				t.Fatal("credential channel")
 			}

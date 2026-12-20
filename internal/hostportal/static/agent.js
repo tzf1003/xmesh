@@ -23,6 +23,16 @@ const runnerLabels = new Map(Object.entries({
   backoff: '等待重试', stopping: '停止中', stopped: '已停止', broken: '异常', removing: '移除中',
 }));
 const errors = new Map(Object.entries({
+  keyring_unavailable: '系统凭据存储暂不可用。请在设备上解锁钥匙串，连接器会自动重试。也可点击运行诊断立即重试。',
+  authorization_storage_failed: '设备未能保存本次授权。请先在设备上解锁系统钥匙串，再重新授权。',
+  invalid_credentials: '本机保存的连接器凭据无效，请重新授权。',
+  authorization_required: '授权已失效，请重新授权。',
+  authorization_failed: '授权未完成，请检查平台连接和设备上的系统凭据存储，再重新授权。',
+  platform_unavailable: '暂时无法连接平台，连接器会自动重试。',
+  listen_failed: '无法启动本机回环监听，请检查端口是否已被占用。',
+  listener_closed: '本机回环监听已关闭，请重新启用连接器。',
+  invalid_settings: '本机连接器设置与当前设备登记不匹配，请核对后重新启用。',
+  save_failed: '无法保存本机连接器设置，请检查状态目录权限和磁盘空间。',
   update_failed: '更新失败，请检查设备网络、SaaS 发布版本与签名。',
   agent_unavailable: '管理通道暂不可用。请确认设备在线，旧版设备需升级到支持远程管理的 SaaS 客户端，再刷新状态。',
   agent_busy: '设备正在处理其他操作，请稍后重试。',

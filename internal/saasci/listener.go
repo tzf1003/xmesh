@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/ci"
@@ -71,33 +72,92 @@ func (h *jobHistory) handler(in request) func(string) {
 }
 
 type listener struct {
-	mu       sync.Mutex
-	status   string
-	emit     func(string)
-	pending  []byte
-	draining bool
-	cancel   context.CancelFunc
-	done     chan struct{}
+	mu          sync.Mutex
+	provider    string
+	forgejo     forgejoTask
+	giteaTaskID string
+	status      string
+	emit        func(string)
+	pending     []byte
+	overflow    bool
+	draining    bool
+	rollback    bool
+	remoteBusy  bool
+	completions uint64
+	exited      atomic.Bool
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
-func (p *listener) state() string { p.mu.Lock(); defer p.mu.Unlock(); return p.status }
-func (p *listener) stop()         { p.cancel(); <-p.done }
+func (p *listener) state() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.rollback || p.remoteBusy && p.status == "online" {
+		// Fence planned restarts until the old service owns the slot again.
+		return "busy"
+	}
+	return p.status
+}
+
+// A successful provider lookup may be stale. Require evidence from this child
+// as well, including the interval between Wait returning and log finalization.
+func (p *listener) ready() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.done:
+		return false
+	default:
+		return !p.exited.Load() && !p.draining && (p.status == "online" || p.status == "busy")
+	}
+}
+
+// Worker discovery can precede the listener's first job log. Keep the slot
+// reserved in that interval, without manufacturing a job record.
+func (p *listener) drainRollback(worker bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rollback, p.draining = true, true
+	if worker || p.status == "busy" || p.remoteBusy {
+		return true
+	}
+	p.cancel()
+	return false
+}
+func (p *listener) stop() { p.cancel(); <-p.done }
 func (p *listener) Write(data []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	size := len(data)
 	for len(data) != 0 {
 		line, rest, found := bytes.Cut(data, []byte{'\n'})
-		p.pending = append(p.pending, line[:min(len(line), 8192-len(p.pending))]...)
-		if found {
-			p.line(strings.ToLower(string(p.pending)))
+		if len(p.pending)+len(line) > 8192 {
+			p.overflow = true
 			p.pending = nil
+		}
+		if !p.overflow {
+			p.pending = append(p.pending, line...)
+		}
+		if found {
+			if !p.overflow {
+				p.line(string(p.pending))
+			}
+			p.pending = nil
+			p.overflow = false
 		}
 		data = rest
 	}
 	return size, nil
 }
 func (p *listener) line(line string) {
+	if p.provider == "gitea" && p.giteaLine(line) {
+		return
+	}
+	if p.provider == "forgejo" {
+		p.forgejoLine(line)
+		return
+	}
+	line = strings.ToLower(line)
 	switch {
 	case strings.Contains(line, "completed with result:"), strings.Contains(line, "job succeeded"), strings.Contains(line, "job failed"), strings.Contains(line, "task completed"), strings.Contains(line, "task finished"):
 		status := "completed"
@@ -109,11 +169,7 @@ func (p *listener) line(line string) {
 		case strings.Contains(line, "succeeded"):
 			status = "succeeded"
 		}
-		p.emit(status)
-		p.status = "online"
-		if p.draining {
-			p.cancel()
-		}
+		p.finishJob(status)
 	case strings.Contains(line, "running job:"), strings.Contains(line, "checking for jobs... received"), strings.Contains(line, "received task"), strings.Contains(line, "received job"):
 		p.status = "busy"
 		p.emit("busy")
@@ -123,15 +179,41 @@ func (p *listener) line(line string) {
 		}
 	}
 }
+
+// Called with mu held, after the runner has finished reporting the job.
+func (p *listener) finishJob(status string) {
+	p.completions++
+	p.remoteBusy = false
+	p.emit(status)
+	p.status = "online"
+	if p.draining {
+		p.cancel()
+	}
+}
+
 func startListener(parent context.Context, in request, dir string, emit func(string)) (*listener, error) {
+	run := daemon(in)
+	if in.Source.Provider == "forgejo" {
+		if err := forgejoEvents(in, dir, &run); err != nil {
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
-	cmd, cleanup, err := command(ctx, in, dir, daemon(in))
+	cmd, cleanup, err := command(ctx, in, dir, run)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	p := &listener{status: "starting", emit: emit, cancel: cancel, done: make(chan struct{})}
-	cmd.Stdout = p
+	p := &listener{provider: in.Source.Provider, status: "starting", emit: emit, cancel: cancel, done: make(chan struct{})}
+	if p.provider == "forgejo" {
+		// Only the daemon's stderr carries structured events. Job stdout is untrusted.
+		p.forgejo.base = strings.TrimRight(in.Source.BaseURL, "/")
+		if in.Mode == "isolated" {
+			cmd.Args = slices.Insert(cmd.Args, 2, "--log-driver=none")
+		}
+	} else if p.provider != "gitea" {
+		cmd.Stdout = p
+	}
 	cmd.Stderr = p
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -140,12 +222,14 @@ func startListener(parent context.Context, in request, dir string, emit func(str
 	go func() {
 		defer close(p.done)
 		_ = cmd.Wait()
+		p.exited.Store(true)
 		if ctx.Err() != nil {
 			cleanup()
 		}
 		cancel()
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		p.pending = nil
 		p.status = "failed"
 		p.emit("cancelled")
 	}()
@@ -157,7 +241,7 @@ func (p *listener) drain() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.draining = true
-	if p.status != "busy" {
+	if p.status != "busy" && !p.remoteBusy {
 		p.cancel()
 	}
 }

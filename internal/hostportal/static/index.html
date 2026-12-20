@@ -384,6 +384,10 @@
         <label><input type="radio" name="launch-mode" value="connect" checked>一条命令接入</label>
         <label><input type="radio" name="launch-mode" value="migrate" id="migrate">快速迁移</label>
       </div>
+      <div id="launch-options" hidden>
+        <label><input type="checkbox" id="launch-readonly">锁定工作区为只读</label>
+        <label id="launch-background-option"><input type="checkbox" id="launch-background">后台运行并在登录时启动</label>
+      </div>
       <label id="route-option">连接策略
         <select id="saas-route">
           <option value="private-direct">自动连接（推荐）</option>

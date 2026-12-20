@@ -210,15 +210,63 @@ func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
 	return nil
 }
 func (f *fleet) checkStopped(ctx context.Context, i *instance) error {
-	if i.lease == nil {
-		return ErrNotAllowed
-	}
-	ext, ok := inspect(i.dir)
-	if !ok || ext.ID != i.Request.ID || !matches(ext, i.Request) {
+	if !i.ownsRegistration() {
 		return ErrNotAllowed
 	}
 	if active, err := f.running(ctx, i.dir, false); err != nil || active {
 		return ErrNotAllowed
 	}
 	return nil
+}
+
+func (i *instance) ownsRegistration() bool {
+	if i.lease == nil {
+		return false
+	}
+	held, err := i.lease.Stat()
+	current, statErr := os.Lstat(filepath.Join(i.dir, ".xmesh-manager.lock"))
+	if err != nil || statErr != nil || !current.Mode().IsRegular() || !os.SameFile(held, current) {
+		return false
+	}
+	ext, ok := inspect(i.dir)
+	return ok && ext.ID == i.Request.ID && matches(ext, i.Request)
+}
+
+// Sample again after backup and while holding the directory lease. A busy
+// answer at this boundary aborts this attempt, even if the first GET was idle.
+func (f *fleet) beforeBootout(ctx context.Context, i *instance, in request, ext external) error {
+	if active, err := f.running(ctx, ext.dir, true); err != nil || active {
+		return ErrBusy
+	}
+	r, err := f.externalActivity(ctx, in, ext)
+	if err != nil {
+		return err
+	}
+	if !i.ownsRegistration() {
+		return ErrNotAllowed
+	}
+	if active, err := f.running(ctx, ext.dir, true); err != nil || active || r.Busy {
+		return ErrBusy
+	}
+	return ctx.Err()
+}
+
+type runnerActivity struct {
+	ID           int64
+	Name, Status string
+	Busy         bool
+}
+
+// The handoff needs the actual busy bit, including when the new process
+// is already online and the listener log is still catching up.
+func (f *fleet) externalActivity(ctx context.Context, in request, ext external) (runnerActivity, error) {
+	var r runnerActivity
+	path := fmt.Sprintf("/repos/%s/actions/runners/%d", ext.Repo, ext.agentID)
+	if err := f.api(ctx, in.Source, "GET", path, nil, &r); err != nil {
+		return runnerActivity{}, err
+	}
+	if r.ID != ext.agentID || r.Name != ext.Name || r.Status != "online" && r.Status != "offline" {
+		return runnerActivity{}, ErrNotAllowed
+	}
+	return r, nil
 }

@@ -43,6 +43,11 @@ func program(in request, dir string) string {
 	case "gitlab":
 		return "gitlab-runner"
 	case "gitea":
+		if in.Mode == "host" {
+			if _, err := exec.LookPath("gitea-runner"); err == nil {
+				return "gitea-runner"
+			}
+		}
 		return "act_runner"
 	case "forgejo":
 		return "forgejo-runner"
@@ -50,6 +55,11 @@ func program(in request, dir string) string {
 	return ""
 }
 func preflight(in request) error {
+	if in.Source.Provider == "gitea" {
+		if _, err := giteaCA(); err != nil {
+			return err
+		}
+	}
 	bin := program(in, "")
 	if in.Mode == "isolated" {
 		if !imageDigest.MatchString(image(in)) {
@@ -81,7 +91,7 @@ func runnerLabels(in request) []string {
 	}
 	return labels
 }
-func registration(in request, token string) invocation {
+func registration(in request, token, work string) invocation {
 	base := strings.TrimRight(in.Source.BaseURL, "/")
 	labels := runnerLabels(in)
 	switch in.Source.Provider {
@@ -89,7 +99,7 @@ func registration(in request, token string) invocation {
 		if in.Scope == "enterprise" {
 			base += "/enterprises"
 		}
-		return invocation{args: []string{"configure", "--unattended", "--url", base + "/" + in.Target, "--name", in.Name, "--work", "_work", "--labels", strings.Join(labels, ",")}, env: []string{"ACTIONS_RUNNER_INPUT_TOKEN=" + token}}
+		return invocation{args: []string{"configure", "--unattended", "--url", base + "/" + in.Target, "--name", in.Name, "--work", work, "--labels", strings.Join(labels, ",")}, env: []string{"ACTIONS_RUNNER_INPUT_TOKEN=" + token}}
 	case "gitlab":
 		return invocation{args: []string{"register", "--non-interactive", "--config", "config.toml", "--executor", "shell", "--url", base, "--name", in.Name}, env: []string{"CI_SERVER_TOKEN=" + token}}
 	default:
@@ -99,13 +109,15 @@ func registration(in request, token string) invocation {
 		}
 		tags := strings.Join(list, ",")
 		if in.Source.Provider == "gitea" {
-			return invocation{args: []string{"register", "--no-interactive", "--instance", base, "--name", in.Name, "--labels", tags}, env: []string{"GITEA_RUNNER_REGISTRATION_TOKEN=" + token}}
+			return invocation{args: []string{"register", "--config", giteaConfigName, "--no-interactive", "--instance", base, "--name", in.Name, "--labels", tags}, env: []string{"GITEA_RUNNER_REGISTRATION_TOKEN=" + token}}
 		}
 		return invocation{args: []string{"register"}, input: strings.Join([]string{base, token, in.Name, tags, ""}, "\n")}
 	}
 }
 func daemon(in request) invocation {
 	switch in.Source.Provider {
+	case "gitea":
+		return invocation{args: []string{"daemon", "--config", giteaConfigName}}
 	case "github":
 		return invocation{args: []string{"run"}}
 	case "forgejo":
@@ -119,6 +131,11 @@ func daemon(in request) invocation {
 }
 
 func command(ctx context.Context, in request, dir string, v invocation) (*exec.Cmd, func(), error) {
+	if in.Source.Provider == "gitea" {
+		if err := giteaConfig(in, dir); err != nil {
+			return nil, nil, err
+		}
+	}
 	bin := program(in, dir)
 	args := v.args
 	cleanup := func() {}
@@ -150,6 +167,12 @@ func command(ctx context.Context, in request, dir string, v invocation) (*exec.C
 	cmd.Dir = dir
 	cmd.Env = append(runnerEnv(), v.env...)
 	cmd.WaitDelay = 2 * time.Second
+	if in.Source.Provider == "gitea" && len(v.args) != 0 && v.args[0] == "daemon" && runtime.GOOS != "windows" {
+		// The final acknowledgement follows the post-task hook. Allow a
+		// drained runner to finish it before falling back to a hard stop.
+		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+		cmd.WaitDelay = 12 * time.Second
+	}
 	if v.input != "" {
 		cmd.Stdin = strings.NewReader(v.input)
 	}
@@ -191,11 +214,15 @@ func (f *fleet) configure(ctx context.Context, in request, dir string, refresh b
 		conn := map[string]string{"url": in.Source.BaseURL, "uuid": in.Source.UUID, "token": in.Source.Secret}
 		return saveJSON(dir, "runner.yaml", map[string]any{"server": map[string]any{"connections": map[string]any{"forgejo": conn}}, "runner": map[string]any{"labels": labels}})
 	}
+	work, err := registrationWork(in, dir)
+	if err != nil {
+		return err
+	}
 	token, err := f.ticket(ctx, in)
 	if err != nil {
 		return err
 	}
-	cmd, cleanup, err := command(ctx, in, dir, registration(in, token))
+	cmd, cleanup, err := command(ctx, in, dir, registration(in, token, work))
 	if err != nil {
 		return err
 	}

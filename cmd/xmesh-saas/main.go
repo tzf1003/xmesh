@@ -31,10 +31,10 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.2"
+var version = "v0.1.0-saas.4"
 
 const usage = `XMesh SaaS · Agent
-  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly]
+  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--background]
   xmesh-saas connect --server https://平台域名 --migrate [--source 原状态目录]
   xmesh-saas connector enable [--server https://xs2api.com] [--workspace 目录] [--migrate]
   xmesh-saas connector status|disable|reauthorize|diagnose|stdio [--server https://xs2api.com]
@@ -48,9 +48,10 @@ const usage = `XMesh SaaS · Agent
 --route private-direct|relay          自动连接或仅云端中继
 --stun 主机:端口                       指定 UDP 地址发现服务
 --readonly                            锁定工作区为只读
+--background                          在当前用户登录时启动 Agent，保留现有 MCP 授权选择
 --bind-stdin                          从标准输入读取平台绑定链接，随后确认
 --migrate                             从已停止的旧版导入，保留原安装与备份
-按 Ctrl+C 停止本次运行。disconnect 清除本机平台授权，平台设备登记由账号在控制台撤销。`
+前台模式按 Ctrl+C 停止。disconnect 清除本机平台授权，平台设备登记由账号在控制台撤销。`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -65,6 +66,7 @@ type options struct {
 	command                         string
 	server, workspace, source, stun string
 	migrate, readOnly, stdin        bool
+	background                      bool
 	route                           hostwire.Route
 }
 
@@ -100,6 +102,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.server, "server", "https://xs2api.com", "")
+	if args[0] == "connect" {
+		flags.BoolVar(&o.background, "background", false, "")
+	}
 	if args[0] == "connect" || args[0] == "enable" {
 		flags.StringVar(&o.workspace, "workspace", "", "")
 		flags.StringVar(&o.source, "source", "", "")
@@ -266,7 +271,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	err = o.connect(ctx, root, state, reader, out)
 	relaunch := errors.Is(err, saasagent.ErrRelaunch)
-	if !relaunch && (err != nil || o.command != "enable") {
+	if !relaunch && (err != nil || !o.background && o.command != "enable") {
 		return err
 	}
 	// Drop both the legacy installation guard and the platform lock before
@@ -290,7 +295,14 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	if err := installDaemon(ctx, o.server, state); err != nil {
 		return err
 	}
-	return waitConnected(ctx, state, o.server, out)
+	if err := waitDaemon(ctx, state); err != nil {
+		return err
+	}
+	if o.background {
+		fmt.Fprintln(out, "Agent 后台服务已启动，登录时自动运行。可在设备管理中查看连接状态和授权。")
+		return nil
+	}
+	return connectorCommand(ctx, state, o.server, "enable", out)
 }
 
 func ensurePrivate(dir string) error {
@@ -491,7 +503,7 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 			return err
 		}
 	}
-	if o.command == "enable" {
+	if o.command == "enable" || o.background {
 		return nil
 	}
 	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Route: o.route, Output: out})

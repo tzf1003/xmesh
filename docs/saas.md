@@ -11,14 +11,20 @@
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.2) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.4) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com
 rtk xmesh-saas status
 ```
 
-`connect` 在前台运行。在「设备管理 → 连接器」确认设备和 MCP 权限，或在另一终端执行 `connector enable`。已运行的新版 Agent 通过当前用户的本机认证通道接收请求，CLI 首次启用会通过浏览器完成 OAuth PKCE 登录。设备在线只表示管理连接已建立。请以连接器就绪状态及 MCP 实际调用为准。macOS 使用 launchd，Linux 使用 systemd 用户服务和 Secret Service，Windows 使用当前用户登录任务。需要可用的系统钥匙串和交互登录会话。
+`connect` 默认在前台运行。从 v0.1.0-saas.4 起，已安装客户端可在「命令启动」勾选「后台运行并在登录时启动」，或使用以下命令。先停止同一平台的前台实例。启动项按当前用户和平台隔离。需要限制文件写入时加 `--readonly`。
+
+```sh
+rtk xmesh-saas connect --server https://xs2api.com --background
+```
+
+后台服务沿用本机已确认的工作区、只读锁与连接器偏好。在「设备管理 → 连接器」确认设备和 MCP 权限，或在另一终端执行 `connector enable`。已运行的新版 Agent 通过当前用户的本机认证通道接收请求，CLI 首次启用会通过浏览器完成 OAuth PKCE 登录。设备在线只表示管理连接已建立。请以连接器就绪状态及 MCP 实际调用为准。macOS 使用 launchd，Linux 使用 systemd 用户服务和 Secret Service，Windows 使用当前用户登录任务。需要可用的系统钥匙串和交互登录会话。
 
 ```sh
 rtk xmesh-saas connector enable --server https://xs2api.com
@@ -26,7 +32,7 @@ rtk xmesh-saas connector status
 rtk xmesh-saas connector disable
 ```
 
-优先导入启用命令显示的 `mcp-stdio.json`，由同一程序读取本地钥匙串并桥接到回环 HTTP。支持安全环境变量注入的客户端也可使用 `mcp.json` 模板。地址默认是 `http://127.0.0.1:17689/mcp`，端口被占用时自动选择备用端口。`/healthz` 仅表示本机服务就绪，`/status` 与 `/mcp` 需要本地 Bearer。平台 OAuth 授权与本地令牌分开管理。
+优先导入启用命令显示的 `mcp-stdio.json`，由同一程序读取本地钥匙串并桥接到回环 HTTP。支持安全环境变量注入的客户端也可使用 `mcp.json` 模板。地址默认是 `http://127.0.0.1:17689/mcp`，自动模式在端口被占用时选择备用端口。设备配置指定固定端口后，启用中的连接器会先验证实际监听，试运行失败则回滚配置。`/healthz` 仅表示本机服务就绪，`/status` 与 `/mcp` 需要本地 Bearer。平台 OAuth 授权与本地令牌分开管理。
 
 | 本地工具 | 用途 |
 | --- | --- |
@@ -57,7 +63,7 @@ rtk xmesh-saas update
 
 迁移校验原身份和同平台登记，在独立状态目录保存 `migration-backup` 和摘要，已绑定的节点从只读设置开始。未绑定的节点需要配对。原安装、CI、网络配置及经典授权由旧客户端保管。确认新节点在线并完成一次授权读取后再决定旧服务的保留方式。每次重启使用同一平台地址，省略 `--migrate`。回退时先停止 SaaS 实例和后台服务，再启动原节点，确保同一身份始终由单个实例持有。
 
-`connector disable` 停止后台启动，`disconnect` 在确认后清除本机授权。平台上的设备登记需单独撤销。备份含设备私钥，按密钥材料保护和处置。更新程序只读取 SaaS 通道，按内置发行公钥验签并拒绝回退。更新后重启使用新版本。
+`connector disable` 仅停用本机 MCP，设备管理、Pi 与 CI 继续运行。控制台可管理官方服务的下次登录自启。需要解除绑定时，`disconnect` 在本机确认后移除官方启动项并清除本机授权。平台上的设备登记需单独撤销。备份含设备私钥，按密钥材料保护和处置。更新程序只读取 SaaS 通道，按内置发行公钥验签并拒绝回退。更新后重启使用新版本。
 
 ### 本机工作区授权
 

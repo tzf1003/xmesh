@@ -7,6 +7,7 @@ param(
     [string]$Offline,
     [switch]$Migrate,
     [switch]$ReadOnly,
+    [switch]$Background,
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
@@ -15,7 +16,7 @@ $publisher = '@@PUBLISHER@@'
 $root = '@@ROOT@@'
 if ($Version -cne '@@VERSION@@' -or $publisher -cnotmatch '^[A-Za-z0-9+/]{68}$') { throw 'Use the pinned installer for this release.' }
 if (!$NoLaunch -and $Server -cnotmatch '^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[1-9][0-9]{0,4})?/?$') { throw 'Supply an HTTPS origin using -Server.' }
-if ($NoLaunch -and $Migrate) { throw '-Migrate requires launching connect.' }
+if ($NoLaunch -and ($Migrate -or $Background)) { throw '-Migrate and -Background require launching connect.' }
 if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows.' }
 $native = $env:PROCESSOR_ARCHITEW6432
 if (!$native) { $native = $env:PROCESSOR_ARCHITECTURE }
@@ -71,6 +72,7 @@ if (!$NoLaunch) {
     $params = @('connect', '--server', $Server)
     if ($Migrate) { $params += '--migrate' }
     if ($ReadOnly) { $params += '--readonly' }
+    if ($Background) { $params += '--background' }
     & $expected @params
     if ($LASTEXITCODE -ne 0) { throw 'Check the connection details above.' }
 }

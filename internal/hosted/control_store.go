@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS commands(tenant TEXT,device TEXT,generation INTEGER,i
 CREATE TABLE IF NOT EXISTS receipts(tenant TEXT,key TEXT,digest BLOB,answer BLOB,PRIMARY KEY(tenant,key));
 CREATE TABLE IF NOT EXISTS verifier(data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS catalog(tenant TEXT,kind TEXT,id TEXT,rev INTEGER,data BLOB NOT NULL, PRIMARY KEY(tenant,kind,id,rev));
-CREATE TABLE IF NOT EXISTS jobs(tenant TEXT,id TEXT,device TEXT,generation INTEGER,kind TEXT,ref TEXT,rev INTEGER,name TEXT,action TEXT,state TEXT,error TEXT DEFAULT '',payload BLOB,updated TEXT,created INTEGER,receipt BLOB,binding TEXT,check_after INTEGER DEFAULT 0,PRIMARY KEY(tenant,id));
+CREATE TABLE IF NOT EXISTS jobs(tenant TEXT,id TEXT,device TEXT,generation INTEGER,kind TEXT,ref TEXT,rev INTEGER,name TEXT,action TEXT,state TEXT,error TEXT DEFAULT '',payload BLOB,updated TEXT,created INTEGER,receipt BLOB,binding TEXT,check_after INTEGER DEFAULT 0,attempt_id TEXT,PRIMARY KEY(tenant,id));
 CREATE INDEX IF NOT EXISTS work ON jobs(state,tenant,device,created);
 CREATE TABLE IF NOT EXISTS events(tenant TEXT,id TEXT,action TEXT,device TEXT,state TEXT,error TEXT,updated TEXT);
 CREATE INDEX IF NOT EXISTS timeline ON events(tenant,updated);
@@ -101,6 +101,16 @@ func openControl(dir string) (*controlStore, error) {
 	defer tx.Rollback()
 	if _, err = tx.Exec(controlSchema); err != nil {
 		return nil, err
+	}
+	// Existing jobs keep their original command ID until an explicit retry.
+	var hasAttemptID bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('jobs') WHERE name='attempt_id')`).Scan(&hasAttemptID); err != nil {
+		return nil, err
+	}
+	if !hasAttemptID {
+		if _, err = tx.Exec("ALTER TABLE jobs ADD COLUMN attempt_id TEXT"); err != nil {
+			return nil, err
+		}
 	}
 	var check []byte
 	err = tx.QueryRow("SELECT data FROM verifier").Scan(&check)
@@ -266,7 +276,7 @@ func (c *controlStore) execute(ctx context.Context, t *tenant, r controlRequest)
 		return nil, fail
 	}
 	defer tx.Rollback()
-	track := r.RequestID != "" && (r.Op == "deploy" || r.Op == "revoke")
+	track := r.RequestID != "" && (r.Op == "deploy" || r.Op == "revoke" || r.Op == "retry")
 	digest := sha256.Sum256(asRaw(r))
 	if track {
 		var prior, answer []byte
@@ -306,10 +316,20 @@ func (c *controlStore) execute(ctx context.Context, t *tenant, r controlRequest)
 		return record{"items": items}, ""
 	case "cancel", "retry":
 		state, from := "cancelled", "queued"
+		var attemptID any
 		if r.Op == "retry" {
 			state, from = "queued", "failed"
+			attemptID = newTraceID()
 		}
-		result, err := tx.Exec(`UPDATE jobs SET state=?,updated=?,error='',payload=CASE WHEN state='queued' THEN NULL ELSE payload END WHERE tenant=? AND id=? AND state=? AND payload IS NOT NULL AND NOT (action='pi.remove' AND state='queued') AND NOT EXISTS(SELECT 1 FROM jobs newer WHERE newer.tenant=jobs.tenant AND newer.device=jobs.device AND newer.kind=jobs.kind AND (newer.ref=jobs.ref OR jobs.kind='template') AND newer.rowid>jobs.rowid AND jobs.kind!='ci') AND (action NOT IN ('ci.install','ci.takeover') OR error NOT IN ('ci_failed','result_unknown'))`, state, stamp(), t.id, r.ID, from)
+		result, err := tx.Exec(`UPDATE jobs SET state=?,updated=?,error='',attempt_id=COALESCE(?,attempt_id),
+			payload=CASE WHEN state='queued' THEN NULL ELSE payload END
+			WHERE tenant=? AND id=? AND state=? AND payload IS NOT NULL
+			AND NOT (action='pi.remove' AND state='queued')
+			AND NOT EXISTS(SELECT 1 FROM jobs newer WHERE newer.tenant=jobs.tenant
+				AND newer.device=jobs.device AND newer.kind=jobs.kind AND (newer.ref=jobs.ref OR jobs.kind='template')
+				AND newer.rowid>jobs.rowid AND jobs.kind!='ci')
+			AND (action NOT IN ('ci.install','ci.takeover') OR error NOT IN ('ci_failed','result_unknown'))`,
+			state, stamp(), attemptID, t.id, r.ID, from)
 		if err != nil {
 			return nil, fail
 		}

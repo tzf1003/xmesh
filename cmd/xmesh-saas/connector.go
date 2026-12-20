@@ -154,13 +154,14 @@ func connectorCommand(ctx context.Context, state, origin, action string, out io.
 	}
 }
 
-func waitConnected(ctx context.Context, state, origin string, out io.Writer) error {
+// Agent readiness is independent from a user's decision to enable local MCP.
+func waitDaemon(ctx context.Context, state string) error {
 	wait, stop := context.WithTimeout(ctx, 45*time.Second)
 	defer stop()
 	for {
 		var st saasagent.ConnectorStatus
 		if saasdaemon.CallIPC(wait, state, "connector.status", &st) == nil {
-			return connectorCommand(ctx, state, origin, "enable", out)
+			return nil
 		}
 		select {
 		case <-wait.Done():

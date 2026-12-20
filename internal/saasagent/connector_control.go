@@ -3,9 +3,11 @@ package saasagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/saasdaemon"
@@ -72,6 +74,47 @@ func (s *Service) snapshot() ConnectorStatus {
 	return v
 }
 func (s *Service) connectorStatus() any { return s.snapshot() }
+
+// During a trial the worker can still be retrying its first platform probe.
+// A successful bind must belong to this worker and match the requested port.
+func (c *connectorControl) trialListener(port int) (bool, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if !c.status.Enabled {
+		return true, nil
+	}
+	if l := c.listener; l != nil && c.status.Running {
+		select {
+		case <-l.done:
+			return false, errors.New("连接器监听已关闭")
+		default:
+		}
+		if port != 0 && l.url != fmt.Sprintf("http://127.0.0.1:%d/mcp", port) {
+			return false, errors.New("连接器监听端口与配置不符")
+		}
+		return true, nil
+	}
+	if c.status.State == "starting" || c.status.State == "authorizing" || c.status.Error == "platform_unavailable" || c.status.Error == "keyring_unavailable" {
+		return false, nil
+	}
+	return false, errors.New("连接器启动失败")
+}
+
+// Wait before opening the management channel. The trial watchdog bounds
+// retries, and IPC can still diagnose or disable the connector.
+func (c *connectorControl) waitTrialListener(ctx context.Context, port int) error {
+	for {
+		ready, err := c.trialListener(port)
+		if ready || err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.changes:
+		}
+	}
+}
 
 type connectorPreference struct {
 	Server  string `json:"server"`
@@ -172,6 +215,41 @@ func (s *Service) manageConnector(ctx context.Context, cmd saaswire.Command) (an
 	}
 	return s.connectorStatus(), ""
 }
+
+// Login services can start before the desktop unlocks its keyring. Retry a
+// storage error only. Missing, invalid or revoked grants need user action.
+func (c *connectorControl) restore(ctx context.Context, load func() (*saaslogin.Session, error)) (*saaslogin.Session, error) {
+	var reply chan struct{}
+	defer func() {
+		if reply != nil {
+			close(reply)
+		}
+	}()
+	for delay := 2 * time.Second; ; delay = min(2*delay, time.Minute) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		session, err := load()
+		if !errors.Is(err, saaslogin.ErrStorageUnavailable) {
+			if err == nil && delay > 2*time.Second {
+				c.publish(saaswire.ConnectorStatus{Enabled: true, State: "starting"}, nil)
+			}
+			return session, err
+		}
+		c.publish(saaswire.ConnectorStatus{Enabled: true, State: "error", Error: "keyring_unavailable"}, nil)
+		if reply != nil {
+			close(reply)
+			reply = nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		case reply = <-c.diagnose:
+		}
+	}
+}
+
 func (s *Service) startConnector(authorize bool) <-chan struct{} {
 	c := &s.connectorControl
 	ctx, cancel := context.WithCancel(c.parent)
@@ -204,24 +282,36 @@ func (s *Service) startConnector(authorize bool) <-chan struct{} {
 			if err != nil {
 				if errors.Is(err, saaslogin.ErrLoginRequired) || errors.Is(err, context.DeadlineExceeded) {
 					expired()
+				} else if errors.Is(err, saaslogin.ErrStorageUnavailable) {
+					fail("authorization_storage_failed")
 				} else {
 					fail("authorization_failed")
 				}
 				return
 			}
 			login = session
-			c.publish(st, nil)
 		} else if login == nil {
-			session, err := saaslogin.Restore(b.Server, b.TenantID)
+			session, err := c.restore(ctx, func() (*saaslogin.Session, error) {
+				return saaslogin.Restore(b.Server, b.TenantID)
+			})
 			if errors.Is(err, saaslogin.ErrLoginRequired) {
 				expired()
 				return
 			}
 			if err != nil {
-				fail("keyring_unavailable")
+				fail("invalid_credentials")
 				return
 			}
 			login = session
+		}
+		// Consent survives a failed first probe or bind. Explicit disable
+		// drains this worker before replacing the preference.
+		if WritePrivate(s.connectorPath(), s.preference(true)) != nil {
+			fail("save_failed")
+			return
+		}
+		if authorize {
+			c.publish(st, nil)
 		}
 		var l *localListener
 		var closed <-chan struct{}
@@ -255,18 +345,19 @@ func (s *Service) startConnector(authorize bool) <-chan struct{} {
 				if l == nil {
 					l, err = s.listen(ctx, login)
 					if err != nil {
-						fail("listen_failed")
-						return
-					}
-					closed = l.done
-					if WritePrivate(s.connectorPath(), s.preference(true)) != nil {
-						fail("save_failed")
-						return
+						if st.Error != "listen_failed" && (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.Errno(10048))) {
+							s.logMessage("error", "连接器端口已被占用，请检查本机端口配置。")
+						}
+						st.State, st.Error = "error", "listen_failed"
+					} else {
+						closed = l.done
 					}
 				}
-				st.State = "ready"
-				st.Running = true
-				st.Error = ""
+				if l != nil {
+					st.State = "ready"
+					st.Running = true
+					st.Error = ""
+				}
 			}
 			c.publish(st, l)
 			ready()

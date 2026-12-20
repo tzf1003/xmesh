@@ -47,6 +47,9 @@ func (s service) definition() []byte {
 <key>Label</key><string>%s</string>
 <key>ProgramArguments</key><array>
 %s</array>
+<key>EnvironmentVariables</key><dict>
+<key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin</string>
+</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 <key>ThrottleInterval</key><integer>10</integer>

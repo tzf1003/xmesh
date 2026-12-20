@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,15 @@ type handoff struct {
 }
 
 func oldService(ctx context.Context, ext external, backup string) (handoff, error) {
+	return serviceWithControl(ctx, ext, backup, func(c context.Context, args ...string) ([]byte, error) {
+		return exec.CommandContext(c, "/bin/launchctl", args...).Output()
+	}, runnerProcess)
+}
+
+func serviceWithControl(ctx context.Context, ext external, backup string,
+	ctl func(context.Context, ...string) ([]byte, error),
+	running func(context.Context, string, bool) (bool, error),
+) (handoff, error) {
 	var none handoff
 	marker := filepath.Join(ext.dir, ".service")
 	path := migratedPlist(ext.dir)
@@ -119,32 +129,70 @@ func oldService(ctx context.Context, ext external, backup string) (handoff, erro
 	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	target := domain + "/" + a.Label
-	ctl := func(c context.Context, args ...string) *exec.Cmd {
-		return exec.CommandContext(c, "/bin/launchctl", args...)
+	loaded := func(c context.Context) (bool, error) {
+		status, err := ctl(c, "print", target)
+		if err != nil {
+			// As in saasdaemon.query, only a service-not-found result
+			// proves absence. A failed observation cannot authorize bootstrap.
+			var exit interface{ ExitCode() int }
+			if errors.As(err, &exit) && exit.ExitCode() == 113 {
+				return false, nil
+			}
+			return false, err
+		}
+		for line := range strings.SplitSeq(string(status), "\n") {
+			if entry, ok := strings.CutPrefix(strings.TrimSpace(line), "path = "); ok {
+				if entry == path {
+					return true, nil
+				}
+				break
+			}
+		}
+		return false, ErrNotAllowed
 	}
-	status, err := ctl(ctx, "print", target).Output()
-	if err != nil || !bytes.Contains(status, []byte("path = "+path+"\n")) {
+	if ok, _ := loaded(ctx); !ok {
 		return none, ErrNotAllowed
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || saveJSON(backup, ext.ID+".launch.json", map[string]any{"label": a.Label, "plist": data}) != nil {
 		return none, errState
 	}
-	unchanged := func() bool { current, err := os.ReadFile(path); return err == nil && bytes.Equal(data, current) }
+	unchanged := func() bool {
+		if !regular(path, 64<<10) {
+			return false
+		}
+		current, err := os.ReadFile(path)
+		return err == nil && bytes.Equal(data, current)
+	}
 	disabled := false
 	return handoff{
 		stop: func(c context.Context) error {
-			if !unchanged() {
+			if ok, _ := loaded(c); !ok || !unchanged() {
 				return ErrNotAllowed
 			}
-			return ctl(c, "bootout", target).Run()
+			// launchd has no conditional bootout tied to GitHub job assignment.
+			if active, err := running(c, ext.dir, true); err != nil || active {
+				return ErrBusy
+			}
+			_, err := ctl(c, "bootout", target)
+			if err != nil {
+				return err
+			}
+			if present, err := loaded(c); err != nil || present {
+				return ErrUnavailable
+			}
+			return nil
 		},
 		disable: func(c context.Context) error {
 			if !unchanged() {
 				return ErrNotAllowed
 			}
-			disabled = true
-			return ctl(c, "disable", target).Run()
+			if present, err := loaded(c); err != nil || present {
+				return ErrUnavailable
+			}
+			_, err := ctl(c, "disable", target)
+			disabled = err == nil
+			return err
 		},
 		restore: func() error {
 			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -152,12 +200,29 @@ func oldService(ctx context.Context, ext external, backup string) (handoff, erro
 			if !unchanged() {
 				return ErrNotAllowed
 			}
+			present, err := loaded(c)
+			if err != nil {
+				return err
+			}
 			if disabled {
-				if err := ctl(c, "enable", target).Run(); err != nil {
+				if _, err := ctl(c, "enable", target); err != nil {
 					return err
 				}
+				disabled = false
 			}
-			return ctl(c, "bootstrap", domain, path).Run()
+			if present {
+				return nil
+			}
+			if active, err := running(c, ext.dir, false); err != nil || active {
+				return ErrBusy
+			}
+			// A failing bootstrap can also mean the original service has
+			// already returned. Confirm the loaded path in both cases.
+			_, _ = ctl(c, "bootstrap", domain, path)
+			if present, err := loaded(c); err != nil || !present {
+				return ErrUnavailable
+			}
+			return nil
 		},
 	}, nil
 }

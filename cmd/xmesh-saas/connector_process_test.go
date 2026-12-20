@@ -281,4 +281,45 @@ func TestConnectorProcessRelaunch(t *testing.T) {
 	}
 	manage("status")
 	t.Log("migration, same-PID exec, both locks reacquired, readonly workspace preserved, CLI OAuth and cloud status verified")
+	// An explicitly disabled connector must stay disabled when the user moves
+	// from an interactive agent to the login service.
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("foreground agent did not stop")
+	}
+	openConnectorConsent = func(context.Context, string, string, string) error {
+		t.Fatal("background service requested MCP access")
+		return errStopped
+	}
+	installDaemon = func(ctx context.Context, server, dir string) error {
+		if server != origin || dir != state {
+			t.Fatal("wrong service registration")
+		}
+		bg := exec.CommandContext(ctx, exe, "connector", "run", "--server", origin)
+		bg.Env, bg.Stderr = cmd.Env, os.Stderr
+		if err := bg.Start(); err != nil {
+			return err
+		}
+		t.Cleanup(func() {
+			_ = bg.Process.Kill()
+			_ = bg.Wait()
+		})
+		return nil
+	}
+	if err := run(ctx, []string{"connect", "--server", origin, "--background", "--route", "relay"}, strings.NewReader(""), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err := cli("status")
+	var background struct{ Connector saasagent.ConnectorStatus }
+	if err != nil || json.Unmarshal(data, &background) != nil || background.Connector.State != "disabled" || background.Connector.Running {
+		t.Fatal("background service changed the MCP preference")
+	}
+	if c, err := readConsent(state, origin); err != nil || !c.ReadOnly || c.Device != b.DeviceID || c.Workspace != work {
+		t.Fatal("background service changed the grant")
+	}
+	t.Log("background agent retained the identity, read-only workspace and disabled MCP state")
 }

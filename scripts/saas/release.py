@@ -282,8 +282,8 @@ def commands(args, key):
             raise ValueError('use the distribution root built into the signed installer')
     url = args.root + '/' + doc['tag']
     sh, ps = [doc['installers'][name]['sha256'] for name in INSTALLERS]
-    print(f'''(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' '{url}/install-saas.sh' -o "$f" && test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '{sh}' && bash "$f" --version '{args.version}' --server '{args.server}'{' --migrate' if args.migrate else ''})''')
-    print(f'''& {{ $ErrorActionPreference='Stop'; $f=Join-Path ([IO.Path]::GetTempPath()) "$([guid]::NewGuid()).ps1"; try {{ Invoke-WebRequest -UseBasicParsing '{url}/install-saas.ps1' -OutFile $f; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '{ps}') {{ throw 'Installer SHA-256 mismatch' }}; & $f -Version '{args.version}' -Server '{args.server}'{' -Migrate' if args.migrate else ''} }} finally {{ Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }} }}''')
+    print(f'''(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' '{url}/install-saas.sh' -o "$f" && test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '{sh}' && bash "$f" --version '{args.version}' --server '{args.server}'{' --migrate' if args.migrate else ''}{' --background' if args.background else ''})''')
+    print(f'''& {{ $ErrorActionPreference='Stop'; $f=Join-Path ([IO.Path]::GetTempPath()) "$([guid]::NewGuid()).ps1"; try {{ Invoke-WebRequest -UseBasicParsing '{url}/install-saas.ps1' -OutFile $f; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '{ps}') {{ throw 'Installer SHA-256 mismatch' }}; & $f -Version '{args.version}' -Server '{args.server}'{' -Migrate' if args.migrate else ''}{' -Background' if args.background else ''} }} finally {{ Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }} }}''')
 
 
 def main():
@@ -316,6 +316,7 @@ def main():
         if command == 'commands':
             p.add_argument('--server', required=True)
             p.add_argument('--migrate', action='store_true')
+            p.add_argument('--background', action='store_true')
     args = parser.parse_args()
     try:
         if args.command == 'check-deps':

@@ -1132,12 +1132,19 @@ async function runners(v) {
     } else {
       function action(key, label) {
         const b = act(label, async () => {
-          const impact = key === 'unbind' ? '将解除设备与来源的绑定。' : key === 'remove' ? '将移除本设备上的运行器。' : '';
+          let impact = '';
+          if (key === 'unbind') {
+            impact = r.adopted ? '停止 SaaS 管理并保留原注册目录。原启动项需手动恢复。'
+              : '将停止运行器并删除本机托管目录及其工作文件。';
+            impact += r.provider === 'gitlab'
+              ? '只注销本机的 Runner Manager，其他设备仍可使用共享 Runner。'
+              : '厂商侧的注册记录会保留，可在厂商后台单独移除。';
+          }
           if (!confirm(`确认${label}「${r.name}」？${impact}`)) return;
           await send(`ci.${key}`, { id: r.id });
           api.toast(`已提交${label}操作`);
           return home();
-        }, ['unbind', 'remove'].includes(key) ? 'st-danger' : '');
+        }, key === 'unbind' ? 'st-danger' : '');
         b.disabled = !!busy && key !== 'drain';
         actions.append(b);
       }
@@ -1148,7 +1155,6 @@ async function runners(v) {
       action('repair', '修复');
       if (!r.adopted) action('upgrade', '升级');
       action('unbind', '解绑');
-      action('remove', '移除');
     }
     const target = r.target || r.repo || r.source?.repo;
     return panel(bar(title(r.name || r.id), stateBadge(r.status)),

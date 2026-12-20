@@ -55,15 +55,21 @@ export function setupLaunch({ approve, refresh }) {
   commands.set('cli', extra => `xmesh connect --server '${origin}'${extra}`);
   target.value = 'saas';
   const isSaaS = () => target.value === 'saas' || target.value.startsWith('saas-');
+  // Only the installed client has a durable executable path for a login service.
+  const background = () => target.value === 'saas' && $('launch-background').checked;
   const selected = () => {
     const route = $('saas-route').value === 'relay' ? 'relay' : 'private-direct';
-    const extra = isSaaS() ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}` : ($('forget').checked ? ' --forget' : '');
+    const extra = isSaaS()
+      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${$('launch-readonly').checked ? ' --readonly' : ''}${background() ? ' --background' : ''}`
+      : ($('forget').checked ? ' --forget' : '');
     return commands.get(target.value)?.(extra);
   };
   function render() {
     const saas = isSaaS(), local = target.value === 'connector';
     $('pairing').hidden = local;
     $('saas-mode').hidden = !saas;
+    $('launch-options').hidden = !saas;
+    $('launch-background-option').hidden = target.value !== 'saas';
     $('route-option').hidden = !saas && !local;
     $('saas-download').hidden = !target.value.startsWith('saas-');
     $('migration-refresh').hidden = !saas || !$('migrate').checked;
@@ -77,9 +83,13 @@ export function setupLaunch({ approve, refresh }) {
       $('launch-hint').textContent = '在已安装 xmesh-saas 的设备上运行，按提示完成授权。进入设备管理的「连接器」查看本地 MCP 地址与实际路径。';
     } else if (saas) {
       const shell = target.value.startsWith('saas-windows-') ? '在 PowerShell 中运行。' : '';
-      $('launch-hint').textContent = shell + ($('migrate').checked
-        ? '先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份。请核对工作区和权限，后续启动选择「一条命令接入」。'
-        : '首次连接默认共享主目录下的 XMesh Share，可读写文件。如需锁定只读，在 connect 参数中加入 --readonly。按 Ctrl+C 停止。');
+      const mode = $('migrate').checked
+        ? '先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份，后续启动选择「一条命令接入」。'
+        : '首次连接默认共享主目录下的 XMesh Share。';
+      const access = $('launch-readonly').checked ? '工作区将锁定为只读。' : '请在本机核对读写权限。';
+      $('launch-hint').textContent = shell + mode + access + (background()
+        ? '需要 v0.1.0-saas.4 或更新版。登录后自动启动 Agent，MCP 连接器单独授权。'
+        : '按 Ctrl+C 停止。');
     } else $('launch-hint').textContent = target.value === 'mac'
       ? '适用于已安装的新版 xmesh。完成本机设置后，在桌面弹窗中获取配对码。'
       : '启动独立只读节点，共享主目录下的 XMesh Share。按 Ctrl+C 停止。';
@@ -128,6 +138,7 @@ export function setupLaunch({ approve, refresh }) {
     autoSelect = mode !== 'connector';
     target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
+    $('launch-readonly').checked = $('launch-background').checked = false;
     $('saas-route').value = 'private-direct';
     $('saas-mode').querySelector(mode === 'migrate' ? '[value=migrate]' : '[value=connect]').checked = true;
     render();
@@ -148,6 +159,7 @@ export function setupLaunch({ approve, refresh }) {
   target.addEventListener('change', () => { autoSelect = false; $('forget').checked = false; render(); });
   target.addEventListener('pointerdown', () => { autoSelect = false; });
   $('saas-mode').addEventListener('change', render);
+  $('launch-options').addEventListener('change', () => { autoSelect = false; render(); });
   $('saas-route').addEventListener('change', render);
   $('forget').addEventListener('change', render);
   copy.addEventListener('click', async () => {

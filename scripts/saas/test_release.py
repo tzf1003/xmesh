@@ -160,6 +160,10 @@ class NativeInstall(unittest.TestCase):
                     self.assertIn(release.record(dist / script)['sha256'], line)
                     self.assertIn(option, line)
                 run(*cmd, "https://example.org/'", success=False)
+                sh, ps = run(*tool, 'commands', *flags, '--input', dist, '--background', '--server', 'https://mesh.example.com').splitlines()
+                self.assertIn(' --background', sh)
+                self.assertIn(' -Background', ps)
+                run(*install, '-Background' if os.name == 'nt' else '--background', env=env, success=False)
 
 
 if __name__ == '__main__':

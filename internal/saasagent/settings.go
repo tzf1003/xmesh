@@ -99,6 +99,10 @@ func requiresRestart(old, c saaswire.Config) bool {
 }
 
 func (s *Service) applyConfig(c saaswire.Config) (ConfigPlan, string) {
+	return s.applyConfigAttempt(c, "")
+}
+
+func (s *Service) applyConfigAttempt(c saaswire.Config, attempt string) (ConfigPlan, string) {
 	plan, code := s.configChange(c)
 	if code != "" {
 		return ConfigPlan{}, code
@@ -109,7 +113,7 @@ func (s *Service) applyConfig(c saaswire.Config) (ConfigPlan, string) {
 		}
 		if plan.RestartRequired {
 			c.Revision = plan.Revision
-			if code = s.stageConfig(c); code != "" {
+			if code = s.stageConfig(c, attempt); code != "" {
 				return ConfigPlan{}, code
 			}
 		}
@@ -178,6 +182,7 @@ type settingsBackup struct {
 }
 
 type pendingSettings struct {
+	AttemptID    string          `json:"attempt_id,omitempty"`
 	Binding      settingsBinding `json:"binding"`
 	BaseRevision uint64          `json:"base_revision"`
 	Config       saaswire.Config `json:"config"`
@@ -219,8 +224,8 @@ func (s *Service) pendingConfig() *saaswire.Config {
 	}
 	return &p.Config
 }
-func (s *Service) stageConfig(c saaswire.Config) string {
-	p := pendingSettings{Binding: s.settingsBinding(), BaseRevision: s.settings.Revision, Config: c}
+func (s *Service) stageConfig(c saaswire.Config, attempt string) string {
+	p := pendingSettings{AttemptID: attempt, Binding: s.settingsBinding(), BaseRevision: s.settings.Revision, Config: c}
 	if err := WritePrivate(s.pendingPath(), p); err != nil {
 		return "apply_failed"
 	}
@@ -266,8 +271,15 @@ func (s *Service) loadSettings() (saaswire.Config, error) {
 				return c, err
 			}
 			c = p.Config
-		} else if err := os.Remove(s.pendingPath()); err != nil {
-			return c, err
+		} else {
+			if removeErr := os.Remove(s.pendingPath()); removeErr != nil {
+				return c, removeErr
+			}
+			// Report only a discarded candidate from this registration. An
+			// interrupted cleanup after a successful commit has a newer base.
+			if err == nil && p.Binding == s.settingsBinding() && p.BaseRevision == c.Revision && p.Config.Revision == c.Revision+1 && len(p.AttemptID) == 32 {
+				s.rolledBackAttempt = p.AttemptID
+			}
 		}
 	}
 	if c.Route != "" {
@@ -314,6 +326,19 @@ func (s *Service) confirmSettings() error {
 		return nil
 	}
 	if p.Binding != s.settingsBinding() || !reflect.DeepEqual(p.Config, s.settings) {
+		return errSettings
+	}
+	// IPC may have changed the connector while management authenticated.
+	// Serialize this final check and publication with explicit enable/disable.
+	c := &s.connectorControl
+	c.op.Lock()
+	defer c.op.Unlock()
+	if c.parent != nil && c.parent.Err() != nil {
+		return c.parent.Err()
+	}
+	if ready, err := c.trialListener(p.Config.ConnectorPort); err != nil {
+		return err
+	} else if !ready {
 		return errSettings
 	}
 	old, err := s.committedSettings()

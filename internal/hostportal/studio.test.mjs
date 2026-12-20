@@ -275,9 +275,39 @@ test('CI restricts takeover to eligible GitHub sources and respects adopted life
   await expect(field('source').locator('option')).toHaveCount(2);
   assert.deepEqual(await field('source').locator('option').evaluateAll(nodes => nodes.map(n => n.value)), [ci.id, 'app']);
   await click('返回');
-  page.once('dialog', d => d.accept());
+  let message;
+  page.once('dialog', d => { message = d.message(); return d.accept(); });
   await click('解绑');
+  assert.match(message, /保留原注册目录/);
+  assert.match(message, /厂商侧的注册记录会保留/);
   assert.deepEqual((await call('ci.unbind')).input, { id: runner.id });
+});
+
+test('CI unbind describes local files and vendor registration before confirmation', async t => {
+  for (const provider of ['github', 'gitlab', 'gitea', 'forgejo']) {
+    const { page, click, calls } = await setup(t, 'ci/a', {
+      'ci.list': r => r.fulfill({ json: { result: { runners: [{ ...runner, provider }] } } }),
+    });
+    let message;
+    page.once('dialog', d => { message = d.message(); return d.dismiss(); });
+    await click('解绑');
+    assert.match(message, /删除本机托管目录/);
+    assert.match(message, provider === 'gitlab' ? /只注销本机的 Runner Manager/ : /厂商侧的注册记录会保留/);
+    assert.ok(!calls.some(c => c.action === 'ci.unbind'));
+  }
+});
+
+test('rolled-back tasks present an actionable status and use a fresh retry key', async t => {
+  const { page, click, call } = await setup(t, 'tasks', {
+    tasks: r => r.fulfill({ json: { items: [{ id: 'port-test', name: '端口变更', kind: 'template', device_id: 'a',
+      revision: 2, state: 'failed', error: 'config_rolled_back' }] } }),
+  });
+  await expect(page.getByText(/设备已恢复原配置/)).toBeVisible();
+  page.once('dialog', d => d.accept());
+  await click('重试');
+  const retry = await call('retry');
+  assert.equal(retry.id, 'port-test');
+  assert.match(retry.request_id, /^[a-f0-9]{32}$/);
 });
 
 test('CI GitLab, Gitea and Forgejo source fields stay provider-specific', async t => {

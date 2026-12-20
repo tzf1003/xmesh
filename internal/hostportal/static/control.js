@@ -12,6 +12,8 @@ const failures = new Map(Object.entries({
   readonly_device: '设备策略限制了此操作。', unknown_device: '设备已被移除。',
   apply_failed: '应用配置失败，请检查设备上的服务状态。', agent_busy: '设备正在处理其他操作。',
   ci_busy: '运行器仍有作业，请等待作业完成。', ci_failed: '运行器执行失败，请核对设备记录。',
+  config_rolled_back: '试运行失败，设备已恢复原配置。请检查连接器端口、工作目录和网络后重试。',
+  verification_failed: '暂时无法核对生效状态，平台将继续回读设备。',
   result_unknown: '请在设备上核对执行结果。', superseded: '已由新任务替代。',
   upgrade_required: '请升级设备客户端。', restart_required: '请在设备详情中重启进程。',
   storage_unavailable: '存储服务暂不可用，请稍后刷新。', credential_required: '请重新填写凭据。',
@@ -398,7 +400,7 @@ async function records({ root, kind, id, api, signal, renderTime }) {
         if (cancel || (item.state === 'failed' && !uncertain)) {
           const text = cancel ? '取消' : '重试';
           controls.append(button(text, () => {
-            if (confirm(`确认${text}「${name}」在 ${target} 上的任务？`)) load({ op: cancel ? 'cancel' : 'retry', kind: item.kind, id });
+            if (confirm(`确认${text}「${name}」在 ${target} 上的任务？`)) load({ op: cancel ? 'cancel' : 'retry', kind: item.kind, id, ...(!cancel && { request_id: requestID() }) });
           }));
         }
       }
@@ -423,6 +425,7 @@ async function records({ root, kind, id, api, signal, renderTime }) {
       }
       draw();
       if (tasks && items.some(item => ['queued', 'running'].includes(item.state))) timer = setTimeout(() => load(), 5000);
+      else if (tasks && items.some(item => item.state === 'unknown')) timer = setTimeout(() => load(), 30000);
     } catch (err) {
       error.textContent = api.message(err);
       error.hidden = false;

@@ -81,20 +81,6 @@ func TestControlOfflineAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait := func() {
-		t.Helper()
-		for range 300 {
-			state := post(record{"op": "tasks"}, 200)["items"].([]any)[0].(map[string]any)["state"]
-			if state == "succeeded" {
-				return
-			}
-			if state != "queued" && state != "running" {
-				t.Fatalf("unexpected state %s", state)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Fatal("no device receipt")
-	}
 	receive := func(rev uint64) {
 		t.Helper()
 		f.replyV2(t, f.receive(t, "", "pi.public_key"), record{"public_key": pub[:]})
@@ -110,8 +96,17 @@ func TestControlOfflineAndRotation(t *testing.T) {
 		}
 		p.Secret = ""
 		f.replyV2(t, cmd, record{"ok": true})
+		// An acknowledgement cannot substitute for an exact assignment.
+		wrong := p
+		if rev == 1 {
+			wrong.Models = []string{"one", "two"}
+		} else {
+			wrong.DefaultModel = "one"
+		}
+		f.replyV2(t, f.receive(t, "", "pi.profiles"), record{"profiles": []saaswire.PiProfile{wrong}})
+		f.recheckTask(t, cmd.ID)
 		f.replyV2(t, f.receive(t, "", "pi.profiles"), record{"profiles": []saaswire.PiProfile{p}})
-		wait()
+		f.waitTask(t, cmd.ID, "succeeded")
 	}
 	f.connectV2(t)
 	receive(1)
@@ -123,9 +118,13 @@ func TestControlOfflineAndRotation(t *testing.T) {
 	receive(2)
 	post(save, 409)
 	post(record{"op": "delete", "kind": "pi", "id": id, "revision": 2}, 200)
-	f.replyV2(t, f.receive(t, "", "pi.remove"), record{"ok": true})
+	remove := f.receive(t, "", "pi.remove")
+	f.replyV2(t, remove, record{"ok": true})
+	f.replyV2(t, f.receive(t, "", "pi.profiles"), record{"profiles": []record{{"id": id}}})
+	f.recheckTask(t, remove.ID)
 	f.replyV2(t, f.receive(t, "", "pi.profiles"), record{"profiles": []string{}})
-	wait()
+	f.waitTask(t, remove.ID, "succeeded")
+	post(record{"op": "tasks"}, 200)
 	post(record{"op": "audit"}, 200)
 	raw, err := os.ReadFile(filepath.Join(f.p.opts.Dir, "control.sqlite3"))
 	if err != nil || bytes.Contains(raw, []byte(first)) || bytes.Contains(raw, []byte(secret)) {
@@ -170,7 +169,10 @@ func TestControlDurability(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = c.db.Exec(`INSERT INTO jobs(tenant,id,state) VALUES('a','b','running')`); e != nil {
+	// Simulate a pre-attempt-ID database with an in-flight and a failed job.
+	if _, e = c.db.Exec(`ALTER TABLE jobs DROP COLUMN attempt_id;
+		INSERT INTO jobs(tenant,id,state) VALUES('a','b','running');
+		INSERT INTO jobs(tenant,id,state,action,kind,error,payload) VALUES('a','c','failed','config.apply','template','invalid_config',x'01')`); e != nil {
 		t.Fatal(e)
 	}
 	c.db.Close()
@@ -179,8 +181,29 @@ func TestControlDurability(t *testing.T) {
 		t.Fatal(e)
 	}
 	var state string
-	if c.db.QueryRow(`SELECT state FROM jobs`).Scan(&state) != nil || state != "unknown" {
+	if c.db.QueryRow(`SELECT state FROM jobs WHERE id='b' AND attempt_id IS NULL`).Scan(&state) != nil || state != "unknown" {
 		t.Fatal("replayed pending operation")
+	}
+	req := controlRequest{Op: "retry", ID: "c", RequestID: newTraceID()}
+	retry := func() string {
+		t.Helper()
+		if _, code := c.execute(t.Context(), &tenant{id: "a"}, req); code != "" {
+			t.Fatal(code)
+		}
+		var attempt string
+		if err := c.db.QueryRow(`SELECT attempt_id FROM jobs WHERE id='c' AND state='queued'`).Scan(&attempt); err != nil || !commandIDPattern.MatchString(attempt) {
+			t.Fatal("missing persisted retry attempt")
+		}
+		return attempt
+	}
+	attempt := retry()
+	c.db.Close()
+	c, e = openControl(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if retry() != attempt {
+		t.Fatal("replaying a retry receipt after restart changed the attempt")
 	}
 	c.db.Close()
 	if e = os.WriteFile(filepath.Join(dir, "control.key"), make([]byte, 32), 0600); e != nil {
@@ -213,6 +236,17 @@ func (f *resultFixture) waitTask(t *testing.T, id, want string) {
 	t.Fatalf("task did not reach %s", want)
 }
 
+// Advance the verification deadline without waiting for the periodic retry.
+func (f *resultFixture) recheckTask(t *testing.T, id string) {
+	t.Helper()
+	f.waitTask(t, id, "unknown")
+	f.controlOperation(t, record{"op": "retry", "id": id}, 409)
+	if _, err := f.p.control.db.Exec(`UPDATE jobs SET check_after=0 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	f.p.control.notify()
+}
+
 // conformance: CON-SAAS-02
 func TestControlConfigRecovery(t *testing.T) {
 	f := newResultFixture(t)
@@ -229,18 +263,63 @@ func TestControlConfigRecovery(t *testing.T) {
 	if cmd.Parse().(saaswire.Config).Revision != 5 {
 		t.Fatal("missing base version")
 	}
-	// Simulate a dropped acknowledgement. The recovery worker must only query.
-	f.ws.CloseNow()
-	f.waitTask(t, id, "unknown")
-	if _, e := f.p.control.db.Exec(`UPDATE jobs SET check_after=0 WHERE id=?`, id); e != nil {
-		t.Fatal(e)
+	if err := saaswire.Send(t.Context(), f.ws, saaswire.Reply{ID: cmd.ID, Error: "invalid_config"}); err != nil {
+		t.Fatal(err)
 	}
+	f.waitTask(t, id, "failed")
+	f.controlOperation(t, record{"op": "retry", "id": id}, 200)
+	f.replyV2(t, f.receive(t, "", "status"), record{"config": current})
+	second := f.receive(t, "", "config.apply")
+	if second.ID == cmd.ID || !bytes.Equal(second.Input, cmd.Input) {
+		t.Fatal("retry must preserve the input but use a fresh command ID")
+	}
+	// Simulate a dropped retry acknowledgement. Recovery must only query.
+	f.ws.CloseNow()
+	f.recheckTask(t, id)
 	f.connectV2(t)
 	f.p.control.notify()
 	settings.Revision = 6
 	f.replyV2(t, f.receive(t, "", "status"), record{"config": settings})
 	f.waitTask(t, id, "succeeded")
 	f.controlOperation(t, record{"op": "retry", "id": id}, 409)
+}
+
+func TestControlPostApplyRecovery(t *testing.T) {
+	for _, stage := range []string{"audit", "relaunch", "already_applied"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newResultFixture(t)
+			f.connectV2(t)
+			cfg := saaswire.Config{Revision: 1, Directory: ".", Access: "readonly", RetentionDays: 30}
+			next := cfg
+			next.ConnectorPort = 8765
+			out := f.controlOperation(t, record{"op": "save", "kind": "template", "data": record{"name": "port", "config": next}}, 200)
+			task := f.controlOperation(t, record{"op": "deploy", "kind": "template", "id": out["item"].(map[string]any)["id"], "revision": 1, "devices": []string{f.device.ID}}, 200)
+			id := task["items"].([]any)[0].(map[string]any)["id"].(string)
+			f.replyV2(t, f.receive(t, "", "status"), record{"config": cfg})
+			cmd := f.receive(t, id, "config.apply")
+			next.Revision++
+			code := "audit_unavailable"
+			switch stage {
+			case "already_applied":
+				code = "revision_conflict"
+			case "relaunch":
+				f.replyV2(t, cmd, record{"revision": next.Revision, "restart_required": true})
+				cmd = f.receive(t, "", "service.relaunch")
+				code = "agent_busy"
+			}
+			if err := saaswire.Send(t.Context(), f.ws, saaswire.Reply{ID: cmd.ID, Error: code}); err != nil {
+				t.Fatal(err)
+			}
+			if stage == "already_applied" {
+				f.waitTask(t, id, "failed")
+				f.controlOperation(t, record{"op": "retry", "id": id}, 200)
+			} else {
+				f.recheckTask(t, id)
+			}
+			f.replyV2(t, f.receive(t, "", "status"), record{"config": next})
+			f.waitTask(t, id, "succeeded")
+		})
+	}
 }
 
 // conformance: CON-SAAS-03

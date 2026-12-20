@@ -72,12 +72,15 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 		status["device_id"] = s.opt.Binding.DeviceID
 		status["tools"] = s.settings.Tools()
 		status["pending_config"] = s.pendingConfig()
+		if s.rolledBackAttempt != "" {
+			status["rolled_back_attempt"] = s.rolledBackAttempt
+		}
 		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "ci.v2"}
 		return status, ""
 	case "config.preview":
 		return s.planConfig(in.(saaswire.Config))
 	case "config.apply":
-		return s.applyConfig(in.(saaswire.Config))
+		return s.applyConfigAttempt(in.(saaswire.Config), cmd.ID)
 	case "config.rollback":
 		return s.rollbackConfig(in.(saaswire.Revision).Value)
 	case "service.startup":
