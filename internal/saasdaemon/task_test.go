@@ -2,6 +2,7 @@ package saasdaemon
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ type trialFolder struct {
 	calls   []string
 	fail    string
 	readErr error
+	onRead  func(*trialFolder)
 }
 
 func (f *trialFolder) record(op string) error {
@@ -23,7 +25,12 @@ func (f *trialFolder) record(op string) error {
 	}
 	return nil
 }
-func (f *trialFolder) read() (taskInfo, error) { return f.t, f.readErr }
+func (f *trialFolder) read() (taskInfo, error) {
+	if f.onRead != nil {
+		f.onRead(f)
+	}
+	return f.t, f.readErr
+}
 func (f *trialFolder) setEnabled(enabled bool) error {
 	op := "off"
 	if enabled {
@@ -64,12 +71,19 @@ func (f *trialFolder) register(doc string, update bool) error {
 	if !f.t.present {
 		f.t.state = taskReady
 	}
-	f.t.present, f.t.enabled, f.t.path = true, true, path
+	var parsed logonTask
+	if xml.Unmarshal([]byte(doc), &parsed) != nil {
+		return errService
+	}
+	f.t.present, f.t.enabled, f.t.path = true, parsed.Settings.Enabled, path
 	return nil
 }
 func (f *trialFolder) start() error {
 	if err := f.record("start"); err != nil {
 		return err
+	}
+	if !f.t.enabled {
+		return errService
 	}
 	f.t.state = taskRunning
 	return nil
@@ -86,8 +100,8 @@ func TestUserTask(t *testing.T) {
 		{enable, taskQueued, false, "", "update"},
 		{enable, taskReady, false, "", "update,start"},
 		{enable, taskRunning, false, "", "update"},
-		{enable, taskRunning, true, "", "stop,update,start"},
-		{enable, taskRunning, true, "stop", "stop"},
+		{enable, taskRunning, true, "", "off,stop,update,start"},
+		{enable, taskRunning, true, "stop", "off,stop,on"},
 		{enable, 0, false, "create", "create"},
 		{disable, 0, false, "", ""},
 		{disable, taskRunning, false, "", "off,stop,delete"},
@@ -157,8 +171,21 @@ func TestTaskDocument(t *testing.T) {
 			t.Fatal("unexpected task ownership", edit)
 		}
 	}
-	for _, edit := range [][2]string{{"<LogonTrigger>", "<BootTrigger>"}, {"<Enabled>true</Enabled>", "<Enabled>false</Enabled>"}} {
-		if _, err := s.taskPath(strings.ReplaceAll(doc, edit[0], edit[1])); !errors.Is(err, errOther) {
+	if path, err := s.taskPath(strings.Replace(doc, s.user, account, 1)); err != nil || path != s.executable {
+		t.Fatal("equivalent user IDs rejected", err)
+	}
+	for _, edit := range [][2]string{
+		{"LogonTrigger>", "BootTrigger>"}, {"<Enabled>true</Enabled>", "<Enabled>false</Enabled>"},
+		{"</Principals>", "<Principal id=\"other\"/></Principals>"},
+		{"Context=\"CurrentUser\"", "Context=\"other\""}, {"CurrentUser", ""},
+		{"<Principal id=", "<Principal xmlns=\"other\" id="},
+		{"<UserId>" + s.user + "</UserId></LogonTrigger>", "<UserId>other</UserId></LogonTrigger>"},
+	} {
+		altered := strings.ReplaceAll(doc, edit[0], edit[1])
+		if altered == doc || xml.Unmarshal([]byte(altered), &logonTask{}) != nil {
+			t.Fatal("expected valid modified XML", edit)
+		}
+		if _, err := s.taskPath(altered); !errors.Is(err, errOther) {
 			t.Fatal("unexpected task trigger ownership", edit)
 		}
 	}
@@ -171,11 +198,11 @@ func TestTaskDocument(t *testing.T) {
 }
 
 func TestMovedTaskRestoredWhenRegistrationFails(t *testing.T) {
-	testMovedTaskRollback(t, "update", "stop,update,start")
+	testMovedTaskRollback(t, "update", "off,stop,update,on,start")
 }
 
 func TestMovedTaskRestoredWhenNewStartFails(t *testing.T) {
-	testMovedTaskRollback(t, "start", "stop,update,start,update,start")
+	testMovedTaskRollback(t, "start", "off,stop,update,start,update,start")
 }
 
 func testMovedTaskRollback(t *testing.T, fail, want string) {
@@ -186,5 +213,93 @@ func testMovedTaskRollback(t *testing.T, fail, want string) {
 	if _, err := s.applyTask(f, enable); err == nil || strings.Join(f.calls, ",") != want ||
 		!f.t.present || !f.t.enabled || f.t.path != `C:\old\xmesh-saas.exe` || f.t.state != taskRunning {
 		t.Fatalf("migration rollback failed: calls=%v task=%+v err=%v", f.calls, f.t, err)
+	}
+}
+
+func TestDisabledLiveTaskMigration(t *testing.T) {
+	for _, fail := range []string{"update", "start"} {
+		t.Run(fail, func(t *testing.T) {
+			s := sample(t, "windows")
+			s.executable = "new.exe"
+			old := taskInfo{true, false, taskRunning, "old.exe"}
+			f := &trialFolder{svc: s, t: old, fail: fail}
+			if _, err := s.applyTask(f, enable); err == nil || f.t != old || !strings.HasSuffix(strings.Join(f.calls, ","), "on,start,off") {
+				t.Fatalf("restore failed: calls=%v task=%+v err=%v", f.calls, f.t, err)
+			}
+		})
+	}
+}
+
+func TestDisabledLiveTaskRollbackFailure(t *testing.T) {
+	for _, fail := range []string{"start", "on"} {
+		s := sample(t, "windows")
+		old := taskInfo{true, false, taskRunning, "old.exe"}
+		f := &trialFolder{svc: s, t: taskInfo{true, false, taskReady, old.path}, fail: fail}
+		if err := s.restorePreviousTask(f, old); err == nil || f.t.enabled || f.t.active() {
+			t.Fatalf("rollback failure not reported or changed startup mode: calls=%v err=%v", f.calls, err)
+		}
+	}
+}
+
+func TestTaskDisableChecksLiveState(t *testing.T) {
+	s := sample(t, "windows")
+	for _, state := range []int{taskQueued, taskRunning} {
+		f := &trialFolder{svc: s, t: taskInfo{true, true, taskReady, "old.exe"}}
+		reads := 0
+		f.onRead = func(f *trialFolder) {
+			reads++
+			if reads == 2 || reads == 3 {
+				f.t.state = state
+			}
+			if reads == 4 {
+				f.t.state = taskDisabled
+			}
+		}
+		if _, err := s.applyTask(f, disable); err != nil || f.t.present || reads < 4 || strings.Join(f.calls, ",") != "off,stop,delete" {
+			t.Fatalf("late launch or pending stop ignored: reads=%d calls=%v err=%v", reads, f.calls, err)
+		}
+	}
+}
+func TestNoOverwriteOnTaskReplacement(t *testing.T) {
+	s := sample(t, "windows")
+	s.executable = "new.exe"
+	for _, op := range []operation{enable, disable} {
+		for _, change := range []string{"path", "owner", "vanished", "unreadable"} {
+			f := &trialFolder{svc: s, t: taskInfo{true, true, taskRunning, "old.exe"}}
+			f.onRead = func(f *trialFolder) {
+				if len(f.calls) != 1 {
+					return
+				}
+				switch change {
+				case "path":
+					f.t.path = "changed.exe"
+				case "owner":
+					f.readErr = errOther
+				case "vanished":
+					f.t = taskInfo{}
+				case "unreadable":
+					f.readErr = errService
+				}
+			}
+			_, err := s.applyTask(f, op)
+			if (err == nil) != (op == disable && change == "vanished") || strings.Join(f.calls, ",") != "off" {
+				t.Fatalf("%s %s changed a replacement: calls=%v err=%v", op, change, f.calls, err)
+			}
+		}
+	}
+	for _, change := range []string{"path", "owner", "vanished", "unreadable"} {
+		old := taskInfo{true, true, taskRunning, "old.exe"}
+		f := &trialFolder{svc: s, t: taskInfo{true, true, taskReady, "changed.exe"}}
+		switch change {
+		case "owner":
+			f.readErr = errOther
+		case "vanished":
+			f.t = taskInfo{}
+		case "unreadable":
+			f.readErr = errService
+		}
+		if err := s.restorePreviousTask(f, old); err == nil || len(f.calls) > 0 {
+			t.Fatalf("overwrite on %s: %v %v", change, f.calls, err)
+		}
 	}
 }

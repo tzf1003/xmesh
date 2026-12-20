@@ -168,7 +168,7 @@ func (f *windowsFolder) read() (taskInfo, error) {
 	actual := int(state.Val)
 	// Turning off the logon trigger may hide an active instance behind
 	// TASK_STATE_DISABLED. Stop that instance on uninstall as well.
-	if actual == taskDisabled {
+	if !on || actual == taskDisabled {
 		instances, err := f.invoke(f.registered, ole.DISPATCH_METHOD, "GetInstances", 0)
 		if err != nil {
 			return taskInfo{}, err
@@ -209,10 +209,10 @@ func (f *windowsFolder) register(doc string, update bool) error {
 }
 
 func (f *windowsFolder) registerArgs(doc string, flags int) []any {
-	// InteractiveToken has no stored credential. A null VARIANT is not equivalent
-	// to the empty VARIANT expected by Task Scheduler for this registration.
-	password := &ole.VARIANT{VT: ole.VT_EMPTY}
-	return []any{f.name, doc, flags, f.user, password, 3}
+	// The XML principal already names the current SID. A second account
+	// argument overrides that principal and expects an account name.
+	const interactiveToken = 3
+	return []any{f.name, doc, flags, nil, nil, interactiveToken}
 }
 func (f *windowsFolder) start() error {
 	_, err := f.invoke(f.registered, ole.DISPATCH_METHOD, "Run", nil)

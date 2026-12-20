@@ -21,15 +21,14 @@ func TestSchedulerDiagnostics(t *testing.T) {
 	}
 }
 
-func TestRegisterTaskUsesEmptyInteractivePasswordVariant(t *testing.T) {
+func TestRegisterTaskKeepsXMLPrincipal(t *testing.T) {
 	f := &windowsFolder{service: service{name: "task", user: "test-user"}}
-	args := f.registerArgs("task document", 2)
-	if len(args) != 6 || args[0] != "task" || args[1] != "task document" || args[2] != 2 || args[3] != f.user || args[5] != 3 {
-		t.Fatal("invalid interactive-token task registration arguments")
-	}
-	password, ok := args[4].(*ole.VARIANT)
-	if !ok || password.VT != ole.VT_EMPTY {
-		t.Fatal("interactive-token registration must pass an empty VARIANT")
+	for _, flags := range []int{2, 4} {
+		args := f.registerArgs("task document", flags)
+		if len(args) != 6 || args[0] != f.name || args[1] != "task document" || args[2] != flags ||
+			args[3] != nil || args[4] != nil || args[5] != 3 {
+			t.Fatal("interactive registration must preserve the XML principal")
+		}
 	}
 }
 

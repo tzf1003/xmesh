@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 const (
@@ -51,6 +53,52 @@ func (s service) task(ctx context.Context, op operation) (taskInfo, error) {
 	return info, err
 }
 
+func (t taskInfo) active() bool {
+	return t.state == taskRunning || t.state == taskQueued
+}
+
+// A trigger accepted just before disabling can still start the executable.
+// Recheck ownership and wait for outstanding instances before deleting or
+// changing the action. The COM adapter also observes the caller's deadline.
+func stopTask(f taskFolder, previous taskInfo) (taskInfo, error) {
+	if previous.enabled {
+		if err := f.setEnabled(false); err != nil {
+			return previous, err
+		}
+	}
+	stopped := false
+	for attempt := 0; ; attempt++ {
+		now, err := f.read()
+		if err != nil {
+			return previous, err
+		}
+		if !now.present {
+			return taskInfo{}, nil
+		}
+		if !strings.EqualFold(now.path, previous.path) {
+			return previous, errOther
+		}
+		if now.enabled {
+			return previous, errService
+		}
+		if !now.active() {
+			return previous, nil
+		}
+		if !stopped {
+			previous.state = now.state
+			if err := f.stop(); err != nil {
+				return previous, err
+			}
+			stopped = true
+			continue
+		}
+		if attempt >= 100 {
+			return previous, errService
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
 	t, err := f.read()
 	if err != nil {
@@ -59,7 +107,6 @@ func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
 	if !t.present && op != enable {
 		return taskInfo{}, nil
 	}
-	active := t.state == taskQueued || t.state == taskRunning
 	switch op {
 	case status, startupQuery:
 		return t, nil
@@ -69,13 +116,9 @@ func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
 		}
 		return f.read()
 	case disable:
-		if err := f.setEnabled(false); err != nil {
+		previous, err := stopTask(f, t)
+		if err != nil || !previous.present {
 			return taskInfo{}, err
-		}
-		if active {
-			if err := f.stop(); err != nil {
-				return taskInfo{}, err
-			}
 		}
 		return taskInfo{}, f.remove()
 	case enable:
@@ -83,73 +126,92 @@ func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
 		if err != nil {
 			return taskInfo{}, err
 		}
-		// Only an executable move requires stopping a live task.
-		moved := active && !strings.EqualFold(t.path, s.executable)
+		moved := t.present && !strings.EqualFold(t.path, s.executable)
 		if moved {
-			if err := f.stop(); err != nil {
-				return taskInfo{}, err
+			t, err = stopTask(f, t)
+			if !t.present && err == nil {
+				return taskInfo{}, errOther
 			}
 		}
-		if err := f.register(document, t.present); err != nil {
-			if moved {
-				s.restorePreviousTask(f, t)
-			}
-			return taskInfo{}, err
+		if err == nil {
+			err = f.register(document, t.present)
 		}
-		installed, err := f.read()
-		if err != nil {
-			if moved {
-				s.restorePreviousTask(f, t)
-			}
-			return taskInfo{}, err
-		}
-		if !installed.present || !installed.enabled || !strings.EqualFold(installed.path, s.executable) {
-			if moved {
-				s.restorePreviousTask(f, t)
-			}
-			return taskInfo{}, errService
-		}
-		if installed.state != taskRunning && installed.state != taskQueued {
-			if err := f.start(); err != nil {
-				if moved {
-					s.restorePreviousTask(f, t)
+		if err == nil {
+			var installed taskInfo
+			installed, err = f.read()
+			if err == nil {
+				switch {
+				case !installed.present || !installed.enabled || !strings.EqualFold(installed.path, s.executable):
+					err = errService
+				case !installed.active():
+					err = f.start()
 				}
-				return taskInfo{}, err
 			}
 		}
-		return taskInfo{}, nil
+		if err != nil && moved && !errors.Is(err, errOther) {
+			if restoreErr := s.restorePreviousTask(f, t); restoreErr != nil {
+				return taskInfo{}, errors.Join(err, fmt.Errorf("恢复原登录任务失败: %w", restoreErr))
+			}
+		}
+		return taskInfo{}, err
 	default:
 		return taskInfo{}, errConfig
 	}
 }
 
-// A failed executable migration must leave the previous working login task
-// registered and running whenever the scheduler still permits restoration.
-func (s service) restorePreviousTask(f taskFolder, previous taskInfo) {
-	if !previous.present || !previous.enabled || previous.path == "" {
-		return
+// Restore the registration, startup preference and live instance independently.
+// Never replace a task if its owner or executable changed during migration.
+func (s service) restorePreviousTask(f taskFolder, previous taskInfo) error {
+	installed, err := f.read()
+	if err != nil {
+		return err
 	}
-	wasActive := previous.state == taskQueued || previous.state == taskRunning
-	installed, readErr := f.read()
-	if readErr == nil && installed.present && installed.enabled && strings.EqualFold(installed.path, previous.path) {
-		if wasActive && installed.state != taskQueued && installed.state != taskRunning {
-			_ = f.start()
+	if !previous.present || previous.path == "" || !installed.present {
+		return errOther
+	}
+	if !strings.EqualFold(installed.path, previous.path) {
+		if !strings.EqualFold(installed.path, s.executable) {
+			return errOther
 		}
-		return
+		if installed.active() {
+			if saved, err := stopTask(f, installed); err != nil {
+				return err
+			} else if !saved.present {
+				return errOther
+			}
+		}
+		old := s
+		old.executable = previous.path
+		document, err := old.taskXMLEnabled(previous.enabled)
+		if err != nil {
+			return err
+		}
+		if err := f.register(document, true); err != nil {
+			return err
+		}
+		installed, err = f.read()
+		if err != nil {
+			return err
+		}
+		if !installed.present || !strings.EqualFold(installed.path, previous.path) {
+			return errOther
+		}
 	}
-	old := s
-	old.executable = previous.path
-	document, err := old.taskXML()
-	if err != nil || f.register(document, true) != nil {
-		return
+	restart := previous.active() && !installed.active()
+	enabled := previous.enabled || restart
+	if installed.enabled != enabled {
+		if err := f.setEnabled(enabled); err != nil {
+			return err
+		}
 	}
-	installed, err = f.read()
-	if err != nil || !installed.present || !installed.enabled || !strings.EqualFold(installed.path, previous.path) {
-		return
+	if !restart {
+		return nil
 	}
-	if wasActive && installed.state != taskQueued && installed.state != taskRunning {
-		_ = f.start()
+	err = f.start()
+	if !previous.enabled {
+		err = errors.Join(err, f.setEnabled(false))
 	}
+	return err
 }
 
 const schedulerNS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
@@ -162,12 +224,9 @@ type logonTask struct {
 	Triggers struct {
 		Entries []taskTrigger `xml:",any"`
 	} `xml:"Triggers"`
-	Principal struct {
-		ID    string `xml:"id,attr"`
-		User  string `xml:"UserId"`
-		Logon string `xml:"LogonType"`
-		Level string `xml:"RunLevel"`
-	} `xml:"Principals>Principal"`
+	Principals struct {
+		Entries []taskPrincipal `xml:",any"`
+	} `xml:"Principals"`
 	Settings struct {
 		Instances       string `xml:"MultipleInstancesPolicy"`
 		DisallowBattery bool   `xml:"DisallowStartIfOnBatteries"`
@@ -183,6 +242,13 @@ type logonTask struct {
 		Entries []taskAction `xml:",any"`
 	} `xml:"Actions"`
 }
+type taskPrincipal struct {
+	XMLName xml.Name
+	ID      string `xml:"id,attr"`
+	User    string `xml:"UserId"`
+	Logon   string `xml:"LogonType"`
+	Level   string `xml:"RunLevel"`
+}
 type taskTrigger struct {
 	XMLName xml.Name
 	Enabled bool   `xml:"Enabled"`
@@ -195,14 +261,17 @@ type taskAction struct {
 }
 
 func (s service) taskXML() (string, error) {
+	return s.taskXMLEnabled(true)
+}
+
+func (s service) taskXMLEnabled(enabled bool) (string, error) {
 	d := logonTask{XMLNS: schedulerNS, Version: "1.2", Source: s.name}
 	d.Triggers.Entries = []taskTrigger{{XMLName: xml.Name{Local: "LogonTrigger"}, Enabled: true, User: s.user}}
-	d.Principal.ID, d.Principal.User = "CurrentUser", s.user
-	d.Principal.Logon, d.Principal.Level = "InteractiveToken", "LeastPrivilege"
+	d.Principals.Entries = []taskPrincipal{{XMLName: xml.Name{Local: "Principal"}, ID: "CurrentUser", User: s.user, Logon: "InteractiveToken", Level: "LeastPrivilege"}}
 	d.Settings.Instances, d.Settings.TimeLimit = "IgnoreNew", "PT0S"
-	d.Settings.StartAvailable, d.Settings.Enabled = true, true
+	d.Settings.StartAvailable, d.Settings.Enabled = true, enabled
 	d.Settings.Interval, d.Settings.Count = "PT1M", 999
-	d.Actions.Context = d.Principal.ID
+	d.Actions.Context = d.Principals.Entries[0].ID
 	d.Actions.Entries = []taskAction{{xml.Name{Local: "Exec"}, s.executable, "connector run --server " + s.origin}}
 	b, err := xml.Marshal(d)
 	return string(b), err
@@ -214,16 +283,19 @@ func (s service) taskPath(document string) (string, error) {
 	dec := xml.NewDecoder(strings.NewReader(document))
 	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	var d logonTask
-	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS || d.Source != s.name || len(d.Triggers.Entries) != 1 ||
-		d.Triggers.Entries[0].XMLName.Local != "LogonTrigger" || !d.Triggers.Entries[0].Enabled ||
-		d.Triggers.Entries[0].User != d.Principal.User || len(d.Actions.Entries) != 1 ||
-		(d.Principal.User != s.user && (s.matchesUser == nil || !s.matchesUser(d.Principal.User))) ||
-		d.Principal.Logon != "InteractiveToken" ||
-		(d.Principal.Level != "" && d.Principal.Level != "LeastPrivilege") {
+	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS || d.Source != s.name ||
+		len(d.Principals.Entries) != 1 || len(d.Triggers.Entries) != 1 || len(d.Actions.Entries) != 1 {
 		return "", errOther
 	}
-	a := d.Actions.Entries[0]
-	if a.XMLName.Local != "Exec" || a.Command == "" || a.Args != "connector run --server "+s.origin {
+	owns := func(user string) bool {
+		return user != "" && (user == s.user || (s.matchesUser != nil && s.matchesUser(user)))
+	}
+	p, trigger, a := d.Principals.Entries[0], d.Triggers.Entries[0], d.Actions.Entries[0]
+	if p.XMLName != (xml.Name{Space: schedulerNS, Local: "Principal"}) || p.ID == "" ||
+		d.Actions.Context != p.ID || p.Logon != "InteractiveToken" || (p.Level != "" && p.Level != "LeastPrivilege") ||
+		!owns(p.User) || trigger.XMLName != (xml.Name{Space: schedulerNS, Local: "LogonTrigger"}) ||
+		!trigger.Enabled || !owns(trigger.User) || a.XMLName != (xml.Name{Space: schedulerNS, Local: "Exec"}) ||
+		a.Command == "" || a.Args != "connector run --server "+s.origin {
 		return "", errOther
 	}
 	return a.Command, nil
