@@ -2,78 +2,138 @@ package saasdaemon
 
 import (
 	"context"
-	"os/exec"
+	"errors"
 	"strings"
 	"testing"
 )
 
-// Run the actual PowerShell logic with an in-memory scheduler. The script
-// handed to pwsh contains no COM activation, including on Windows hosts.
-func TestTaskScript(t *testing.T) {
-	pwsh, err := exec.LookPath("pwsh")
-	if err != nil {
-		t.Skip("pwsh unavailable")
+type trialFolder struct {
+	svc     service
+	t       taskInfo
+	calls   []string
+	fail    string
+	readErr error
+}
+
+func (f *trialFolder) record(op string) error {
+	f.calls = append(f.calls, op)
+	if op == f.fail {
+		return errService
 	}
-	const fixture = `
-$scheduler = [pscustomobject]@{}
-$scheduler | Add-Member ScriptMethod Connect {}
-$scheduler | Add-Member ScriptMethod GetFolder {
-    if ($args[0] -ne '\') { throw 'folder' }
-    return $this
+	return nil
 }
-$scheduler | Add-Member ScriptMethod GetTask {
-    if ($p.Op -eq 'enable') { throw [IO.FileNotFoundException]::new() }
-    $actions = [pscustomobject]@{Count=1}
-    $actions | Add-Member ScriptMethod Item { return @{Arguments=$p.Arguments} }
-    $t = [pscustomobject]@{Enabled=$true;State=4;Definition=@{RegistrationInfo=@{Source=$p.Name};Actions=$actions}}
-    $t | Add-Member ScriptMethod Stop { $this.State = 3 }
-    return $t
+func (f *trialFolder) read() (taskInfo, error) { return f.t, f.readErr }
+func (f *trialFolder) setEnabled(enabled bool) error {
+	f.t.enabled = enabled
+	if enabled {
+		return f.record("on")
+	}
+	return f.record("off")
 }
-$scheduler | Add-Member ScriptMethod DeleteTask {
-    if ($task.Enabled -or $task.State -ne 3 -or $args[0] -ne $p.Name) { throw 'stop before delete' }
+func (f *trialFolder) stop() error   { f.t.state = taskReady; return f.record("stop") }
+func (f *trialFolder) remove() error { f.t = taskInfo{}; return f.record("delete") }
+func (f *trialFolder) register(doc string, update bool) error {
+	path, err := f.svc.taskPath(doc)
+	if err != nil || update != f.t.present || path != f.svc.executable {
+		return errOther
+	}
+	if !f.t.present {
+		f.t.state = taskReady
+	}
+	f.t.present, f.t.enabled, f.t.path = true, true, path
+	if update {
+		return f.record("update")
+	}
+	return f.record("create")
 }
-$scheduler | Add-Member ScriptMethod NewTask {
-    $actions = [pscustomobject]@{entry=@{}}
-    $actions | Add-Member ScriptMethod Create { if ($args[0] -ne 0) {throw 'exec'}; return $this.entry }
-    $triggers = [pscustomobject]@{entry=@{}}
-    $triggers | Add-Member ScriptMethod Create { if ($args[0] -ne 9) {throw 'logon'}; return $this.entry }
-    return @{RegistrationInfo=@{};Principal=@{};Settings=@{};Actions=$actions;Triggers=$triggers}
-}
-$scheduler | Add-Member ScriptMethod RegisterTaskDefinition {
-    param($name,$d,$flags,$id,$credential,$logon)
-    if ($name -ne $p.Name -or $flags -ne 2 -or $id -ne $p.User -or $null -ne $credential -or $logon -ne 3 -or
-        $d.Principal.UserId -ne $id -or $d.Principal.RunLevel -ne 0 -or $d.Principal.LogonType -ne 3 -or
-        $d.Triggers.entry.UserId -ne $id -or $d.Actions.entry.Path -cne $p.Path -or
-        $d.Actions.entry.Arguments -cne 'connector run --server https://[::1]:8443' -or
-        $d.Settings.MultipleInstances -ne 2 -or $d.Settings.ExecutionTimeLimit -ne 'PT0S') { throw 'task' }
-    $result = [pscustomobject]@{State=3}
-    $result | Add-Member ScriptMethod Run { [Console]::Write('started-') }
-    return $result
-}
-`
-	s := sample(t, "windows")
-	s.executable = `C:\测试 & X\xmesh-saas.exe`
-	for _, op := range []operation{enable, status, disable} {
-		s.run = func(ctx context.Context, _ string, input string, args ...string) (string, error) {
-			script := strings.Replace(args[3], "$scheduler = New-Object -ComObject Schedule.Service", fixture, 1)
-			if strings.Contains(script, "-ComObject") || !strings.Contains(script, fixture) {
-				t.Fatal("scheduler must be isolated")
-			}
-			args[3] = script
-			cmd := exec.CommandContext(ctx, pwsh, args...)
-			cmd.Stdin = strings.NewReader(input)
-			cmd.Env = []string{"HOME=" + t.TempDir(), "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off"}
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("%s fixture failed %v, %s", op, err, out)
-			}
-			if op == enable && string(out) != "started-ok" {
-				t.Fatalf("unexpected start result %q", out)
-			}
-			return strings.TrimPrefix(string(out), "started-"), nil
+func (f *trialFolder) start() error { f.t.state = taskRunning; return f.record("start") }
+
+func TestUserTask(t *testing.T) {
+	for _, tc := range []struct {
+		op         operation
+		state      int
+		moved      bool
+		fail, want string
+	}{
+		{enable, 0, false, "", "create,start"},
+		{enable, taskQueued, false, "", "update"},
+		{enable, taskReady, false, "", "update,start"},
+		{enable, taskRunning, false, "", "update"},
+		{enable, taskRunning, true, "", "stop,update,start"},
+		{enable, taskRunning, true, "stop", "stop"},
+		{enable, 0, false, "create", "create"},
+		{disable, 0, false, "", ""},
+		{disable, taskRunning, false, "", "off,stop,delete"},
+		{disable, taskQueued, false, "stop", "off,stop"},
+		{disable, taskReady, false, "", "off,delete"},
+		{disable, taskReady, false, "off", "off"},
+		{status, taskRunning, false, "", ""},
+		{status, taskDisabled, false, "", ""},
+		{status, taskReady, false, "", ""},
+		{status, 0, false, "", ""},
+		{startupOff, taskRunning, false, "", "off"},
+		{startupOn, taskDisabled, false, "", "on"},
+		{startupOn, 0, false, "", ""},
+	} {
+		s := sample(t, "windows")
+		s.executable = `C:\测试 & X\xmesh-saas.exe`
+		f := &trialFolder{svc: s, t: taskInfo{tc.state != 0, tc.state > 1, tc.state, s.executable}, fail: tc.fail}
+		if tc.moved {
+			f.t.path = "old.exe"
 		}
-		if ok, err := s.manage(t.Context(), op); err != nil || ok != (op == status) {
-			t.Fatalf("%s result %v, %v", op, ok, err)
+		s.scheduler = func(_ context.Context, svc service, op operation) (taskInfo, error) {
+			if svc.name != s.name || op != tc.op || svc.user != s.user {
+				t.Fatal("unexpected scheduler request")
+			}
+			return svc.applyTask(f, op)
+		}
+		if tc.op == startupOff || tc.op == startupOn {
+			enabled := tc.op == startupOn
+			info, err := s.startup(t.Context(), &enabled)
+			if err != nil || strings.Join(f.calls, ",") != tc.want || info["supported"] != (tc.state != 0) ||
+				(tc.state != 0 && (info["enabled"] != enabled || info["recovery"] != enabled)) || f.t.state != tc.state {
+				t.Fatalf("%+v calls=%v err=%v info=%v", tc, f.calls, err, info)
+			}
+			continue
+		}
+		running, err := s.manage(t.Context(), tc.op)
+		if strings.Join(f.calls, ",") != tc.want || (tc.fail != "") != (err != nil) || running != (tc.op == status && tc.state == taskRunning) {
+			t.Fatalf("%+v calls=%v err=%v running=%v", tc, f.calls, err, running)
+		}
+	}
+}
+
+func TestTaskDocument(t *testing.T) {
+	s := sample(t, "windows")
+	s.user = "S-1-5-" + "21-101-102-103-1001"
+	s.executable = `C:\测试 & X\agent.exe`
+	doc, err := s.taskXML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"<LogonType>InteractiveToken</LogonType>", "<RunLevel>LeastPrivilege</RunLevel>", "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>", "<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>", "<LogonTrigger><Enabled>true</Enabled><UserId>" + s.user + "</UserId></LogonTrigger>", `<Command>C:\测试 &amp; X\agent.exe</Command>`} {
+		if !strings.Contains(doc, part) {
+			t.Fatal("incomplete task document", part)
+		}
+	}
+	if path, err := s.taskPath(`<?xml version="1.0" encoding="UTF-16"?>` + doc); err != nil || path != s.executable {
+		t.Fatalf("round trip %s %v", path, err)
+	}
+	account := "PC\\Login"
+	s.matchesUser = func(name string) bool { return strings.EqualFold(name, account) }
+	if path, err := s.taskPath(strings.ReplaceAll(doc, s.user, account)); err != nil || path != s.executable {
+		t.Fatalf("resolved account %s %v", path, err)
+	}
+	for _, edit := range [][2]string{{schedulerNS, "other"}, {s.name, "another"}, {s.origin, "https://another.test"}, {s.user, "S-1-5-18"}, {"LeastPrivilege", "HighestAvailable"}, {"InteractiveToken", "ServiceAccount"}, {"</Actions>", "<ComHandler/></Actions>"}, {"Exec>", "Other>"}} {
+		altered := strings.ReplaceAll(doc, edit[0], edit[1])
+		if _, err := s.taskPath(altered); !errors.Is(err, errOther) {
+			t.Fatal("unexpected task ownership", edit)
+		}
+	}
+	for _, op := range []operation{enable, disable, startupOn, startupOff} {
+		f := &trialFolder{svc: s, readErr: errOther}
+		if _, err := s.applyTask(f, op); !errors.Is(err, errOther) || len(f.calls) != 0 {
+			t.Fatal("unowned task changed")
 		}
 	}
 }

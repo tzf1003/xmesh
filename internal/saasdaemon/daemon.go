@@ -58,6 +58,8 @@ type service struct {
 	platform, user, directory, tool string
 	name, origin, executable        string
 	run                             executor
+	matchesUser                     func(string) bool
+	scheduler                       func(context.Context, service, operation) (taskInfo, error)
 }
 
 func control(ctx context.Context, origin, stateDir string, op operation, run executor) (bool, error) {
@@ -106,7 +108,8 @@ func (s *service) identify(origin, dir string) {
 func (s service) manage(ctx context.Context, op operation) (bool, error) {
 	switch s.platform {
 	case "windows":
-		return s.task(ctx, op)
+		info, err := s.task(ctx, op)
+		return info.present && info.state == taskRunning, err
 	case "linux", "darwin":
 		return s.userService(ctx, op)
 	default:

@@ -2,8 +2,6 @@ package saasdaemon
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -28,30 +26,24 @@ func Startup(ctx context.Context, origin, state string, enabled *bool) (map[stri
 	return s.startup(ctx, enabled)
 }
 func (s service) startup(ctx context.Context, enabled *bool) (map[string]any, error) {
-	mode := "startup"
-	if enabled != nil {
-		mode = "startup_off"
-		if *enabled {
-			mode = "startup_on"
-		}
-	}
 	unavailable := map[string]any{"supported": false, "recovery": false}
 	var on bool
 	if s.platform == "windows" {
-		b, _ := json.Marshal(taskRequest{operation(mode), s.name, s.user, "", "connector run --server " + s.origin})
-		out, err := s.run(ctx, s.tool, base64.StdEncoding.EncodeToString(b), "-NoProfile", "-NonInteractive", "-Command", taskScript)
-		if err != nil {
-			return nil, errService
+		mode := startupQuery
+		if enabled != nil {
+			mode = startupOff
+			if *enabled {
+				mode = startupOn
+			}
 		}
-		switch out {
-		case "absent", "other":
+		info, err := s.task(ctx, mode)
+		if err == errOther || err == nil && !info.present {
 			return unavailable, nil
-		case "on":
-			on = true
-		case "off":
-		default:
-			return nil, errService
 		}
+		if err != nil {
+			return nil, err
+		}
+		on = info.enabled
 	} else {
 		data, err := s.installed()
 		if err != nil {

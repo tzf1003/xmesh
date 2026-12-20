@@ -2,109 +2,181 @@ package saasdaemon
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"io"
+	"strings"
 )
 
-// Keep all variable data on stdin. The ASCII envelope preserves Unicode paths
-// across Windows PowerShell console code pages.
-type taskRequest struct {
-	Op        operation
-	Name      string
-	User      string
-	Path      string
-	Arguments string
+const (
+	startupQuery operation = "startup"
+	startupOn    operation = "startup_on"
+	startupOff   operation = "startup_off"
+	taskDisabled           = 1
+	taskQueued             = 2
+	taskReady              = 3
+	taskRunning            = 4
+)
+
+type taskInfo struct {
+	present, enabled bool
+	state            int
+	path             string
 }
 
-func (s service) task(ctx context.Context, op operation) (bool, error) {
-	request := taskRequest{op, s.name, s.user, s.executable, "connector run --server " + s.origin}
-	data, err := json.Marshal(request)
-	if err != nil {
-		return false, errConfig
+// An instance addresses one login task for the current user and origin.
+type taskFolder interface {
+	read() (taskInfo, error)
+	setEnabled(bool) error
+	stop() error
+	remove() error
+	register(document string, update bool) error
+	start() error
+}
+
+func (s service) task(ctx context.Context, op operation) (taskInfo, error) {
+	if s.scheduler == nil {
+		return taskInfo{}, errService
 	}
-	out, err := s.run(ctx, s.tool, base64.StdEncoding.EncodeToString(data), "-NoProfile", "-NonInteractive", "-Command", taskScript)
-	if err != nil {
-		return false, errService
+	info, err := s.scheduler(ctx, s, op)
+	if ctx.Err() != nil {
+		return taskInfo{}, ctx.Err()
 	}
-	switch out {
-	case "other":
-		return false, errOther
-	case "absent", "ok", "1", "2", "3": // disabled, queued or ready
-		return false, nil
-	case "4": // TASK_STATE_RUNNING
-		return true, nil
+	if errors.Is(err, errOther) {
+		return taskInfo{}, errOther
+	}
+	if err != nil && !errors.Is(err, errService) {
+		return taskInfo{}, errService
+	}
+	return info, err
+}
+
+func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
+	t, err := f.read()
+	if err != nil {
+		return taskInfo{}, err
+	}
+	if !t.present && op != enable {
+		return taskInfo{}, nil
+	}
+	active := t.state == taskQueued || t.state == taskRunning
+	switch op {
+	case status, startupQuery:
+		return t, nil
+	case startupOn, startupOff:
+		if err := f.setEnabled(op == startupOn); err != nil {
+			return taskInfo{}, err
+		}
+		return f.read()
+	case disable:
+		if err := f.setEnabled(false); err != nil {
+			return taskInfo{}, err
+		}
+		if active {
+			if err := f.stop(); err != nil {
+				return taskInfo{}, err
+			}
+		}
+		return taskInfo{}, f.remove()
+	case enable:
+		document, err := s.taskXML()
+		if err != nil {
+			return taskInfo{}, err
+		}
+		// Only an executable move requires stopping a live task.
+		if active && !strings.EqualFold(t.path, s.executable) {
+			if err := f.stop(); err != nil {
+				return taskInfo{}, err
+			}
+		}
+		if err := f.register(document, t.present); err != nil {
+			return taskInfo{}, err
+		}
+		installed, err := f.read()
+		if err != nil {
+			return taskInfo{}, err
+		}
+		if !installed.present || !installed.enabled || !strings.EqualFold(installed.path, s.executable) {
+			return taskInfo{}, errService
+		}
+		if installed.state != taskRunning && installed.state != taskQueued {
+			if err := f.start(); err != nil {
+				return taskInfo{}, err
+			}
+		}
+		return taskInfo{}, nil
 	default:
-		return false, errService
+		return taskInfo{}, errConfig
 	}
 }
 
-// Schedule.Service provides a language-independent state and supports an
-// interactive-token logon trigger for the current SID at least privilege.
-const taskScript = `
-$ErrorActionPreference = 'Stop'
-$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
-$p = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
-$scheduler = New-Object -ComObject Schedule.Service
-$scheduler.Connect()
-$folder = $scheduler.GetFolder('\')
-$task = $null
-try {
-    $task = $folder.GetTask($p.Name)
-} catch {
-    $cause = $_.Exception.GetBaseException()
-    if ($cause.HResult -ne -2147024894) { throw }
+const schedulerNS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
+
+type logonTask struct {
+	XMLName xml.Name `xml:"Task"`
+	XMLNS   string   `xml:"xmlns,attr"`
+	Version string   `xml:"version,attr"`
+	Source  string   `xml:"RegistrationInfo>Source"`
+	Trigger struct {
+		Enabled bool   `xml:"Enabled"`
+		User    string `xml:"UserId"`
+	} `xml:"Triggers>LogonTrigger"`
+	Principal struct {
+		ID    string `xml:"id,attr"`
+		User  string `xml:"UserId"`
+		Logon string `xml:"LogonType"`
+		Level string `xml:"RunLevel"`
+	} `xml:"Principals>Principal"`
+	Settings struct {
+		Instances       string `xml:"MultipleInstancesPolicy"`
+		DisallowBattery bool   `xml:"DisallowStartIfOnBatteries"`
+		StopBattery     bool   `xml:"StopIfGoingOnBatteries"`
+		StartAvailable  bool   `xml:"StartWhenAvailable"`
+		Enabled         bool   `xml:"Enabled"`
+		TimeLimit       string `xml:"ExecutionTimeLimit"`
+		Interval        string `xml:"RestartOnFailure>Interval"`
+		Count           int    `xml:"RestartOnFailure>Count"`
+	} `xml:"Settings"`
+	Actions struct {
+		Context string       `xml:"Context,attr"`
+		Entries []taskAction `xml:",any"`
+	} `xml:"Actions"`
 }
-if ($task) {
-    $old = $task.Definition
-    if ($old.RegistrationInfo.Source -ne $p.Name -or $old.Actions.Count -ne 1 -or
-        $old.Actions.Item(1).Arguments -cne $p.Arguments) {
-        [Console]::Write('other'); exit 0
-    }
-} elseif ($p.Op -ne 'enable') {
-    [Console]::Write('absent'); exit 0
+type taskAction struct {
+	XMLName xml.Name
+	Command string `xml:"Command"`
+	Args    string `xml:"Arguments"`
 }
-if ($p.Op -in @('startup', 'startup_off', 'startup_on')) {
-    if ($p.Op -ne 'startup') { $task.Enabled = ($p.Op -eq 'startup_on') }
-    if ($task.Enabled) { [Console]::Write('on') } else { [Console]::Write('off') }
-    exit 0
+
+func (s service) taskXML() (string, error) {
+	d := logonTask{XMLNS: schedulerNS, Version: "1.2", Source: s.name}
+	d.Trigger.Enabled, d.Trigger.User = true, s.user
+	d.Principal.ID, d.Principal.User = "CurrentUser", s.user
+	d.Principal.Logon, d.Principal.Level = "InteractiveToken", "LeastPrivilege"
+	d.Settings.Instances, d.Settings.TimeLimit = "IgnoreNew", "PT0S"
+	d.Settings.StartAvailable, d.Settings.Enabled = true, true
+	d.Settings.Interval, d.Settings.Count = "PT1M", 999
+	d.Actions.Context = d.Principal.ID
+	d.Actions.Entries = []taskAction{{xml.Name{Local: "Exec"}, s.executable, "connector run --server " + s.origin}}
+	b, err := xml.Marshal(d)
+	return string(b), err
 }
-if ($p.Op -eq 'status') {
-    [Console]::Write([int]$task.State); exit 0
+
+// Task Scheduler returns a Unicode BSTR, including a possible UTF-16
+// declaration. COM already decoded it. Preserve tasks of other installations.
+func (s service) taskPath(document string) (string, error) {
+	dec := xml.NewDecoder(strings.NewReader(document))
+	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
+	var d logonTask
+	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS || d.Source != s.name || len(d.Actions.Entries) != 1 ||
+		(d.Principal.User != s.user && (s.matchesUser == nil || !s.matchesUser(d.Principal.User))) ||
+		d.Principal.Logon != "InteractiveToken" ||
+		(d.Principal.Level != "" && d.Principal.Level != "LeastPrivilege") {
+		return "", errOther
+	}
+	a := d.Actions.Entries[0]
+	if a.XMLName.Local != "Exec" || a.Command == "" || a.Args != "connector run --server "+s.origin {
+		return "", errOther
+	}
+	return a.Command, nil
 }
-if ($p.Op -eq 'disable') {
-    $active = $task.State -in @(2, 4)
-    $task.Enabled = $false
-    if ($active) { $task.Stop(0) }
-    $folder.DeleteTask($p.Name, 0)
-    [Console]::Write('ok'); exit 0
-}
-if ($p.Op -ne 'enable') { exit 1 }
-$definition = $scheduler.NewTask(0)
-$definition.RegistrationInfo.Source = $p.Name
-$definition.Principal.UserId = $p.User
-$definition.Principal.LogonType = 3
-$definition.Principal.RunLevel = 0
-$trigger = $definition.Triggers.Create(9)
-$trigger.UserId = $p.User
-$trigger.Enabled = $true
-$settings = $definition.Settings
-$settings.MultipleInstances = 2
-$settings.DisallowStartIfOnBatteries = $false
-$settings.StopIfGoingOnBatteries = $false
-$settings.StartWhenAvailable = $true
-$settings.ExecutionTimeLimit = 'PT0S'
-$settings.RestartInterval = 'PT1M'
-$settings.RestartCount = 999
-$settings.Enabled = $true
-$action = $definition.Actions.Create(0)
-$action.Path = $p.Path
-$action.Arguments = $p.Arguments
-$flags = 2
-if ($task) {
-    $flags = 4
-    if ($old.Actions.Item(1).Path -ne $p.Path -and $task.State -in @(2, 4)) { $task.Stop(0) }
-}
-$registered = $folder.RegisterTaskDefinition($p.Name, $definition, $flags, $p.User, $null, 3)
-if ($registered.State -notin @(2, 4)) { $null = $registered.Run($null) }
-[Console]::Write('ok')
-`

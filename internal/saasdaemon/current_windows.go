@@ -2,7 +2,7 @@ package saasdaemon
 
 import (
 	"os/exec"
-	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -13,14 +13,12 @@ func currentUser() (service, error) {
 	if err != nil {
 		return service{}, err
 	}
-	dir, err := windows.GetSystemDirectory()
-	if err != nil {
-		return service{}, err
-	}
-	return service{
-		user: token.User.Sid.String(),
-		tool: filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe"),
-	}, nil
+	sid := token.User.Sid
+	return service{user: sid.String(), scheduler: runWindowsTask, matchesUser: func(value string) bool {
+		// Some versions of the scheduler return the resolved account in XML.
+		account, domain, _, err := sid.LookupAccount("")
+		return err == nil && domain != "" && account != "" && strings.EqualFold(domain+"\\"+account, value)
+	}}, nil
 }
 
 func configureCommand(cmd *exec.Cmd) {

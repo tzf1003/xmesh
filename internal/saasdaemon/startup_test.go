@@ -13,15 +13,16 @@ func TestStartupOnlyChangesOwnedLoginRegistration(t *testing.T) {
 		t.Run(platform, func(t *testing.T) {
 			s := service{platform: platform, directory: t.TempDir(), user: "123", name: "test", origin: "https://example.test", executable: "/opt/example"}
 			calls := 0
+			s.scheduler = func(_ context.Context, got service, op operation) (taskInfo, error) {
+				calls++
+				if got.name != s.name || op != startupOff {
+					t.Fatal("unexpected startup operation")
+				}
+				return taskInfo{present: true, state: taskDisabled}, nil
+			}
 			s.run = func(_ context.Context, cmd, input string, args ...string) (string, error) {
 				calls++
 				line := strings.Join(args, " ")
-				if platform == "windows" {
-					if input == "" || !strings.Contains(line, "startup_off") {
-						t.Fatal("missing operation")
-					}
-					return "off", nil
-				}
 				switch line {
 				case "disable gui/123/test", "--user disable test.service":
 					return "", nil

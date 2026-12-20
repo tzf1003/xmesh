@@ -88,7 +88,7 @@ export function setupLaunch({ approve, refresh }) {
         : '首次连接默认共享主目录下的 XMesh Share。';
       const access = $('launch-readonly').checked ? '工作区将锁定为只读。' : '请在本机核对读写权限。';
       $('launch-hint').textContent = shell + mode + access + (background()
-        ? '需要 v0.1.0-saas.4 或更新版。登录后自动启动 Agent，MCP 连接器单独授权。'
+        ? '需要 v0.1.0-saas.6 或更新版。登录后自动启动 Agent，MCP 连接器单独授权。'
         : '按 Ctrl+C 停止。');
     } else $('launch-hint').textContent = target.value === 'mac'
       ? '适用于已安装的新版 xmesh。完成本机设置后，在桌面弹窗中获取配对码。'

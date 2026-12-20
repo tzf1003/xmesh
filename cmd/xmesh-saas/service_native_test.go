@@ -58,10 +58,14 @@ func TestNativeSaaSLoginService(t *testing.T) {
 			t.Fatal("test origin already used")
 		}
 	}
+	probe := time.Now()
 	if running, err := saasdaemon.Running(ctx, origin, state); err != nil || running {
 		t.Fatal("service manager preflight", err)
 	}
+	t.Logf("initial service lookup %v", time.Since(probe))
+	probe = time.Now()
 	info, err := saasdaemon.Startup(ctx, origin, state, nil)
+	t.Logf("initial startup lookup %v", time.Since(probe))
 	if err != nil || info["supported"] != false {
 		t.Fatal("preexisting task", err)
 	}

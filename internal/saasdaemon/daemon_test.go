@@ -3,8 +3,6 @@ package saasdaemon
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"os"
@@ -187,36 +185,6 @@ func TestProtectExistingFiles(t *testing.T) {
 	}
 }
 
-func TestUserTask(t *testing.T) {
-	s := sample(t, "windows")
-	s.executable = `C:\测试 & X\xmesh-saas.exe`
-	for _, tc := range []struct {
-		op   operation
-		out  string
-		want bool
-		err  error
-	}{
-		{enable, "ok", false, nil}, {disable, "ok", false, nil}, {disable, "absent", false, nil},
-		{status, "absent", false, nil}, {status, "4", true, nil}, {status, "2", false, nil}, {status, "3", false, nil},
-		{status, "unknown", false, errService}, {enable, "other", false, errOther},
-	} {
-		s.run = func(_ context.Context, tool, input string, args ...string) (string, error) {
-			if tool != s.tool || !slices.Equal(args, []string{"-NoProfile", "-NonInteractive", "-Command", taskScript}) {
-				t.Fatal("unexpected task command")
-			}
-			data, err := base64.StdEncoding.DecodeString(input)
-			var got taskRequest
-			if err != nil || json.Unmarshal(data, &got) != nil || got != (taskRequest{tc.op, s.name, s.user, s.executable, "connector run --server " + testOrigin}) {
-				t.Fatal("unexpected task input")
-			}
-			return tc.out, nil
-		}
-		if ok, err := s.manage(t.Context(), tc.op); ok != tc.want || !errors.Is(err, tc.err) {
-			t.Fatalf("%s state %s returned %v, %v", tc.op, tc.out, ok, err)
-		}
-	}
-}
-
 func TestServiceIsolation(t *testing.T) {
 	first := sample(t, "linux")
 	for _, fields := range [][3]string{{"502", testOrigin, "individual-state"}, {"501", "https://other.example", "individual-state"}, {"501", testOrigin, "other-state"}} {
@@ -229,6 +197,9 @@ func TestServiceIsolation(t *testing.T) {
 	}
 	for _, platform := range []string{"linux", "darwin", "windows"} {
 		s := sample(t, platform)
+		s.scheduler = func(context.Context, service, operation) (taskInfo, error) {
+			return taskInfo{}, errors.New("private diagnostic")
+		}
 		s.run = func(context.Context, string, string, ...string) (string, error) {
 			return "private diagnostic", errors.New("private diagnostic")
 		}
