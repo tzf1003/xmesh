@@ -168,7 +168,7 @@ func (f *windowsFolder) read() (taskInfo, error) {
 	actual := int(state.Val)
 	// Turning off the logon trigger may hide an active instance behind
 	// TASK_STATE_DISABLED. Stop that instance on uninstall as well.
-	if !on || actual == taskDisabled {
+	if actual == taskReady || actual == taskDisabled {
 		instances, err := f.invoke(f.registered, ole.DISPATCH_METHOD, "GetInstances", 0)
 		if err != nil {
 			return taskInfo{}, err
@@ -194,6 +194,9 @@ func (f *windowsFolder) setEnabled(on bool) error {
 func (f *windowsFolder) stop() error {
 	_, err := f.invoke(f.registered, ole.DISPATCH_METHOD, "Stop", 0)
 	return err
+}
+func (f *windowsFolder) awaitExit() error {
+	return waitAgentExit(f.ctx, f.agentLock)
 }
 func (f *windowsFolder) remove() error {
 	_, err := f.invoke(f.folder, ole.DISPATCH_METHOD, "DeleteTask", f.name, 0)

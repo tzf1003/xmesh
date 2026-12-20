@@ -78,6 +78,11 @@ func TestAgentOwnerManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
+	ten, err := srv.Config.Handler.(*Platform).getTenant(binding["tenant_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitAgentRegistration(t, ten, id.ID, nil)
 	post(other, path, srv.URL, command, 404)
 	post(owner, path, srv.URL, map[string]any{"device_id": id.ID, "action": "service.restart", "input": map[string]string{"unit": "other"}}, 400)
 	post(owner, path, srv.URL, map[string]any{"tenant_id": binding["tenant_id"], "device_id": id.ID, "action": "status", "input": struct{}{}}, 400)

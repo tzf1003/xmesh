@@ -82,10 +82,17 @@ func (f *resultFixture) connect(t *testing.T) {
 	}
 	f.ws = ws
 	t.Cleanup(func() { ws.CloseNow() })
+	waitAgentRegistration(t, ten, f.device.ID, old)
+}
+
+// The HTTP upgrade completes before the server publishes the authenticated
+// channel. Synchronize on publication before submitting the first command.
+func waitAgentRegistration(t *testing.T, ten *tenant, id string, old *agentChannel) {
+	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		ten.enrollment.Lock()
-		ch := ten.agents[f.device.ID]
+		ch := ten.agents[id]
 		ten.enrollment.Unlock()
 		if ch != nil && ch != old && ch.ctx.Err() == nil {
 			return

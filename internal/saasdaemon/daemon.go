@@ -57,6 +57,7 @@ type executor func(ctx context.Context, program, input string, args ...string) (
 type service struct {
 	platform, user, directory, tool string
 	name, origin, executable        string
+	agentLock                       string
 	run                             executor
 	matchesUser                     func(string) bool
 	scheduler                       func(context.Context, service, operation) (taskInfo, error)
@@ -99,6 +100,7 @@ func validPath(path string) bool {
 func (s *service) identify(origin, dir string) {
 	s.origin = origin
 	if s.platform == "windows" {
+		s.agentLock = dir + ".lock"
 		dir = strings.ToLower(dir)
 	}
 	id := sha256.Sum256([]byte(s.user + "\x00" + origin + "\x00" + dir))

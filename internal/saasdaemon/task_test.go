@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/filelock"
 )
 
 type trialFolder struct {
@@ -15,6 +19,7 @@ type trialFolder struct {
 	fail    string
 	readErr error
 	onRead  func(*trialFolder)
+	waitErr error
 }
 
 func (f *trialFolder) record(op string) error {
@@ -49,6 +54,7 @@ func (f *trialFolder) stop() error {
 	f.t.state = taskReady
 	return nil
 }
+func (f *trialFolder) awaitExit() error { return f.waitErr }
 func (f *trialFolder) remove() error {
 	if err := f.record("delete"); err != nil {
 		return err
@@ -309,5 +315,38 @@ func TestNoOverwriteOnTaskReplacement(t *testing.T) {
 		if err := s.restorePreviousTask(f, old); err == nil || len(f.calls) > 0 {
 			t.Fatalf("overwrite on %s: %v %v", change, f.calls, err)
 		}
+	}
+}
+
+func TestWindowsStopChecksProcessLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.lock")
+	if err := waitAgentExit(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := filelock.Acquire(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Millisecond)
+	defer cancel()
+	if !errors.Is(waitAgentExit(ctx, path), errService) {
+		t.Fatal("reported exit while the process still holds its lock")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitAgentExit(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	s := sample(t, "windows")
+	f := &trialFolder{svc: s, t: taskInfo{true, true, taskRunning, "old.exe"}, waitErr: errService}
+	f.onRead = func(f *trialFolder) {
+		if len(f.calls) == 1 {
+			f.t.state = taskDisabled
+		}
+	}
+	if _, err := s.applyTask(f, disable); !errors.Is(err, errService) || strings.Join(f.calls, ",") != "off,stop" || !f.t.present {
+		t.Fatalf("active process lost its registration %v %v", f.calls, err)
 	}
 }

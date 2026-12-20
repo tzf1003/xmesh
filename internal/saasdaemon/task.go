@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/tzf1003/xmesh/internal/filelock"
 )
 
 const (
@@ -31,6 +34,7 @@ type taskFolder interface {
 	read() (taskInfo, error)
 	setEnabled(bool) error
 	stop() error
+	awaitExit() error
 	remove() error
 	register(document string, update bool) error
 	start() error
@@ -81,11 +85,27 @@ func stopTask(f taskFolder, previous taskInfo) (taskInfo, error) {
 		if now.enabled {
 			return previous, errService
 		}
-		if !now.active() {
+		if !now.active() && (stopped || !previous.active()) {
+			if err := f.awaitExit(); err != nil {
+				return previous, err
+			}
+			// The executable or owner may have changed during the lock wait.
+			latest, err := f.read()
+			if err != nil {
+				return previous, err
+			}
+			if !latest.present {
+				return taskInfo{}, nil
+			}
+			if latest.enabled || latest.active() || !strings.EqualFold(latest.path, previous.path) {
+				return previous, errOther
+			}
 			return previous, nil
 		}
 		if !stopped {
-			previous.state = now.state
+			if now.active() {
+				previous.state = now.state
+			}
 			if err := f.stop(); err != nil {
 				return previous, err
 			}
@@ -97,6 +117,25 @@ func stopTask(f taskFolder, previous taskInfo) (taskInfo, error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// Task Scheduler can acknowledge Stop before the process releases its
+// single-instance lock. Do not remove or replace the task until it is free.
+func waitAgentExit(ctx context.Context, path string) error {
+	st, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return errFile
+	}
+	wait, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	lock, err := filelock.Acquire(wait, path)
+	if err != nil {
+		return fmt.Errorf("%w (等待原 Agent 退出)", errService)
+	}
+	return lock.Close()
 }
 
 func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
