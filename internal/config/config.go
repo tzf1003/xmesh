@@ -23,6 +23,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/cfpreferred"
 	"github.com/tzf1003/xmesh/internal/computer"
 	"github.com/tzf1003/xmesh/internal/cwd"
+	"github.com/tzf1003/xmesh/internal/filelimit"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -371,30 +372,9 @@ type FileTransfer struct {
 	MaxFileSize string `json:"max_file_size"`
 }
 
-var fileSizePattern = regexp.MustCompile(`^([0-9]+)([KMGT]iB|B)?$`)
-
 // Limit returns the per-file byte limit. Zero explicitly means unlimited.
 func (f FileTransfer) Limit() (int64, error) {
-	s := f.MaxFileSize
-	if s == "" {
-		s = "1GiB"
-	}
-	if s == "unlimited" {
-		return 0, nil
-	}
-	m := fileSizePattern.FindStringSubmatch(s)
-	if m == nil {
-		return 0, fmt.Errorf("文件大小无效")
-	}
-	n, err := strconv.ParseUint(m[1], 10, 64)
-	shift := uint(0)
-	if m[2] != "" && m[2] != "B" {
-		shift = uint(strings.Index("KMGT", m[2][:1])+1) * 10
-	}
-	if err != nil || n == 0 || n > uint64(math.MaxInt64)>>shift {
-		return 0, fmt.Errorf("文件大小必须为正数，且不超过 int64 字节范围")
-	}
-	return int64(n << shift), nil
+	return filelimit.Parse(f.MaxFileSize)
 }
 
 type Exec struct {

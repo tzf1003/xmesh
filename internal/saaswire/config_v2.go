@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tzf1003/xmesh/internal/config"
+	"github.com/tzf1003/xmesh/internal/filelimit"
 )
 
 // Config is a full desired snapshot. Revision is the version being replaced.
@@ -153,7 +153,7 @@ func (c Config) Valid() bool {
 		if len(c.MaxFileSize) > 22 || c.MaxFileSize[0] == '0' {
 			return false
 		}
-		if size, err := (config.FileTransfer{MaxFileSize: c.MaxFileSize}).Limit(); err != nil || size <= 0 {
+		if size, err := filelimit.Parse(c.MaxFileSize); err != nil || size <= 0 {
 			return false
 		}
 	}
