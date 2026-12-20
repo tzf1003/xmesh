@@ -106,6 +106,12 @@ func inspect(dir string) (external, bool) {
 	if err != nil || meta.Ephemeral || !strings.EqualFold(u.Host, meta.Host) || strings.Trim(u.Path, "/") != meta.Target {
 		return empty, false
 	}
+	if path := migratedPlist(dir); path != "" && !meta.ServiceInstalled && regular(path, 64<<10) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		a, ok := readAgent(ctx, path)
+		meta.ServiceInstalled = ok && a.WorkingDirectory == dir
+	}
 	base := "https://" + meta.Host
 	src := saaswire.CISource{ID: "external", Name: "external", Revision: 1, AuthType: "pat", Provider: "github", BaseURL: base, Secret: "validation"}
 	check := request{ID: "external", Name: meta.RunnerName, Source: src, Scope: "repo", Target: meta.Target}

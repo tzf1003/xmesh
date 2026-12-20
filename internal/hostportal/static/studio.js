@@ -1164,7 +1164,7 @@ async function runners(v) {
   showJobs(data.jobs || []);
   page.replaceChildren(bar(title(`托管实例 · ${managed.length}`), act('添加运行器', () => deploy(v), 'primary')),
     managed.length ? el('div', 'st-cards', ...managed.map(r => card(r, r.managed === false))) :
-      panel(empty('此设备还没有运行器', '选择已保存的来源添加实例，或发现设备上已有的运行器。')),
+      panel(empty('此设备暂无 SaaS 托管实例', '选择已保存的来源添加实例，或发现设备上已有的运行器。')),
     panel(bar(title('外部运行器'), scan), external), panel(bar(title('作业记录'), refreshJobs), jobs));
 }
 

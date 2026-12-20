@@ -16,6 +16,35 @@ import (
 
 var agentLabel = regexp.MustCompile(`^actions\.runner\.[A-Za-z0-9_.-]{1,200}$`)
 
+var migratedLabel = regexp.MustCompile(`^app\.xmesh\.legacy-ci\.[1-9][0-9]{0,5}$`)
+
+// A migration LaunchAgent belongs to the current login and points to a
+// numbered slot under the classic per-device CI tree. Its runner has no
+// upstream .service marker. Do not accept arbitrary launchd jobs or scripts.
+func migratedPlist(dir string) string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	root := filepath.Join(home, "Library", "Application Support", "xmesh")
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsLocal(rel) || filepath.Clean(dir) != dir {
+		return ""
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) != 4 || parts[1] != "ci" {
+		return ""
+	}
+	label := "app.xmesh.legacy-ci." + parts[3]
+	if !migratedLabel.MatchString(label) {
+		return ""
+	}
+	return filepath.Join(agentRoot(), label+".plist")
+}
+
 type launchAgent struct {
 	Label, WorkingDirectory, Program, UserName string
 	ProgramArguments                           []string
@@ -31,17 +60,26 @@ func agentRoot() string {
 func readAgent(ctx context.Context, path string) (launchAgent, bool) {
 	var a launchAgent
 	label := strings.TrimSuffix(filepath.Base(path), ".plist")
-	if runtime.GOOS != "darwin" || os.Getuid() <= 0 || !agentLabel.MatchString(label) || path != filepath.Join(agentRoot(), label+".plist") || !regular(path, 64<<10) {
+	if runtime.GOOS != "darwin" || os.Getuid() <= 0 || (!agentLabel.MatchString(label) && !migratedLabel.MatchString(label)) || path != filepath.Join(agentRoot(), label+".plist") || !regular(path, 64<<10) {
 		return a, false
 	}
 	raw, err := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "--", path).Output()
-	if err != nil || json.Unmarshal(raw, &a) != nil || a.Label != label || a.Program != "" || a.UserName != account("host") || len(a.ProgramArguments) != 1 || !filepath.IsAbs(a.WorkingDirectory) || a.ProgramArguments[0] != filepath.Join(a.WorkingDirectory, "runsvc.sh") {
+	if err != nil || json.Unmarshal(raw, &a) != nil || a.Label != label || a.Program != "" || len(a.ProgramArguments) != 1 || !filepath.IsAbs(a.WorkingDirectory) {
+		return a, false
+	}
+	if migratedLabel.MatchString(label) {
+		if migratedPlist(a.WorkingDirectory) != path || a.UserName != "" && a.UserName != account("host") || a.ProgramArguments[0] != filepath.Join(a.WorkingDirectory, "run.sh") {
+			return a, false
+		}
+	} else if a.UserName != account("host") || a.ProgramArguments[0] != filepath.Join(a.WorkingDirectory, "runsvc.sh") {
 		return a, false
 	}
 	return a, true
 }
 func launchAgentDirs(ctx context.Context) []string {
 	paths, _ := filepath.Glob(filepath.Join(agentRoot(), "actions.runner.*.plist"))
+	migrated, _ := filepath.Glob(filepath.Join(agentRoot(), "app.xmesh.legacy-ci.*.plist"))
+	paths = append(migrated, paths...)
 	var dirs []string
 	for _, path := range paths[:min(len(paths), 64)] {
 		if a, ok := readAgent(ctx, path); ok {
@@ -61,14 +99,20 @@ type handoff struct {
 func oldService(ctx context.Context, ext external, backup string) (handoff, error) {
 	var none handoff
 	marker := filepath.Join(ext.dir, ".service")
-	if !regular(marker, 4096) {
-		return none, ErrNotAllowed
+	path := migratedPlist(ext.dir)
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		if !regular(marker, 4096) {
+			return none, ErrNotAllowed
+		}
+		raw, err := os.ReadFile(marker)
+		if err != nil {
+			return none, errState
+		}
+		path = strings.TrimSpace(string(raw))
+		if !agentLabel.MatchString(strings.TrimSuffix(filepath.Base(path), ".plist")) {
+			return none, ErrNotAllowed
+		}
 	}
-	raw, err := os.ReadFile(marker)
-	if err != nil {
-		return none, errState
-	}
-	path := strings.TrimSpace(string(raw))
 	a, ok := readAgent(ctx, path)
 	if !ok || a.WorkingDirectory != ext.dir {
 		return none, ErrNotAllowed
