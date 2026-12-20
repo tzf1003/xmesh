@@ -18,35 +18,62 @@ type trialFolder struct {
 func (f *trialFolder) record(op string) error {
 	f.calls = append(f.calls, op)
 	if op == f.fail {
+		f.fail = ""
 		return errService
 	}
 	return nil
 }
 func (f *trialFolder) read() (taskInfo, error) { return f.t, f.readErr }
 func (f *trialFolder) setEnabled(enabled bool) error {
-	f.t.enabled = enabled
+	op := "off"
 	if enabled {
-		return f.record("on")
+		op = "on"
 	}
-	return f.record("off")
+	if err := f.record(op); err != nil {
+		return err
+	}
+	f.t.enabled = enabled
+	return nil
 }
-func (f *trialFolder) stop() error   { f.t.state = taskReady; return f.record("stop") }
-func (f *trialFolder) remove() error { f.t = taskInfo{}; return f.record("delete") }
+func (f *trialFolder) stop() error {
+	if err := f.record("stop"); err != nil {
+		return err
+	}
+	f.t.state = taskReady
+	return nil
+}
+func (f *trialFolder) remove() error {
+	if err := f.record("delete"); err != nil {
+		return err
+	}
+	f.t = taskInfo{}
+	return nil
+}
 func (f *trialFolder) register(doc string, update bool) error {
 	path, err := f.svc.taskPath(doc)
-	if err != nil || update != f.t.present || path != f.svc.executable {
+	if err != nil || update != f.t.present {
 		return errOther
+	}
+	op := "create"
+	if update {
+		op = "update"
+	}
+	if err := f.record(op); err != nil {
+		return err
 	}
 	if !f.t.present {
 		f.t.state = taskReady
 	}
 	f.t.present, f.t.enabled, f.t.path = true, true, path
-	if update {
-		return f.record("update")
-	}
-	return f.record("create")
+	return nil
 }
-func (f *trialFolder) start() error { f.t.state = taskRunning; return f.record("start") }
+func (f *trialFolder) start() error {
+	if err := f.record("start"); err != nil {
+		return err
+	}
+	f.t.state = taskRunning
+	return nil
+}
 
 func TestUserTask(t *testing.T) {
 	for _, tc := range []struct {
@@ -130,10 +157,34 @@ func TestTaskDocument(t *testing.T) {
 			t.Fatal("unexpected task ownership", edit)
 		}
 	}
+	for _, edit := range [][2]string{{"<LogonTrigger>", "<BootTrigger>"}, {"<Enabled>true</Enabled>", "<Enabled>false</Enabled>"}} {
+		if _, err := s.taskPath(strings.ReplaceAll(doc, edit[0], edit[1])); !errors.Is(err, errOther) {
+			t.Fatal("unexpected task trigger ownership", edit)
+		}
+	}
 	for _, op := range []operation{enable, disable, startupOn, startupOff} {
 		f := &trialFolder{svc: s, readErr: errOther}
 		if _, err := s.applyTask(f, op); !errors.Is(err, errOther) || len(f.calls) != 0 {
 			t.Fatal("unowned task changed")
 		}
+	}
+}
+
+func TestMovedTaskRestoredWhenRegistrationFails(t *testing.T) {
+	testMovedTaskRollback(t, "update", "stop,update,start")
+}
+
+func TestMovedTaskRestoredWhenNewStartFails(t *testing.T) {
+	testMovedTaskRollback(t, "start", "stop,update,start,update,start")
+}
+
+func testMovedTaskRollback(t *testing.T, fail, want string) {
+	t.Helper()
+	s := sample(t, "windows")
+	s.executable = `C:\new\xmesh-saas.exe`
+	f := &trialFolder{svc: s, t: taskInfo{present: true, enabled: true, state: taskRunning, path: `C:\old\xmesh-saas.exe`}, fail: fail}
+	if _, err := s.applyTask(f, enable); err == nil || strings.Join(f.calls, ",") != want ||
+		!f.t.present || !f.t.enabled || f.t.path != `C:\old\xmesh-saas.exe` || f.t.state != taskRunning {
+		t.Fatalf("migration rollback failed: calls=%v task=%+v err=%v", f.calls, f.t, err)
 	}
 }

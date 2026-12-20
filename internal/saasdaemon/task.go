@@ -84,23 +84,36 @@ func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
 			return taskInfo{}, err
 		}
 		// Only an executable move requires stopping a live task.
-		if active && !strings.EqualFold(t.path, s.executable) {
+		moved := active && !strings.EqualFold(t.path, s.executable)
+		if moved {
 			if err := f.stop(); err != nil {
 				return taskInfo{}, err
 			}
 		}
 		if err := f.register(document, t.present); err != nil {
+			if moved {
+				s.restorePreviousTask(f, t)
+			}
 			return taskInfo{}, err
 		}
 		installed, err := f.read()
 		if err != nil {
+			if moved {
+				s.restorePreviousTask(f, t)
+			}
 			return taskInfo{}, err
 		}
 		if !installed.present || !installed.enabled || !strings.EqualFold(installed.path, s.executable) {
+			if moved {
+				s.restorePreviousTask(f, t)
+			}
 			return taskInfo{}, errService
 		}
 		if installed.state != taskRunning && installed.state != taskQueued {
 			if err := f.start(); err != nil {
+				if moved {
+					s.restorePreviousTask(f, t)
+				}
 				return taskInfo{}, err
 			}
 		}
@@ -110,17 +123,45 @@ func (s service) applyTask(f taskFolder, op operation) (taskInfo, error) {
 	}
 }
 
+// A failed executable migration must leave the previous working login task
+// registered and running whenever the scheduler still permits restoration.
+func (s service) restorePreviousTask(f taskFolder, previous taskInfo) {
+	if !previous.present || !previous.enabled || previous.path == "" {
+		return
+	}
+	wasActive := previous.state == taskQueued || previous.state == taskRunning
+	installed, readErr := f.read()
+	if readErr == nil && installed.present && installed.enabled && strings.EqualFold(installed.path, previous.path) {
+		if wasActive && installed.state != taskQueued && installed.state != taskRunning {
+			_ = f.start()
+		}
+		return
+	}
+	old := s
+	old.executable = previous.path
+	document, err := old.taskXML()
+	if err != nil || f.register(document, true) != nil {
+		return
+	}
+	installed, err = f.read()
+	if err != nil || !installed.present || !installed.enabled || !strings.EqualFold(installed.path, previous.path) {
+		return
+	}
+	if wasActive && installed.state != taskQueued && installed.state != taskRunning {
+		_ = f.start()
+	}
+}
+
 const schedulerNS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 
 type logonTask struct {
-	XMLName xml.Name `xml:"Task"`
-	XMLNS   string   `xml:"xmlns,attr"`
-	Version string   `xml:"version,attr"`
-	Source  string   `xml:"RegistrationInfo>Source"`
-	Trigger struct {
-		Enabled bool   `xml:"Enabled"`
-		User    string `xml:"UserId"`
-	} `xml:"Triggers>LogonTrigger"`
+	XMLName  xml.Name `xml:"Task"`
+	XMLNS    string   `xml:"xmlns,attr"`
+	Version  string   `xml:"version,attr"`
+	Source   string   `xml:"RegistrationInfo>Source"`
+	Triggers struct {
+		Entries []taskTrigger `xml:",any"`
+	} `xml:"Triggers"`
 	Principal struct {
 		ID    string `xml:"id,attr"`
 		User  string `xml:"UserId"`
@@ -142,6 +183,11 @@ type logonTask struct {
 		Entries []taskAction `xml:",any"`
 	} `xml:"Actions"`
 }
+type taskTrigger struct {
+	XMLName xml.Name
+	Enabled bool   `xml:"Enabled"`
+	User    string `xml:"UserId"`
+}
 type taskAction struct {
 	XMLName xml.Name
 	Command string `xml:"Command"`
@@ -150,7 +196,7 @@ type taskAction struct {
 
 func (s service) taskXML() (string, error) {
 	d := logonTask{XMLNS: schedulerNS, Version: "1.2", Source: s.name}
-	d.Trigger.Enabled, d.Trigger.User = true, s.user
+	d.Triggers.Entries = []taskTrigger{{XMLName: xml.Name{Local: "LogonTrigger"}, Enabled: true, User: s.user}}
 	d.Principal.ID, d.Principal.User = "CurrentUser", s.user
 	d.Principal.Logon, d.Principal.Level = "InteractiveToken", "LeastPrivilege"
 	d.Settings.Instances, d.Settings.TimeLimit = "IgnoreNew", "PT0S"
@@ -168,7 +214,9 @@ func (s service) taskPath(document string) (string, error) {
 	dec := xml.NewDecoder(strings.NewReader(document))
 	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	var d logonTask
-	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS || d.Source != s.name || len(d.Actions.Entries) != 1 ||
+	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS || d.Source != s.name || len(d.Triggers.Entries) != 1 ||
+		d.Triggers.Entries[0].XMLName.Local != "LogonTrigger" || !d.Triggers.Entries[0].Enabled ||
+		d.Triggers.Entries[0].User != d.Principal.User || len(d.Actions.Entries) != 1 ||
 		(d.Principal.User != s.user && (s.matchesUser == nil || !s.matchesUser(d.Principal.User))) ||
 		d.Principal.Logon != "InteractiveToken" ||
 		(d.Principal.Level != "" && d.Principal.Level != "LeastPrivilege") {

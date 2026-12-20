@@ -204,8 +204,15 @@ func (f *windowsFolder) register(doc string, update bool) error {
 	if update {
 		flags = 4 // TASK_UPDATE
 	}
-	_, err := f.invoke(f.folder, ole.DISPATCH_METHOD, "RegisterTask", f.name, doc, flags, f.user, "", 3)
+	_, err := f.invoke(f.folder, ole.DISPATCH_METHOD, "RegisterTask", f.registerArgs(doc, flags)...)
 	return err
+}
+
+func (f *windowsFolder) registerArgs(doc string, flags int) []any {
+	// InteractiveToken has no stored credential. A null VARIANT is not equivalent
+	// to the empty VARIANT expected by Task Scheduler for this registration.
+	password := &ole.VARIANT{VT: ole.VT_EMPTY}
+	return []any{f.name, doc, flags, f.user, password, 3}
 }
 func (f *windowsFolder) start() error {
 	_, err := f.invoke(f.registered, ole.DISPATCH_METHOD, "Run", nil)
