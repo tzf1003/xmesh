@@ -2,7 +2,15 @@ package saasci
 
 import (
 	"context"
+	"errors"
+	"runtime"
 	"time"
+)
+
+var (
+	errRunnerUnverified   = errors.New("runner process ownership could not be verified")
+	errServiceUnavailable = errors.New("runner service state unavailable")
+	errHandoffTimeout     = errors.New("previous runner did not finish shutting down")
 )
 
 // The slot stays visible, fenced and leased while an uncommitted listener
@@ -19,8 +27,12 @@ func (i *instance) adoptionReady() bool {
 // adopt runs under the fleet gate. Each callback may fail after making
 // changes, so compensate according to observed activity, not just exit codes.
 func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external) (code string) {
-	if err := f.verifyExternal(ctx, in, ext, "idle"); err != nil {
+	before, err := f.externalActivity(ctx, in, ext)
+	if err != nil {
 		return ciCode(err)
+	}
+	if before.Busy {
+		return "ci_busy"
 	}
 	if err := f.claim(ctx, i, ext); err != nil {
 		return ciCode(err)
@@ -29,20 +41,32 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 	var restore func() error
 	committed := false
 	defer func() {
-		if !committed && f.rollbackAdoption(i, restore) != nil {
+		if !committed && i.rollback == nil && f.rollbackAdoption(i, restore) != nil {
 			code = "ci_failed"
 		}
 	}()
-	if ext.service {
-		var err error
+	if ext.service || runtime.GOOS == "darwin" {
 		old, err = f.service(ctx, ext, f.dir)
 		if err != nil {
 			return ciCode(err)
 		}
-		if err = f.beforeBootout(ctx, i, in, ext); err != nil {
+	}
+	if old.state == "standalone" && before.Status != "online" {
+		return ciCode(errRunnerUnverified)
+	}
+	if old.stop != nil {
+		if err := f.beforeBootout(ctx, i, in, ext, old.state == "standalone"); err != nil {
 			return ciCode(err)
 		}
-		if err = old.stop(ctx); err != nil {
+		if err := old.stop(ctx); err != nil {
+			if old.pending != nil && (old.pending() || old.interrupted != nil && old.interrupted()) {
+				// The listener may have exited before its last Worker. Keep
+				// the reservation even when only the Worker survived.
+				i.rollback = &adoptionRollback{restore: old.restore}
+				f.items[i.Request.ID] = i
+				go f.waitForDeparture(i, old)
+				return "ci_handoff_timeout"
+			}
 			// Cancellation of bootout does not tell us whether the service exited.
 			// Probe independently of the cancelled request. Never bootstrap over a
 			// surviving listener or worker.
@@ -60,13 +84,18 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 			}
 			return ciCode(err)
 		}
-		restore = old.restore
 	}
-	if err := f.verifyExternal(ctx, in, ext, "offline"); err != nil {
+	restore = old.restore
+	if err := f.waitOffline(ctx, in, ext, old.stop != nil); err != nil {
 		return ciCode(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ciCode(err)
+	}
+	if old.beforeStart != nil {
+		if err := old.beforeStart(ctx); err != nil {
+			return ciCode(err)
+		}
 	}
 	if err := f.launch(i); err != nil {
 		return ciCode(err)
@@ -77,7 +106,7 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 	if !i.adoptionReady() {
 		return "ci_failed"
 	}
-	if ext.service {
+	if old.disable != nil {
 		if err := old.disable(ctx); err != nil {
 			return ciCode(err)
 		}
@@ -109,6 +138,57 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 		return "ci_failed"
 	}
 	return ""
+}
+
+// The original listener may still be deleting its provider session after
+// the request timed out. Retain the directory lock. Never send another
+// signal or race its launcher by starting a replacement.
+func (f *fleet) waitForDeparture(i *instance, old handoff) {
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	grace := old.grace
+	if grace <= 0 {
+		grace = time.Minute
+	}
+	deadline := time.Now().Add(grace)
+	for {
+		select {
+		case <-f.ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if old.pending() && time.Now().Before(deadline) {
+			continue
+		}
+		active, probeErr := f.running(f.ctx, i.dir, true)
+		if active || probeErr != nil && time.Now().Before(deadline) {
+			continue
+		}
+		select {
+		case <-f.ctx.Done():
+			return
+		case f.gate <- struct{}{}:
+			defer func() { <-f.gate }()
+			if f.items[i.Request.ID] == i && i.rollback != nil {
+				if old.pending() || probeErr != nil {
+					// The original process ignored the interrupt. Release
+					// back to that exact idle owner only. If its identity is
+					// uncertain, leave repair available without signalling.
+					c, cancel := context.WithTimeout(f.ctx, 4*time.Second)
+					defer cancel()
+					if probeErr == nil && old.sameOwner != nil && i.ownsRegistration() && old.sameOwner(c) {
+						delete(f.items, i.Request.ID)
+						i.close()
+					} else {
+						i.rollback.failed = true
+					}
+					return
+				}
+				_ = f.finishRollback(i)
+			}
+			return
+		}
+	}
 }
 
 // Observe both ends of startup. A provider assignment can precede the
@@ -158,6 +238,12 @@ func (f *fleet) rollbackAdoption(i *instance, restore func() error) error {
 	}
 	i.rollback = &adoptionRollback{restore: restore}
 	f.items[i.Request.ID] = i
+	if len(i.processes) == 0 && restore != nil {
+		if active, err := f.running(f.ctx, i.dir, true); err == nil && active {
+			go f.waitForDeparture(i, handoff{pending: func() bool { return false }})
+			return nil
+		}
+	}
 	if len(i.processes) > 0 {
 		p := i.processes[0]
 		active, err := f.running(f.ctx, i.dir, true)

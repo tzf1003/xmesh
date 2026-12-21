@@ -6,34 +6,70 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
+// A discovered runner belongs to a device grant. Changing the source or its
+// revision does not change that identity. Keep history even after ci.remove.
+const sameTakeover = `x.action='ci.takeover' AND x.tenant=j.tenant AND x.device=j.device
+	AND x.generation=j.generation AND x.binding=j.binding`
+const activeTakeover = `x.released=0 AND (x.state IN ('queued','running','unknown','succeeded')
+	OR (x.state='failed' AND x.error='result_unknown'))`
+const currentTakeover = `j.binding IS NOT NULL AND j.released=0 AND NOT EXISTS (
+	SELECT 1 FROM jobs x WHERE ` + sameTakeover + `
+	AND (x.rowid>j.rowid OR ((` + activeTakeover + `) AND (j.state!='queued' OR x.state!='queued'))))`
+
+// The list and the conditional retry write use the same eligibility test.
+// Source rotation can race with an in-flight attempt's failure.
+const retryTakeover = `j.state='failed' AND j.payload IS NOT NULL AND j.error IN (
+	'ci_busy','ci_not_allowed','ci_runner_unverified','ci_service_unavailable','ci_handoff_timeout',
+	'ci_unavailable','agent_busy','revision_conflict','readonly_device','upgrade_required',
+	'authorization_required','quota_unavailable')
+	AND EXISTS (SELECT 1 FROM catalog s WHERE s.tenant=j.tenant AND s.kind='ci' AND s.id=j.ref AND s.rev=j.rev)
+	AND ` + currentTakeover
+
+// External runner discovery accepts the same names as a CI installation.
+var runnerDisplayName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+var githubCredential = regexp.MustCompile(`(?i)(github_pat_|gh[pousr]_)[a-z0-9_]{16,}`)
+
 func records(tx *sql.Tx, tenant string, r controlRequest) ([]record, error) {
-	q := `SELECT id,device,kind,name,rev,action,state,error,updated,ref FROM jobs WHERE tenant=? ORDER BY rowid DESC LIMIT 500`
+	q := `SELECT id,device,kind,name,rev,action,state,error,updated,ref,COALESCE(binding,''),
+		CASE WHEN j.action='ci.takeover' THEN COALESCE(j.runner_name,
+			(SELECT x.runner_name FROM jobs x WHERE ` + sameTakeover + `
+				AND x.runner_name IS NOT NULL ORDER BY x.rowid DESC LIMIT 1),'') ELSE '' END,
+		CASE WHEN j.action='ci.takeover' THEN (` + retryTakeover + `) ELSE 0 END
+		FROM jobs j WHERE tenant=?1 AND (?2='' OR id=?2 OR ref=?2) ORDER BY rowid DESC LIMIT 500`
 	if r.Op == "audit" {
-		q = `SELECT id,device,'','',0,action,state,error,updated,'' FROM events WHERE tenant=? ORDER BY rowid DESC LIMIT 500`
+		q = `SELECT id,device,'','',0,action,state,error,updated,'','','',0 FROM events
+			WHERE tenant=?1 AND (?2='' OR id=?2) ORDER BY rowid DESC LIMIT 500`
 	}
-	rows, err := tx.Query(q, tenant)
+	rows, err := tx.Query(q, tenant, r.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	items := []record{}
 	for rows.Next() {
-		var id, device, kind, name, action, state, code, updated, ref string
+		var id, device, kind, name, action, state, code, updated, ref, binding, runnerName string
+		var canRetry bool
 		var rev uint64
-		if err = rows.Scan(&id, &device, &kind, &name, &rev, &action, &state, &code, &updated, &ref); err != nil {
+		if err = rows.Scan(&id, &device, &kind, &name, &rev, &action, &state, &code, &updated, &ref, &binding, &runnerName, &canRetry); err != nil {
 			return nil, err
 		}
-		if r.ID != "" && id != r.ID && ref != r.ID {
-			continue
+		item := record{"id": id, "device_id": device, "kind": kind, "name": name, "revision": rev, "action": action, "state": state, "error": code, "updated_at": updated, "ref": ref}
+		if r.Op == "tasks" && action == "ci.takeover" {
+			item["binding"], item["can_retry"] = binding, canRetry
+			if runnerName != "" {
+				item["runner_name"] = runnerName
+			}
 		}
-		items = append(items, record{"id": id, "device_id": device, "kind": kind, "name": name, "revision": rev, "action": action, "state": state, "error": code, "updated_at": updated, "ref": ref})
+		items = append(items, item)
 	}
 	return items, rows.Err()
 }
@@ -58,6 +94,7 @@ func (c *controlStore) queue(tx *sql.Tx, tenant string, r controlRequest, data r
 	for device, generation := range generations {
 		j := controlJob{tenant: tenant, id: newTraceID(), device: device, kind: r.Kind, ref: r.ID, rev: r.Revision, generation: generation}
 		var input json.RawMessage
+		var runnerName string
 		if r.Op == "revoke" && r.Kind != "pi" {
 			return nil, invalid
 		}
@@ -129,6 +166,13 @@ func (c *controlStore) queue(tx *sql.Tx, tenant string, r controlRequest, data r
 					return nil, invalid
 				}
 				j.action = "ci.takeover"
+				if value, supplied := opts["runner_name"]; supplied {
+					runnerName, _ = value.(string)
+					if !runnerDisplayName.MatchString(runnerName) {
+						return nil, invalid
+					}
+					delete(opts, "runner_name")
+				}
 			} else {
 				opts["id"] = j.id
 			}
@@ -139,8 +183,12 @@ func (c *controlStore) queue(tx *sql.Tx, tenant string, r controlRequest, data r
 			return nil, invalid
 		}
 		// The clear profile is validated above. Only its sealed envelope is valid on the wire.
-		if j.action != "pi.deploy" && (saaswire.Command{ID: j.id, Action: j.action, Input: input}).Parse() == nil {
-			return nil, invalid
+		var parsed any
+		if j.action != "pi.deploy" {
+			parsed = (saaswire.Command{ID: j.id, Action: j.action, Input: input}).Parse()
+			if parsed == nil {
+				return nil, invalid
+			}
 		}
 		if r.Kind != "ci" {
 			if _, e := tx.Exec(`UPDATE jobs SET state='cancelled',error='superseded',payload=NULL,updated=? WHERE tenant=? AND device=? AND kind=? AND (ref=? OR kind='template') AND state='queued'`, stamp(), tenant, device, r.Kind, r.ID); e != nil {
@@ -149,21 +197,45 @@ func (c *controlStore) queue(tx *sql.Tx, tenant string, r controlRequest, data r
 		}
 		var binding any
 		if r.Kind == "ci" {
-			var ci saaswire.CIRequest
-			if json.Unmarshal(input, &ci) != nil {
+			ci, ok := parsed.(saaswire.CIRequest)
+			if !ok {
 				return nil, invalid
 			}
 			binding = ci.ID
+			if j.action == "ci.takeover" {
+				// Both fields are public and may be persisted in plaintext receipts.
+				secret := ci.Source.Secret
+				if strings.Contains(ci.ID, secret) || strings.Contains(runnerName, secret) ||
+					githubCredential.MatchString(ci.ID) || githubCredential.MatchString(runnerName) {
+					return nil, invalid
+				}
+				var pending bool
+				if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs x WHERE x.action='ci.takeover'
+					AND x.tenant=? AND x.device=? AND x.generation=? AND x.binding=? AND `+activeTakeover+`)`,
+					tenant, device, generation, ci.ID).Scan(&pending); err != nil {
+					return nil, fail
+				}
+				if pending {
+					return nil, "ci_takeover_pending"
+				}
+			}
 		}
 		payload := c.box.Seal(nil, nil, input, j.aad())
 		now := stamp()
-		if _, err := tx.Exec(`INSERT INTO jobs(tenant,id,device,generation,kind,ref,rev,name,action,state,payload,updated,created,binding) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?,?,?)`, tenant, j.id, device, generation, r.Kind, r.ID, r.Revision, data["name"], j.action, payload, now, time.Now().Unix(), binding); err != nil {
+		if _, err := tx.Exec(`INSERT INTO jobs(tenant,id,device,generation,kind,ref,rev,name,action,state,payload,updated,created,binding,runner_name) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,NULLIF(?,''))`, tenant, j.id, device, generation, r.Kind, r.ID, r.Revision, data["name"], j.action, payload, now, time.Now().Unix(), binding, runnerName); err != nil {
 			return nil, fail
 		}
 		if controlAudit(tx, tenant, j.id, j.action, device, "queued", "") != nil {
 			return nil, fail
 		}
-		items = append(items, record{"id": j.id, "kind": r.Kind, "device_id": device, "state": "queued", "name": data["name"], "revision": r.Revision, "updated_at": now})
+		item := record{"id": j.id, "kind": r.Kind, "device_id": device, "state": "queued", "name": data["name"], "revision": r.Revision, "updated_at": now}
+		if j.action == "ci.takeover" {
+			item["action"], item["binding"], item["can_retry"] = j.action, binding, false
+			if runnerName != "" {
+				item["runner_name"] = runnerName
+			}
+		}
+		items = append(items, item)
 	}
 	return items, ""
 }
@@ -289,7 +361,7 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 	}
 	var commandID string
 	if j.verifyOnly {
-		err := c.db.QueryRowContext(ctx, `UPDATE jobs SET check_after=unixepoch()+60 WHERE tenant=? AND id=? AND state='unknown' AND check_after<=unixepoch()
+		err := c.db.QueryRowContext(ctx, `UPDATE jobs SET check_after=unixepoch()+60 WHERE tenant=? AND id=? AND state='unknown' AND released=0 AND check_after<=unixepoch()
 			RETURNING COALESCE(attempt_id,id)`, t.id, j.id).Scan(&commandID)
 		if err != nil {
 			return
@@ -303,6 +375,7 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 			return
 		}
 	}
+	var verifiedRunner string
 	finish := func(state, code string, receipt []byte) {
 		tx, e := c.db.Begin()
 		if e != nil {
@@ -320,14 +393,18 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 				return
 			}
 		} else if state == "succeeded" && j.kind == "ci" {
-			if _, e = tx.Exec("UPDATE jobs SET payload=NULL WHERE tenant=? AND id=?", t.id, j.id); e != nil {
+			if _, e = tx.Exec("UPDATE jobs SET payload=NULL,runner_name=COALESCE(NULLIF(?,''),runner_name) WHERE tenant=? AND id=?", verifiedRunner, t.id, j.id); e != nil {
 				return
 			}
 		}
 		if len(receipt) > 0 {
 			receipt = c.box.Seal(nil, nil, receipt, append(j.aad(), "/receipt"...))
 		}
-		if _, e = tx.Exec(`UPDATE jobs SET state=?,error=?,receipt=?,updated=?,check_after=unixepoch()+10 WHERE tenant=? AND id=?`, state, code, receipt, stamp(), t.id, j.id); e != nil {
+		result, e := tx.Exec(`UPDATE jobs SET state=?,error=?,receipt=?,updated=?,check_after=unixepoch()+10 WHERE tenant=? AND id=? AND released=0`, state, code, receipt, stamp(), t.id, j.id)
+		if e != nil {
+			return
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
 			return
 		}
 		if controlAudit(tx, t.id, j.id, j.action, j.device, state, code) == nil {
@@ -383,7 +460,7 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 				return
 			}
 			finish("succeeded", "", asRaw(actual))
-		} else if t.verifyDeployment(ctx, j, ch, raw) {
+		} else if t.verifyDeployment(ctx, j, ch, raw, &verifiedRunner) {
 			finish("succeeded", "", asRaw(record{"revision": j.rev, "action": j.action}))
 		}
 		return
@@ -483,7 +560,7 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 		finish("succeeded", "", asRaw(actual))
 		return
 	}
-	if !t.verifyDeployment(ctx, j, ch, raw) {
+	if !t.verifyDeployment(ctx, j, ch, raw, &verifiedRunner) {
 		finish("unknown", "verification_failed", nil)
 		return
 	}
@@ -513,7 +590,7 @@ func (t *tenant) awaitAgent(ctx context.Context, key commandKey, old *agentChann
 		}
 	}
 }
-func (t *tenant) verifyDeployment(ctx context.Context, j controlJob, ch *agentChannel, raw []byte) bool {
+func (t *tenant) verifyDeployment(ctx context.Context, j controlJob, ch *agentChannel, raw []byte, verifiedRunner *string) bool {
 	action := "pi.profiles"
 	if j.kind == "ci" {
 		action = "ci.list"
@@ -530,6 +607,17 @@ func (t *tenant) verifyDeployment(ctx context.Context, j controlJob, ch *agentCh
 		}
 		for _, b := range res.Runners {
 			if b.ID == in.ID && b.SourceID == j.ref {
+				if j.action == "ci.takeover" {
+					// Rollback reservations also appear in the managed list.
+					if !b.Managed || !b.Adopted || (b.Status != "busy" && b.Status != "online") || (b.Revision != 0 && b.Revision != j.rev) {
+						continue
+					}
+					// The device can supply the name missing from older tasks.
+					// Never copy credentials into plaintext display metadata.
+					if runnerDisplayName.MatchString(b.Name) && !githubCredential.MatchString(b.Name) && !strings.Contains(b.Name, in.Source.Secret) {
+						*verifiedRunner = b.Name
+					}
+				}
 				return true
 			}
 		}

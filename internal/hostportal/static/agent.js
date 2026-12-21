@@ -1,4 +1,4 @@
-import { requestID } from './control.js';
+import { ciFailure, requestID } from './control.js';
 import { connectorStates, profile, profileData, updateStatus, validUpdate, diagnostic } from './device.js';
 import { editor, validConfig, differences } from './config.js';
 
@@ -45,13 +45,12 @@ const errors = new Map(Object.entries({
   readonly_device: '设备本地策略限制了此操作，请在设备上检查权限。',
   audit_unavailable: '设备审计服务不可用，请检查本机审计目录和磁盘空间。',
   ci_unavailable: '设备上的 GitHub Actions 服务不可用，请检查运行器配置。',
-  ci_not_allowed: '设备未授权此仓库，请核对私有仓库名称和设备上的允许列表。',
   ci_failed: '运行器操作失败，请检查仓库名称、设备上的 GitHub 授权和运行器状态。',
   pi_not_configured: '请先设置 Pi 的提供商和模型，并在设备上配置凭据。',
   pi_failed: 'Pi 请求失败，请检查设备上的模型、凭据和网络连接。',
   quota_unavailable: 'Pi 请求额度暂不可用，请检查本月用量和套餐。',
   relay_limit: '设备连接受限，请检查套餐的设备上限和平台准入设置。',
-  ci_busy: 'CI 作业正在运行，请等待作业完成后重试。', upgrade_required: '请更新 SaaS 客户端。',
+  upgrade_required: '请更新 SaaS 客户端。',
   connector_failed: '连接器启动失败，请检查本机服务和回环端口。', connector_unavailable: '连接器暂不可用，请检查本机服务。',
   authorization_required: '请先完成连接器授权。', restart_required: '配置已暂存，请重启进程。',
   agent_failed: '设备执行失败，请刷新状态并检查本机 Agent 日志。',
@@ -484,7 +483,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     }
     if (state === 'complete' && string(error) && error && result == null) {
       pending.delete(session.id);
-      throw Object.assign(new Error(), { code: error });
+      throw Object.assign(new Error(), { code: error, action: operation.action });
     }
     if (state !== 'complete' || error || !acknowledged(operation.action, result)) {
       feedback('', '平台返回的操作结果不完整，请稍后再次查询。');
@@ -648,7 +647,8 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       if (error.code === 'pi_not_configured') settings(true);
       if (error.code === 'revision_conflict') session.conflict = true;
       const unsupported = [404, 405, 501].includes(error.status) && error.code !== 'unknown_device';
-      const detail = unsupported ? '当前版本暂不支持设备管理，请升级平台和 SaaS 客户端后刷新。' : errors.get(error.code) || message(error);
+      const detail = unsupported ? '当前版本暂不支持设备管理，请升级平台和 SaaS 客户端后刷新。'
+        : ciFailure(error.code, error.action || action) || errors.get(error.code) || message(error);
       if (reading || unsupported || ['unknown_device', 'agent_unavailable', 'revision_conflict'].includes(error.code)) {
         $('agent-tabs').hidden = $('agent-body').hidden = true;
         renderConnector();

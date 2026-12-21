@@ -19,6 +19,34 @@ import (
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
+func TestInventoryProbeBudget(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var entries []external
+	for n := range 32 {
+		entries = append(entries, external{bindingView: bindingView{ID: fmt.Sprint(n)}})
+	}
+	var calls atomic.Int32
+	out := probeInventory(ctx, entries, func(c context.Context, e external) string {
+		if calls.Add(1) == 4 {
+			cancel()
+		}
+		select {
+		case <-c.Done():
+		case <-time.After(3 * time.Second):
+			t.Error("probes blocked")
+		}
+		return "unavailable"
+	})
+	if calls.Load() != 4 || len(out) != 32 {
+		t.Fatal("unbounded inspection")
+	}
+	for n, b := range out {
+		if b.ID != entries[n].ID || b.TakeoverState != "unavailable" {
+			t.Fatal("order or state")
+		}
+	}
+}
 func fakeStart(_ context.Context, in request, dir string, emit func(string)) (*listener, error) {
 	if in.Source.Secret != "" {
 		return nil, errors.New("secret in listener")
@@ -199,7 +227,7 @@ func TestExternalHandoff(t *testing.T) {
 				if phase.Load() == 1 {
 					status = "offline"
 				}
-				fmt.Fprintf(w, `{"id":13,"name":"runner-3","status":%q}`, status)
+				fmt.Fprintf(w, `{"id":13,"name":"runner-3","status":%q,"busy":false}`, status)
 			})
 			f := m.fleet
 			for n := 1; n <= 5; n++ {

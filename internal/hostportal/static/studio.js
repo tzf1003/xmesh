@@ -1,5 +1,5 @@
 // The portal owns navigation and authentication. Each mount owns its DOM and requests.
-import { requestID } from './control.js';
+import { ciFailure, recordFailure, requestID, short, takeoverTitle } from './control.js';
 
 const protocols = {
   'openai-completions': 'OpenAI Chat', 'openai-responses': 'OpenAI Responses',
@@ -31,13 +31,13 @@ const time = value => {
   return Number.isNaN(+date) ? '' : date.toLocaleString('zh-CN', { hour12: false });
 };
 const errors = new Map(Object.entries({
-  upgrade_required: '请先升级设备客户端。', ci_busy: '运行器仍有作业，请等待作业完成。',
+  upgrade_required: '请先升级设备客户端。',
   request_id_conflict: '请求内容已变化，请重新预览。', not_found: '记录已移除，请刷新列表。',
   revision_conflict: '配置版本已变更，请刷新后核对最新内容。', invalid_request: '请核对填写内容和设备版本。',
   agent_busy: '设备正在处理其他操作，请稍后再试。', agent_unavailable: '设备管理通道暂不可用，请检查连接和客户端版本。',
   readonly_device: '设备的本地权限限制了此操作。', pi_failed: 'Pi 请求失败，请检查模型地址、凭据和设备运行环境。',
   pi_not_configured: '请先向这台设备下发可用的 Pi 配置。', quota_unavailable: '请检查本月 Pi 用量和套餐。',
-  ci_not_allowed: '请核对来源权限和目标范围。', ci_unavailable: '运行器服务暂不可用，请检查设备环境。',
+  source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。', ci_unavailable: '运行器服务暂不可用，请检查设备环境。',
   ci_failed: '请检查来源授权、目标和运行器状态。', invalid_response: '服务返回的数据不完整，请刷新核对结果。',
   in_use: '此配置仍有设备或任务在使用。', credential_required: '请重新输入凭据。', unknown_device: '设备列表已变更，请刷新。',
   interrupted: '回复已中断，请刷新设备会话核对结果。',
@@ -49,7 +49,7 @@ function check(condition, message) {
 function failure(err) {
   if (err instanceof Hint) return err.message;
   if (err?.status === 401) return '登录已过期，请重新登录。';
-  return errors.get(err?.code) || '操作暂时未完成，请刷新核对状态。';
+  return ciFailure(err?.code) || errors.get(err?.code) || '操作暂时未完成，请刷新核对状态。';
 }
 function el(tag, cls, ...children) {
   const node = document.createElement(tag);
@@ -619,7 +619,8 @@ async function related(v, item) {
   v.page.replaceChildren(panel(bar(title(`${item.name} · 关联任务`), v.act('返回', v.home)),
     note('显示最近任务中的下发与撤销记录。设备当前状态可在详情中查看。'),
     rows.length ? stack(...rows.map(t => bar(stack(title(devices.get(t.device_id) || t.device_id),
-      note(`${t.action} · 版本 ${t.revision} · ${time(t.updated_at)}`)), stateBadge(t.state),
+      note(`${t.action === 'ci.takeover' ? takeoverTitle(t) : t.action} · 版本 ${t.revision} · ${time(t.updated_at)}`),
+      t.error ? note(recordFailure(t)) : null), stateBadge(t.state),
       button('设备详情', () => v.api.open(t.kind, t.device_id))))) : note('暂无关联任务。')));
 }
 function singleRunner(source) {
@@ -649,10 +650,31 @@ function testSource(v, source) {
 function sameSource(binding, source) {
   const target = binding.target || binding.repo;
   return binding.provider === 'github' && (!binding.scope || binding.scope === 'repo') && source.provider === 'github' && ['pat', 'app_token'].includes(source.auth_type) &&
-    source.has_secret && !!binding.base_url && !!target &&
+    source.has_secret && !sourceStatus(source).blocked && !!binding.base_url && !!target &&
     binding.base_url.replace(/\/$/, '') === source.base_url.replace(/\/$/, '') &&
     (!source.scope || source.scope === (binding.scope || 'repo')) &&
     (!(source.target || source.repo) || (source.target || source.repo) === target);
+}
+function takeoverStatus(r) {
+  if (r.busy || ['busy', 'draining'].includes(r.status) || r.takeover_state === 'busy') {
+    return { label: '忙碌', blocked: true, hint: ciFailure('ci_busy') };
+  }
+  switch (r.takeover_state) {
+    case 'standalone': return { label: '独立运行', hint: '检测到独立运行的 Runner。接管前请暂停新作业调度。', step: '停止原独立进程并等待它退出' };
+    case 'service': return { label: '服务启动', hint: '检测到原启动服务。接管前请暂停新作业调度。', step: '停止原启动服务并等待进程退出' };
+    case 'stopped': return { label: '已停止', hint: '接管时将从原工作目录启动 Runner。', step: '再次确认原进程已退出' };
+    case 'unverified': return { label: '无法核验', blocked: true, hint: ciFailure('ci_runner_unverified') };
+    case 'unavailable': return { label: '服务不可用', blocked: true, hint: ciFailure('ci_service_unavailable') };
+    case undefined: return { label: states.get(r.status) || '外部运行器', hint: '设备未上报启动方式。在 macOS 上接管独立运行的 Runner 前，建议先升级设备客户端并重新发现运行器。',
+      step: '确认原启动项和进程已停止' };
+    default: return { label: '状态待核验', blocked: true, hint: '无法识别启动状态，请升级控制台和设备客户端后重新发现运行器。' };
+  }
+}
+function takeoverPlan(r) {
+  const { label, hint, step } = takeoverStatus(r);
+  return stack(row(title('接管预检'), pill(label)), note(hint),
+    note(`设备会核对运行器身份和作业状态。确认空闲后，设备将${step}，再由 SaaS 启动并接管。保留原注册和工作目录。`),
+    note(`绑定 ${r.id}`));
 }
 const ciWord = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 function validateTarget(scope, target) {
@@ -668,7 +690,7 @@ async function deploy(v, item, external, imported) {
   const noun = pi ? '模型配置' : '运行器来源';
   const back = act('返回', home);
   if (!items.length) {
-    page.replaceChildren(panel(empty(`请先创建${noun}`, external ? '接管前请核对厂商、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
+    page.replaceChildren(panel(empty(external ? '暂无匹配的运行器来源' : `请先创建${noun}`, external ? '请核对来源是否已启用、凭据有效期、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
       row(back, button(`管理${noun}`, () => api.open(pi ? 'pi' : 'ci')))));
     return;
   }
@@ -696,7 +718,7 @@ async function deploy(v, item, external, imported) {
   source.onchange = populate;
   modelList.onchange = () => updateDefault(preferred.value);
   populate();
-  const name = input('name', external?.name || imported?.name || '');
+  const name = input('name', external ? external.name || short(external.id) : imported?.name || '');
   const labels = input('labels', external?.labels?.join(', ') || imported?.labels || '', 'text', 'macos, arm64');
   const mode = select('mode', { isolated: '隔离环境', host: '本机环境' }, external ? 'host' : 'isolated');
   const host = note('本机作业可以使用运行器账户的文件和工具链。请只绑定受信任的目标。');
@@ -707,7 +729,7 @@ async function deploy(v, item, external, imported) {
     field(noun, source), detail,
     pi ? stack(title('下发模型'), modelList, field('默认模型', preferred)) : stack(
       grid(field('运行器名称', name), field('执行环境', mode)), field('标签', labels), binding.node, host,
-      external ? note(`保留原注册与工作目录 · ${external.id}`) : note('绑定后将按来源授权接收作业，请核对公开或私有目标的访问范围。')),
+      external ? takeoverPlan(external) : note('绑定后将按来源授权接收作业，请核对公开或私有目标的访问范围。')),
     picker.node);
   function installInput() {
     check(selected().has_secret, '请先在来源中设置凭据。');
@@ -773,6 +795,7 @@ async function deploy(v, item, external, imported) {
       if (external) {
         check(local && devices.length === 1 && external.id && sameSource(external, s), '请核对原实例、目标和来源。');
         input = { id: external.id, mode: 'host', preserve_registration: true };
+        if (external.name && ciWord.test(external.name)) input.runner_name = external.name;
       } else {
         check(!singleRunner(s) || devices.length === 1, '此凭据仅支持一台设备。');
         input = installInput();
@@ -781,21 +804,40 @@ async function deploy(v, item, external, imported) {
       const values = settings.labels || [];
       summary = stack(title(`${name.value} · ${mode.selectedOptions[0].text}`),
         note(`${scopes[s.provider][settings.scope || 'repo']} · ${settings.target || settings.repo || s.base_url}`),
-        note(`标签 · ${values.join('、') || '默认'}`), external ? note(`保留注册 · ${external.id}`) :
+        note(`标签 · ${values.join('、') || '默认'}`), external ? takeoverPlan(external) :
           note(`并发 ${settings.concurrency} · 开机启动${settings.autostart ? '开启' : '关闭'} · 忙碌防休眠${settings.keep_awake ? '开启' : '关闭'}`),
         validation.textContent ? note(validation.textContent) : null,
         input.mode === 'host' ? note('作业将使用本机账户权限。') : null);
     }
     const request_id = requestID();
+    const modify = act('返回修改', () => page.replaceChildren(form));
     const submit = act(external ? '确认接管' : pi ? '确认下发' : '确认绑定', async () => {
-      await v.control('deploy', { ...version(s), request_id, ...(external && { takeover: true }), devices: devices.map(d => d.device_id), input });
+      if (submit.disabled) return;
       submit.disabled = true;
-      api.toast('已提交，请查看各设备的任务状态。');
-      api.open('tasks');
+      try {
+        if (external) {
+          check(api.devices().some(d => d.device_id === local.device_id && d.online), '请等待设备上线后重新发现运行器。');
+          check(sameSource(external, s), errors.get('source_unavailable'));
+        }
+        const result = await v.control('deploy', { ...version(s), request_id, ...(external && { takeover: true }), devices: devices.map(d => d.device_id), input });
+        api.toast(external ? `已提交「${name.value}」的接管任务。` : '已提交，请查看各设备的任务状态。');
+        api.open('tasks', external ? result.items?.[0]?.id : '');
+      } catch (error) {
+        const reason = external && ciFailure(error.code, 'ci.takeover');
+        const unknown = external && !(error instanceof Hint) && (!error.status || error.status >= 500 || error.status === 408 ||
+          ['request_running', 'result_unknown'].includes(error.code));
+        if (reason || unknown) {
+          modify.replaceWith(unknown || error.code === 'ci_takeover_pending' ?
+            button('查看接管任务', () => api.open('tasks', external.id)) : act('返回设备', home));
+          throw new Hint(reason || '接管请求结果待确认，请先在任务记录中核对该运行器的状态。');
+        }
+        submit.disabled = false;
+        throw error;
+      }
     }, 'primary');
     page.replaceChildren(panel(title(`确认变更 · ${devices.length} 台设备`), title(`${s.name} · 版本 ${s.revision}`),
       note(`${s.base_url} ${s.repo || ''}`), summary, ...devices.map(d => bar(note(`${deviceName(d)} · ${d.device_id}`),
-        pill(d.online ? '在线' : '等待上线'))), row(act('返回修改', () => page.replaceChildren(form)), submit)));
+        pill(d.online ? '在线' : '等待上线'))), row(modify, submit)));
   }, 'primary');
   form.append(row(preview));
   page.replaceChildren(form);
@@ -1091,7 +1133,7 @@ function bindingSettings(external) {
 const states = new Map(Object.entries({
   starting: '启动中', busy: '忙碌', running: '运行中', active: '运行中', online: '在线', idle: '空闲', offline: '离线', paused: '已暂停',
   draining: '排空中', stopped: '已停止', registered: '已注册', installed: '已安装', failed: '失败', error: '异常',
-  succeeded: '已完成', success: '成功', completed: '已完成', cancelled: '已取消', queued: '排队中', external: '外部运行器',
+  succeeded: '已完成', success: '成功', completed: '已完成', cancelled: '已取消', queued: '排队中', external: '外部运行器', unknown: '结果未知',
 }));
 function stateBadge(state) {
   return pill(states.get(state) || '待确认', ['idle', 'online', 'success', 'succeeded'].includes(state) ? 'st-good' : '');
@@ -1112,23 +1154,39 @@ function jobRow(job) {
 async function runners(v) {
   const { act, send, api, page, home } = v;
   const data = await send('ci.list');
-  const managed = data.runners || data.bindings || [];
+  const all = data.runners || data.bindings || [];
+  const managed = all.filter(r => r.managed !== false);
   const external = stack(), jobs = stack();
-  function showExternal(list) {
-    external.replaceChildren(...list.map(r => card(r, true)));
-    if (!list.length) external.append(note('暂无已发现的外部实例。'));
+  async function showExternal(list) {
+    const pending = new Map();
+    if (!list.length) return external.replaceChildren(note('暂无已发现的外部实例。'));
+    try {
+      const tasks = arrayField(await v.control('tasks'), 'items');
+      for (const task of tasks) {
+        if (task.action === 'ci.takeover' && task.device_id === v.local.device_id && task.binding &&
+          ['queued', 'running', 'unknown'].includes(task.state)) pending.set(task.binding, task);
+      }
+    } catch (error) {
+      if (v.signal.aborted || error.status === 401) throw error;
+      external.replaceChildren(note('暂时无法核对已有接管任务，请重新发现运行器。'), ...list.map(r => card(r, { unchecked: true })));
+      return;
+    }
+    external.replaceChildren(...list.map(r => card(r, { pending: pending.get(r.id) })));
   }
   function showJobs(list) {
     jobs.replaceChildren(...list.map(jobRow));
     if (!list.length) jobs.append(note('设备暂无作业记录。'));
   }
-  function card(r, isExternal) {
+  function card(r, discovery) {
     const busy = ['busy', 'draining'].includes(r.status) || r.busy;
+    const status = discovery && takeoverStatus(r);
     const actions = row();
-    if (isExternal) {
+    if (discovery) {
+      const { pending, unchecked } = discovery;
       const takeover = act('接管', () => deploy(v, null, r), 'primary');
-      takeover.disabled = !!busy;
+      takeover.disabled = !!(status.blocked || pending || unchecked || !r.id);
       actions.append(takeover);
+      if (pending) actions.append(stateBadge(pending.state), button('查看接管任务', () => api.open('tasks', pending.id)));
     } else {
       function action(key, label) {
         const b = act(label, async () => {
@@ -1157,19 +1215,24 @@ async function runners(v) {
       action('unbind', '解绑');
     }
     const target = r.target || r.repo || r.source?.repo;
-    return panel(bar(title(r.name || r.id), stateBadge(r.status)),
+    return panel(bar(title(r.name || r.id), discovery ? pill(status.label) : stateBadge(r.status)),
       note([vendorName(r.provider), r.base_url, scopes[r.provider]?.[r.scope], target, r.source?.name || r.source_id].filter(Boolean).join(' · ')),
       note([r.mode === 'isolated' ? '隔离环境' : '本机环境', r.account, r.adopted && '已接管', r.concurrency && `并发 ${r.concurrency}`,
-        r.autostart && '开机启动', r.keep_awake && '忙碌时防休眠'].filter(Boolean).join(' · ')),
+        r.autostart && '开机启动', r.keep_awake && '忙碌时防休眠', (discovery || r.adopted) && r.name && r.id && `绑定 ${short(r.id)}`].filter(Boolean).join(' · ')),
       r.labels?.length ? row(...r.labels.map(l => pill(l))) : null,
-      busy ? note('请等待当前作业完成后再变更实例。') : null, actions);
+      discovery ? note(status.hint) : busy ? note('请等待当前作业完成后再变更实例。') : null,
+      discovery?.pending ? note(ciFailure('ci_takeover_pending')) : null, actions);
   }
-  const scan = act('发现运行器', async () => showExternal((await send('ci.discover')).external || []));
+  const scan = act('发现运行器', async () => {
+    external.replaceChildren();
+    await showExternal((await send('ci.discover')).external || []);
+  });
   const refreshJobs = act('读取作业', async () => showJobs((await send('ci.jobs')).jobs || []));
-  showExternal(data.external || []);
+  const discovered = data.external || [];
+  await showExternal([...discovered, ...all.filter(r => r.managed === false && !discovered.some(e => e.id === r.id))]);
   showJobs(data.jobs || []);
   page.replaceChildren(bar(title(`托管实例 · ${managed.length}`), act('添加运行器', () => deploy(v), 'primary')),
-    managed.length ? el('div', 'st-cards', ...managed.map(r => card(r, r.managed === false))) :
+    managed.length ? el('div', 'st-cards', ...managed.map(r => card(r))) :
       panel(empty('此设备暂无 SaaS 托管实例', '选择已保存的来源添加实例，或发现设备上已有的运行器。')),
     panel(bar(title('外部运行器'), scan), external), panel(bar(title('作业记录'), refreshJobs), jobs));
 }

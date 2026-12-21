@@ -128,6 +128,114 @@ func TestAdoptionStopErrorReconcilesOwner(t *testing.T) {
 	}
 }
 
+func TestAdoptionDelayedDeparture(t *testing.T) {
+	a := newAdoptionLab(t)
+	f := a.m.fleet
+	service := f.service
+	f.service = func(c context.Context, e external, dir string) (handoff, error) {
+		h, err := service(c, e, dir)
+		h.state = "standalone"
+		h.pending = a.old.Load
+		return h, err
+	}
+	a.onStop = func() error { return errHandoffTimeout }
+	manage(t, a.m, "takeover", a.in, "ci_handoff_timeout")
+	if !a.m.Busy() || a.m.PrepareRestart(t.Context()) != ErrBusy || a.restores.Load() != 0 || a.p != nil {
+		t.Fatal("pending departure must hold the slot and block restart")
+	}
+	manage(t, a.m, "takeover", a.in, "ci_busy")
+	a.worker.Store(true)
+	a.old.Store(false)
+	time.Sleep(350 * time.Millisecond)
+	if a.restores.Load() != 0 || !a.m.Busy() {
+		t.Fatal("restored over a late worker")
+	}
+	a.worker.Store(false)
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && len(manage(t, a.m, "status", struct{}{}, "").Runners) > 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !a.old.Load() || a.stops.Load() != 1 || a.restores.Load() != 1 || a.p != nil || a.m.Busy() {
+		t.Fatal("old listener was not restored exactly once")
+	}
+}
+
+func TestAdoptionInterruptedWorkerOnly(t *testing.T) {
+	a := newAdoptionLab(t)
+	f := a.m.fleet
+	service := f.service
+	f.service = func(c context.Context, e external, dir string) (handoff, error) {
+		h, err := service(c, e, dir)
+		h.state = "standalone"
+		h.interrupted = func() bool { return true }
+		h.pending = func() bool { return false }
+		return h, err
+	}
+	a.onStop = func() error { a.old.Store(false); a.worker.Store(true); return ErrBusy }
+	manage(t, a.m, "takeover", a.in, "ci_handoff_timeout")
+	time.Sleep(300 * time.Millisecond)
+	if !a.m.Busy() || a.restores.Load() != 0 {
+		t.Fatal("lost lease during final worker")
+	}
+	a.worker.Store(false)
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && a.restores.Load() == 0; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(manage(t, a.m, "status", struct{}{}, "").Runners) != 0 || a.restores.Load() != 1 || !a.old.Load() {
+		t.Fatal("missing compensation")
+	}
+}
+
+func TestAdoptionIgnoredInterrupt(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		t.Run(fmt.Sprint(same), func(t *testing.T) {
+			a := newAdoptionLab(t)
+			f := a.m.fleet
+			service := f.service
+			f.service = func(c context.Context, e external, dir string) (handoff, error) {
+				h, err := service(c, e, dir)
+				h.state = "standalone"
+				h.pending = func() bool { return true }
+				h.sameOwner = func(context.Context) bool { return same }
+				h.grace = time.Millisecond
+				return h, err
+			}
+			a.onStop = func() error { return errHandoffTimeout }
+			manage(t, a.m, "takeover", a.in, "ci_handoff_timeout")
+			for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && a.m.Busy(); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			runners := manage(t, a.m, "status", struct{}{}, "").Runners
+			if a.m.Busy() || a.stops.Load() != 1 || a.restores.Load() != 0 || a.p != nil || !a.old.Load() {
+				t.Fatal("unresolved handoff or duplicate owner")
+			}
+			if same && len(runners) != 0 || !same && (len(runners) != 1 || runners[0].Status != "failed") {
+				t.Fatal("wrong reservation")
+			}
+		})
+	}
+}
+
+func TestAdoptionUnloadedRollback(t *testing.T) {
+	a := newAdoptionLab(t)
+	a.old.Store(false)
+	var disabled bool
+	a.m.fleet.service = func(context.Context, external, string) (handoff, error) {
+		return handoff{state: "stopped", disable: func(context.Context) error {
+			disabled = true
+			return ErrUnavailable
+		}, restore: func() error {
+			disabled = false
+			a.restores.Add(1)
+			return nil
+		}}, nil
+	}
+	manage(t, a.m, "takeover", a.in, "ci_unavailable")
+	if disabled || a.restores.Load() != 1 || a.old.Load() || len(a.m.fleet.items) != 0 {
+		t.Fatal("staged startup override was not restored")
+	}
+}
+
 func TestAdoptionLateWorker(t *testing.T) {
 	a := newAdoptionLab(t)
 	f := a.m.fleet

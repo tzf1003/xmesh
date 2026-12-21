@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tzf1003/xmesh/internal/saaswire"
@@ -224,18 +225,45 @@ func (f *fleet) status() []Runner {
 	}
 	return out
 }
-func (f *fleet) snapshot(discover bool) saaswire.CIResult {
+
+// Local discovery is read-only. Bound the entire batch under the fleet
+// gate, keeping the original order even when probes complete out of order.
+func probeInventory(ctx context.Context, entries []external, probe func(context.Context, external) string) []bindingView {
+	out := make([]bindingView, len(entries))
+	var group sync.WaitGroup
+	workers := min(len(entries), 4)
+	for n := range workers {
+		group.Go(func() {
+			for k := n; k < len(entries); k += workers {
+				view := entries[k].bindingView
+				view.TakeoverState = "unavailable"
+				if ctx.Err() == nil {
+					view.TakeoverState = probe(ctx, entries[k])
+				}
+				out[k] = view
+			}
+		})
+	}
+	group.Wait()
+	return out
+}
+
+func (f *fleet) snapshot(ctx context.Context, discover bool) saaswire.CIResult {
 	out := saaswire.CIResult{Runners: []bindingView{}, External: []bindingView{}, Jobs: f.jobs.list()}
 	for _, i := range f.items {
 		out.Runners = append(out.Runners, i.view())
 	}
 	slices.SortFunc(out.Runners, func(a, b bindingView) int { return strings.Compare(a.ID, b.ID) })
 	if discover {
-		for _, ext := range f.discover() {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		var candidates []external
+		for _, ext := range f.discoverContext(ctx) {
 			if f.items[ext.ID] == nil {
-				out.External = append(out.External, ext.bindingView)
+				candidates = append(candidates, ext)
 			}
 		}
+		out.External = probeInventory(ctx, candidates, takeoverState)
 	}
 	return out
 }
@@ -246,6 +274,12 @@ func ciCode(err error) string {
 		return ""
 	case errors.Is(err, ErrBusy):
 		return "ci_busy"
+	case errors.Is(err, errRunnerUnverified):
+		return "ci_runner_unverified"
+	case errors.Is(err, errServiceUnavailable):
+		return "ci_service_unavailable"
+	case errors.Is(err, errHandoffTimeout):
+		return "ci_handoff_timeout"
 	case errors.Is(err, ErrNotAllowed):
 		return "ci_not_allowed"
 	case errors.Is(err, ErrUnavailable):
@@ -291,7 +325,7 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 	}
 	switch cmd.Action {
 	case "ci.list", "ci.status", "ci.discover", "ci.jobs":
-		return f.snapshot(cmd.Action == "ci.discover" || cmd.Action == "ci.list"), ""
+		return f.snapshot(ctx, cmd.Action == "ci.discover" || cmd.Action == "ci.list"), ""
 	}
 	if m.restarting.Load() {
 		return nil, "ci_busy"
@@ -313,7 +347,7 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 			return nil, code
 		}
 	}
-	out := f.snapshot(false)
+	out := f.snapshot(ctx, false)
 	if cmd.Action == "ci.takeover" {
 		for _, b := range out.Runners {
 			if b.ID == in.ID && b.Status == "failed" {
@@ -327,7 +361,10 @@ func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 	var ext external
 	if adopt {
 		var ok bool
-		ext, ok = f.find(in.ID)
+		ext, ok = f.findContext(ctx, in.ID)
+		if ctx.Err() != nil {
+			return ciCode(ctx.Err())
+		}
 		if !ok || !matches(ext, in) {
 			return "ci_not_allowed"
 		}

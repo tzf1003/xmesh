@@ -31,7 +31,7 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.6"
+var version = "v0.1.0-saas.8"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--background]

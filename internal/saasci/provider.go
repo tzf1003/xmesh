@@ -201,33 +201,35 @@ func (f *fleet) targets(ctx context.Context, s saaswire.CISource) (any, string) 
 	}
 	return map[string]any{"targets": out}, ""
 }
-func (f *fleet) verifyExternal(ctx context.Context, in request, ext external, phase string) error {
-	path := "/repos/" + ext.Repo + "/actions/runners/" + strconv.FormatInt(ext.agentID, 10)
+
+// Wait only for a disconnect we initiated. An online registration with no
+// matching local process may still belong to a different machine.
+func (f *fleet) waitOffline(ctx context.Context, in request, ext external, stopped bool) error {
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	for {
-		var r struct {
-			ID     int64  `json:"id"`
-			Name   string `json:"name"`
-			Status string `json:"status"`
-			Busy   bool   `json:"busy"`
+		r, err := f.externalActivity(wait, in, ext)
+		if wait.Err() != nil && ctx.Err() == nil {
+			return errHandoffTimeout
 		}
-		if err := f.api(ctx, in.Source, "GET", path, nil, &r); err != nil {
+		if err != nil {
 			return err
 		}
-		if r.ID != ext.agentID || r.Name != ext.Name {
-			return ErrNotAllowed
+		if r.Busy {
+			return ErrBusy
 		}
-		if r.Status != "online" && r.Status != "offline" {
-			return ErrNotAllowed
-		}
-		if phase == "online" && r.Status == "online" || !r.Busy && (phase == "idle" || phase == "offline" && r.Status == "offline") {
+		if r.Status == "offline" {
 			return nil
 		}
-		if phase == "offline" && !ext.service && r.Status == "online" {
-			return ErrNotAllowed
+		if !stopped {
+			return errRunnerUnverified
 		}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-wait.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errHandoffTimeout
 		case <-time.After(time.Second):
 		}
 	}

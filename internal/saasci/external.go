@@ -45,10 +45,29 @@ func discoveryRoots() []string {
 	if err != nil {
 		return nil
 	}
-	return []string{filepath.Join(home, "actions-runner*"), filepath.Join(home, ".xmesh", "ci"), filepath.Join(home, "Library", "Application Support", "xmesh", "ci"), filepath.Join(home, ".config", "xmesh", "ci")}
+	roots := []string{filepath.Join(home, "actions-runner*"), filepath.Join(home, ".xmesh", "ci"), filepath.Join(home, "Library", "Application Support", "xmesh", "ci"), filepath.Join(home, ".config", "xmesh", "ci")}
+	if runtime.GOOS == "darwin" {
+		root := filepath.Join(home, "Library", "Application Support", "xmesh")
+		// Some classic devices predate the migration LaunchAgents.
+		// Restrict the additional scan to real per-device CI roots.
+		entries, _ := os.ReadDir(root)
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			path := filepath.Join(root, entry.Name(), "ci")
+			if realDir(path) {
+				roots = append(roots, path)
+			}
+		}
+	}
+	return roots
 }
 
 func runnerProcess(ctx context.Context, dir string, workerOnly bool) (bool, error) {
+	if runtime.GOOS == "darwin" {
+		return macRunnerActive(ctx, dir, workerOnly)
+	}
 	if runtime.GOOS == "windows" {
 		return false, ErrUnavailable
 	}
@@ -76,8 +95,12 @@ func runnerProcess(ctx context.Context, dir string, workerOnly bool) (bool, erro
 }
 
 func inspect(dir string) (external, bool) {
+	return inspectContext(context.Background(), dir)
+}
+
+func inspectContext(ctx context.Context, dir string) (external, bool) {
 	var empty external
-	if !filepath.IsAbs(dir) || !realDir(dir) {
+	if ctx.Err() != nil || !filepath.IsAbs(dir) || !realDir(dir) {
 		return empty, false
 	}
 	path := filepath.Join(dir, ".runner")
@@ -107,7 +130,7 @@ func inspect(dir string) (external, bool) {
 		return empty, false
 	}
 	if path := migratedPlist(dir); path != "" && !meta.ServiceInstalled && regular(path, 64<<10) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		a, ok := readAgent(ctx, path)
 		meta.ServiceInstalled = ok && a.WorkingDirectory == dir
@@ -125,12 +148,16 @@ func inspect(dir string) (external, bool) {
 }
 
 func (f *fleet) discover() []external {
+	return f.discoverContext(f.ctx)
+}
+
+func (f *fleet) discoverContext(ctx context.Context) []external {
 	var out []external
 	seen := map[string]bool{}
 	budget := 512
 	var visit func(string, int)
 	visit = func(dir string, depth int) {
-		if budget <= 0 || len(out) >= 32 || f.ctx.Err() != nil || !filepath.IsAbs(dir) || !realDir(dir) {
+		if budget <= 0 || len(out) >= 32 || ctx.Err() != nil || !filepath.IsAbs(dir) || !realDir(dir) {
 			return
 		}
 		budget--
@@ -140,7 +167,7 @@ func (f *fleet) discover() []external {
 		}
 		seen[resolved] = true
 		if _, err := os.Lstat(filepath.Join(resolved, ".runner")); err == nil {
-			if ext, ok := inspect(resolved); ok {
+			if ext, ok := inspectContext(ctx, resolved); ok {
 				out = append(out, ext)
 			}
 			return
@@ -171,14 +198,18 @@ func (f *fleet) discover() []external {
 		}
 	}
 	if runtime.GOOS == "darwin" && os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS") == "" {
-		for _, dir := range launchAgentDirs(f.ctx) {
+		for _, dir := range launchAgentDirs(ctx) {
 			visit(dir, 0)
 		}
 	}
 	return out
 }
 func (f *fleet) find(id string) (external, bool) {
-	for _, ext := range f.discover() {
+	return f.findContext(f.ctx, id)
+}
+
+func (f *fleet) findContext(ctx context.Context, id string) (external, bool) {
+	for _, ext := range f.discoverContext(ctx) {
 		if ext.ID == id {
 			return ext, true
 		}
@@ -234,7 +265,7 @@ func (i *instance) ownsRegistration() bool {
 
 // Sample again after backup and while holding the directory lease. A busy
 // answer at this boundary aborts this attempt, even if the first GET was idle.
-func (f *fleet) beforeBootout(ctx context.Context, i *instance, in request, ext external) error {
+func (f *fleet) beforeBootout(ctx context.Context, i *instance, in request, ext external, standalone bool) error {
 	if active, err := f.running(ctx, ext.dir, true); err != nil || active {
 		return ErrBusy
 	}
@@ -248,6 +279,9 @@ func (f *fleet) beforeBootout(ctx context.Context, i *instance, in request, ext 
 	if active, err := f.running(ctx, ext.dir, true); err != nil || active || r.Busy {
 		return ErrBusy
 	}
+	if standalone && r.Status != "online" {
+		return errRunnerUnverified
+	}
 	return ctx.Err()
 }
 
@@ -260,13 +294,17 @@ type runnerActivity struct {
 // The handoff needs the actual busy bit, including when the new process
 // is already online and the listener log is still catching up.
 func (f *fleet) externalActivity(ctx context.Context, in request, ext external) (runnerActivity, error) {
-	var r runnerActivity
+	var r struct {
+		ID           int64
+		Name, Status string
+		Busy         *bool
+	}
 	path := fmt.Sprintf("/repos/%s/actions/runners/%d", ext.Repo, ext.agentID)
 	if err := f.api(ctx, in.Source, "GET", path, nil, &r); err != nil {
 		return runnerActivity{}, err
 	}
-	if r.ID != ext.agentID || r.Name != ext.Name || r.Status != "online" && r.Status != "offline" {
+	if r.ID != ext.agentID || r.Name != ext.Name || r.Status != "online" && r.Status != "offline" || r.Busy == nil {
 		return runnerActivity{}, ErrNotAllowed
 	}
-	return r, nil
+	return runnerActivity{ID: r.ID, Name: r.Name, Status: r.Status, Busy: *r.Busy}, nil
 }

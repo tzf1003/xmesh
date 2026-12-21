@@ -207,7 +207,104 @@ test('CI jobs, lifecycle, discovery and single-device takeover', async t => {
   await click('确认接管');
   const { request_id, ...payload } = await call('deploy');
   assert.deepEqual(payload, { op: 'deploy', kind: 'ci', id: ci.id, revision: ci.revision, devices: ['a'],
-    takeover: true, input: { id: 'existing', mode: 'host', preserve_registration: true } });
+    takeover: true, input: { id: 'existing', mode: 'host', preserve_registration: true, runner_name: runner.name } });
+});
+
+test('CI explains external startup detection and gates unsafe takeovers', async t => {
+  const states = ['standalone', 'service', 'stopped', 'busy', 'unverified', 'unavailable', 'future'];
+  const external = states.map(takeover_state => ({ ...runner, managed: false, status: 'external', takeover_state,
+    id: 'external-' + takeover_state, name: 'mac-' + takeover_state }));
+  external.push({ ...runner, managed: false, id: 'legacy', name: 'mac-legacy' },
+    { ...runner, managed: false, id: 'draining', name: 'mac-draining', status: 'draining', takeover_state: 'service' });
+  const { page, click, field, calls, mobile } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external } } }),
+  });
+  const card = name => page.locator('.st-panel .st-panel').filter({ has: page.getByRole('heading', { name: 'mac-' + name, exact: true }) });
+  for (const [name, hint] of Object.entries({ standalone: '独立运行', service: '服务启动', stopped: '已停止', busy: '忙碌',
+    unverified: '无法核验', unavailable: '服务不可用', future: '升级', legacy: '升级', draining: '作业' })) {
+    await expect(card(name)).toContainText(hint);
+    const takeover = card(name).getByRole('button', { name: '接管', exact: true });
+    if (['standalone', 'service', 'stopped', 'legacy'].includes(name)) await expect(takeover).toBeEnabled();
+    else await expect(takeover).toBeDisabled();
+  }
+  await mobile();
+  await card('standalone').getByRole('button', { name: '接管' }).click();
+  await expect(field('name')).toHaveValue('mac-standalone');
+  await expect(field('name')).toBeDisabled();
+  await expect(page.locator('.st-root')).toContainText('独立运行');
+  await click('预览变更');
+  const summary = page.locator('.st-root');
+  for (const text of ['mac-standalone', '独立运行', '预检', '停止原', '保留原注册', '工作目录']) await expect(summary).toContainText(text);
+  await mobile();
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+});
+
+test('CI isolates active takeovers by device and binding and blocks repeated confirmation', async t => {
+  const external = ['queued', 'running', 'unknown', 'failed'].map(state =>
+    ({ ...runner, id: 'external-' + state, managed: false, takeover_state: 'standalone', name: 'runner-' + state }));
+  const items = external.map(({ id }, i) => ({ id: 'job-' + i, binding: id, device_id: 'a', kind: 'ci', action: 'ci.takeover',
+    state: id.slice('external-'.length), ref: 'older-source' }));
+  items.push({ ...items[0], id: 'other', binding: 'external-failed', device_id: 'b' });
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  const { page, click, calls, call } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external } } }),
+    tasks: r => r.fulfill({ json: { items } }),
+    deploy: async r => { await response; return r.fulfill({ status: 409, json: { error: 'ci_takeover_pending' } }); },
+  });
+  const buttons = page.getByRole('button', { name: '接管', exact: true });
+  for (let i = 0; i < 3; ++i) await expect(buttons.nth(i)).toBeDisabled();
+  await buttons.last().click();
+  await click('预览变更');
+  const submit = page.getByRole('button', { name: '确认接管' });
+  await submit.evaluate(b => { b.click(); b.click(); });
+  const request = await call('deploy');
+  assert.deepEqual(request.input, { id: 'external-failed', mode: 'host', preserve_registration: true, runner_name: 'runner-failed' });
+  await expect(submit).toBeDisabled();
+  finish();
+  await expect(page.getByRole('alert')).toContainText('已有接管任务');
+  await expect(submit).toBeDisabled();
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
+});
+
+test('CI keeps managed instances available while task history is unavailable and rechecks on discovery', async t => {
+  const external = [{ ...runner, managed: false, id: 'ext-1', name: '', takeover_state: 'stopped' }];
+  let reads = 0;
+  const { page, click, call, field, calls } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { runners: [runner], external } } }),
+    'ci.discover': r => r.fulfill({ json: { result: { external } } }),
+    tasks: r => ++reads === 1 ? r.fulfill({ status: 503, json: { error: 'storage_unavailable' } }) : r.fulfill({ json: { items: [] } }),
+    deploy: r => r.fulfill({ json: { items: [{ id: 'latest-task' }] } }),
+  });
+  await expect(page.getByText(/暂时无法核对已有接管任务/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '暂停' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '接管', exact: true })).toBeDisabled();
+  await click('发现运行器');
+  await click('接管');
+  await expect(field('name')).toHaveValue('ext-1');
+  await click('预览变更');
+  await expect(page.locator('.st-root')).toContainText('已停止');
+  await click('确认接管');
+  assert.deepEqual((await call('deploy')).input, { id: 'ext-1', mode: 'host', preserve_registration: true });
+  await expect(page.locator('.record-filters input')).toHaveValue('latest-task');
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
+});
+
+test('CI checks task history after a lost takeover response instead of posting a second task', async t => {
+  const external = { ...runner, id: 'external-mac-build', managed: false, takeover_state: 'service' };
+  const { page, click, calls } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external: [external] } } }),
+    deploy: r => r.abort('failed'),
+  });
+  await click('接管');
+  await click('预览变更');
+  await expect(page.locator('.st-root')).toContainText('停止原启动服务');
+  await click('确认接管');
+  await expect(page.getByRole('alert')).toContainText('结果待确认');
+  await expect(page.getByRole('button', { name: '确认接管' })).toBeDisabled();
+  await click('查看接管任务');
+  await expect(page.locator('.record-filters input')).toHaveValue(external.id);
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
 });
 
 test('CI probes use a versioned source and validate exactly the proposed installation', async t => {
@@ -266,6 +363,7 @@ test('CI restricts takeover to eligible GitHub sources and respects adopted life
       external: [{ ...runner, status: 'busy' }, { ...runner, status: 'idle' }] } } }),
     list: r => r.fulfill({ json: { items: [ci, { ...ci, id: 'app', auth_type: 'app_token', repo: '' },
       { ...ci, id: 'wrong', repo: 'different/repo' }, { ...ci, id: 'token', auth_type: 'registration_token' },
+      { ...ci, id: 'disabled', disabled: true }, { ...ci, id: 'expired', expires_at: '2020-01-01T00:00:00Z' },
       { ...ci, id: 'host', base_url: 'https://other.invalid' }, { ...ci, id: 'vendor', provider: 'gitea', auth_type: 'api_token' }] } }),
   });
   await expect(page.getByText('启动中')).toBeVisible();
@@ -308,6 +406,92 @@ test('rolled-back tasks present an actionable status and use a fresh retry key',
   const retry = await call('retry');
   assert.equal(retry.id, 'port-test');
   assert.match(retry.request_id, /^[a-f0-9]{32}$/);
+});
+
+test('CI tasks identify runners, honor server retry restrictions and retain legacy safeguards', async t => {
+  const base = { name: ci.name, kind: 'ci', action: 'ci.takeover', device_id: 'a', revision: 2, state: 'failed',
+    error: 'ci_not_allowed', runner_name: 'mac-release', binding: 'external-' + 'ab'.repeat(32) };
+  const items = [
+    { ...base, id: 'stale', can_retry: false },
+    { ...base, id: 'legacy', runner_name: '', binding: 'external-' + 'cd'.repeat(32), error: 'ci_busy' },
+    { ...base, id: 'uncertain', error: 'result_unknown', can_retry: true },
+    { ...base, id: 'ambiguous', action: 'ci.install', error: 'ci_failed' },
+    { ...base, id: 'queued', state: 'queued', error: '', can_retry: false },
+    { ...base, id: 'unverified', error: 'ci_runner_unverified', can_retry: false },
+    { ...base, id: 'unavailable', error: 'ci_service_unavailable', can_retry: false },
+    { ...base, id: 'timeout', error: 'ci_handoff_timeout', can_retry: false },
+    { ...base, id: 'denied', action: 'ci.install', error: 'ci_not_allowed', can_retry: false },
+  ];
+  const { page, call, mobile } = await setup(t, 'tasks', { tasks: r => r.fulfill({ json: { items } }) });
+  const rows = page.locator('.event-row');
+  const row = id => rows.filter({ has: page.getByText(id, { exact: true }) });
+  await expect(row('stale')).toContainText('mac-release');
+  await expect(row('stale')).toContainText(ci.name);
+  await expect(row('stale')).toContainText('升级');
+  await expect(row('denied')).toContainText('权限');
+  await expect(row('denied')).not.toContainText('接管');
+  await expect(row('unverified')).toContainText('无法核验');
+  await expect(row('unavailable')).toContainText('服务');
+  await expect(row('timeout')).toContainText('超时');
+  await expect(row('legacy')).toContainText('external-cd');
+  await expect(row('legacy')).toContainText('忙碌');
+  await expect(page.getByRole('button', { name: '重试', exact: true })).toHaveCount(1);
+  await expect(row('queued').getByRole('button', { name: '取消' })).toBeEnabled();
+  await mobile();
+  const search = page.locator('.record-filters input');
+  await search.fill('MAC-RELEASE');
+  await expect(row('legacy')).toHaveCount(0);
+  await search.fill(items[1].binding);
+  await expect(rows).toHaveCount(1);
+  let message;
+  page.once('dialog', d => { message = d.message(); return d.accept(); });
+  await row('legacy').getByRole('button', { name: '重试' }).click();
+  assert.equal((await call('retry')).id, 'legacy');
+  assert.match(message, /external-cd/);
+});
+
+test('CI refreshes stale task controls after a conflicting retry and preserves the runner filter', async t => {
+  let eligible = true;
+  const { page, click, calls } = await setup(t, 'tasks', {
+    tasks: r => r.fulfill({ json: { items: [{ id: 'old', action: 'ci.takeover', kind: 'ci', name: ci.name, revision: 1,
+      runner_name: 'mac-1', binding: 'external-1', state: 'failed', error: 'ci_busy', device_id: 'a', can_retry: eligible }] } }),
+    retry: r => { eligible = false; return r.fulfill({ status: 409, json: { error: 'task_conflict' } }); },
+  });
+  await page.locator('.record-filters input').fill('mac-1');
+  page.once('dialog', d => { assert.match(d.message(), /mac-1/); return d.accept(); });
+  await click('重试');
+  await expect(page.getByRole('alert')).toContainText('任务状态已变化');
+  await expect(page.locator('.event-row')).toContainText('此任务不可重试');
+  await expect(page.getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
+  await expect(page.locator('.record-filters input')).toHaveValue('mac-1');
+  assert.equal(calls.filter(c => c.op === 'retry').length, 1);
+});
+
+test('CI audit and source history resolve takeover identity without replacing the recorded result', async t => {
+  const task = { id: 'takeover-id', device_id: 'a', kind: 'ci', action: 'ci.takeover', state: 'succeeded',
+    name: ci.name, revision: ci.revision, ref: ci.id, binding: 'external-42', runner_name: 'mac-builder' };
+  const { page, click, mobile } = await setup(t, 'audit', {
+    audit: r => r.fulfill({ json: { items: [
+      { id: task.id, device_id: 'a', action: task.action, state: 'complete', error: 'ci_runner_unverified' },
+      { id: 'older-id', device_id: 'a', action: task.action, state: 'queued', binding: 'external-old', runner_name: 'old-mac' },
+      { id: task.id, device_id: 'b', action: task.action, state: 'queued' },
+    ] } }),
+    tasks: r => r.fulfill({ json: { items: [task] } }),
+  });
+  const rows = page.locator('.event-row');
+  await expect(rows.first()).toContainText('mac-builder');
+  await expect(rows.first()).toContainText('无法核验');
+  await expect(rows.first()).toContainText('失败');
+  await expect(rows.nth(1)).toContainText('old-mac');
+  await expect(rows.last()).not.toContainText('mac-builder');
+  await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0);
+  await page.locator('.record-filters input').fill('external-42');
+  await expect(rows).toHaveCount(1);
+  await mobile();
+  await page.locator('[data-kind="ci"]').click();
+  await click('关联任务');
+  await expect(page.locator('.st-root')).toContainText('mac-builder');
+  await expect(page.locator('.st-root')).toContainText('已完成');
 });
 
 test('CI GitLab, Gitea and Forgejo source fields stay provider-specific', async t => {
@@ -484,7 +668,7 @@ if (evidence) test('Studio screenshots in the isolated portal shell', async t =>
     default_model: 'qwen3:8b', base_url: 'http://127.0.0.1:11434/v1', has_secret: false }];
   const sources = [ci, { id: 'forge', name: '内部构建', revision: 2, provider: 'forgejo', base_url: 'https://forge.invalid',
     scope: 'org', target: 'team', auth_type: 'runner_secret', has_secret: true, uuid: 'abcd1234-1234-4321-1234-123456789abc' }];
-  const external = [{ ...runner, id: 'external-macos', name: 'macos-release', managed: false, labels: ['macos', 'arm64'] }];
+  const external = [{ ...runner, id: 'external-macos', name: 'macos-release', managed: false, takeover_state: 'standalone', labels: ['macos', 'arm64'] }];
   const jobs = [{ id: 'build-1024', source_name: ci.name, target: ci.repo, runner_name: runner.name, status: 'success',
     started_at: '2026-12-18T01:20:00Z', duration_ms: 32300, log_url: 'https://ci.invalid/log' }];
   const agent = result => r => r.fulfill({ json: { result } });

@@ -37,6 +37,9 @@ func (m *Manager) busyLocked() bool {
 		}
 	}
 	for _, i := range m.fleet.items {
+		if i.rollback != nil && !i.rollback.failed {
+			return true
+		}
 		for _, p := range i.processes {
 			if p.state() == "busy" {
 				return true

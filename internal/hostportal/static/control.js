@@ -11,7 +11,7 @@ const failures = new Map(Object.entries({
   invalid_request: '请求参数无效，请核对输入。', agent_unavailable: '设备管理通道暂不可用。',
   readonly_device: '设备策略限制了此操作。', unknown_device: '设备已被移除。',
   apply_failed: '应用配置失败，请检查设备上的服务状态。', agent_busy: '设备正在处理其他操作。',
-  ci_busy: '运行器仍有作业，请等待作业完成。', ci_failed: '运行器执行失败，请核对设备记录。',
+  ci_failed: '运行器执行失败，请核对设备记录。', source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。',
   config_rolled_back: '试运行失败，设备已恢复原配置。请检查连接器端口、工作目录和网络后重试。',
   verification_failed: '暂时无法核对生效状态，平台将继续回读设备。',
   result_unknown: '请在设备上核对执行结果。', superseded: '已由新任务替代。',
@@ -19,6 +19,22 @@ const failures = new Map(Object.entries({
   storage_unavailable: '存储服务暂不可用，请稍后刷新。', credential_required: '请重新填写凭据。',
   not_found: '记录已移除，请刷新列表。', task_conflict: '任务状态已变化，请刷新列表。',
 }));
+const ciFailures = new Map(Object.entries({
+  ci_busy: '运行器忙碌，请等待当前作业结束后刷新状态。',
+  ci_runner_unverified: '无法核验原运行器进程。请检查启动方式和账户权限，再重新发现运行器。',
+  ci_service_unavailable: '原启动服务不可用，请检查服务配置和设备账户权限。',
+  ci_handoff_timeout: '等待原运行器退出超时，请先核对原进程和托管实例的运行状态。',
+  ci_takeover_pending: '此运行器已有接管任务，请查看任务记录确认进度。',
+}));
+export function ciFailure(code, action) {
+  if (code !== 'ci_not_allowed') return ciFailures.get(code);
+  if (action === 'ci.takeover') return '接管未获允许，请核对来源权限、仓库范围和原启动方式。若 Runner 独立运行，请先升级旧版设备客户端，再重新发现运行器。';
+  if (action === 'ci.bind') return '绑定未授权，请核对私有仓库名称和设备上的允许列表。';
+  return '运行器操作未获允许，请核对来源权限、目标范围和设备策略。';
+}
+export function recordFailure(item) {
+  return ciFailure(item.error, item.action) || failures.get(item.error) || '操作异常，请核对设备记录。';
+}
 function node(tag, text, className) {
   const el = document.createElement(tag);
   if (className) el.className = className;
@@ -50,8 +66,12 @@ function choice(label, entries) {
   for (const [value, text] of entries) field.add(new Option(text, value));
   return field;
 }
-function short(id) {
+export function short(id) {
   return id.length > 26 ? `${id.slice(0, 13)}…${id.slice(-8)}` : id;
+}
+export function takeoverTitle(item) {
+  const runner = item.runner_name || (item.binding && short(item.binding));
+  return runner ? `接管 Runner · ${runner}` : '接管外部运行器';
 }
 function identity(name, id) {
   const code = node('code', short(id));
@@ -85,7 +105,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     if (active?.kind === kind) route();
   }
   function describe(error) {
-    return failures.get(error.code) || message(error);
+    return ciFailure(error.code) || failures.get(error.code) || message(error);
   }
   async function request(view, payload) {
     const signal = view?.controller.signal;
@@ -353,6 +373,22 @@ function editTemplate({ root, api }, back, item, config = { directory: '.', acce
     feedback, group('template-layout', form, side));
 }
 
+async function enrichAudit(items, api) {
+  const events = items.filter(e => ['ci.takeover', 'retry', 'cancel'].includes(e.action) && !e.binding);
+  if (!events.length) return;
+  // An audit event retains the result of that attempt, even after a successful retry.
+  const tasks = list(await api.control({ op: 'tasks' }));
+  const byID = new Map(tasks.filter(t => t.action === 'ci.takeover').map(t => [t.id, t]));
+  for (const event of events) {
+    const task = byID.get(event.id);
+    if (!task || (event.device_id && event.device_id !== task.device_id)) continue;
+    event.device_id ||= task.device_id;
+    event.runner_name ||= task.runner_name;
+    event.binding = task.binding;
+    event.name ||= task.name;
+  }
+}
+
 async function records({ root, kind, id, api, signal, renderTime }) {
   const tasks = kind === 'tasks';
   const devices = new Map(api.devices().map(d => [d.device_id, d.name || d.device_id]));
@@ -362,7 +398,7 @@ async function records({ root, kind, id, api, signal, renderTime }) {
   const search = node('input');
   search.type = 'search';
   search.value = id;
-  const hint = tasks ? '搜索名称、设备或任务编号' : '搜索操作、设备或记录编号';
+  const hint = tasks ? '搜索名称、Runner、设备或任务编号' : '搜索操作、Runner、设备或记录编号';
   search.setAttribute('placeholder', hint);
   search.setAttribute('aria-label', hint);
   const count = node('span');
@@ -382,25 +418,41 @@ async function records({ root, kind, id, api, signal, renderTime }) {
     for (const item of items) {
       const { id, name, revision, device_id, action, updated_at } = item;
       const target = devices.get(device_id) || device_id || '控制台';
+      const takeover = action === 'ci.takeover' || (!tasks && item.binding && ['retry', 'cancel'].includes(action));
+      const label = takeover ? takeoverTitle(item) : tasks ? name || kinds.get(item.kind) : action || '操作记录';
+      const binding = takeover && item.binding ? short(item.binding) : '';
       if ((category.value && category.value !== item.kind) || (state.value && state.value !== item.state) ||
-        ![id, name, device_id, target, action].join(' ').toLowerCase().includes(term)) continue;
-      const title = identity(tasks ? name || kinds.get(item.kind) : action || '操作记录', id);
-      if (tasks) title.append(node('small', `${kinds.get(item.kind) || '其他'} · 版本 ${revision}`));
+        ![id, name, device_id, target, action, label, item.binding, binding, item.runner_name].join(' ').toLowerCase().includes(term)) continue;
+      const title = identity(label, id);
+      if (takeover) {
+        title.append(node('small', [!tasks && action, name && `来源 ${name}`, revision && `版本 ${revision}`].filter(Boolean).join(' · ')));
+        if (binding) {
+          title.querySelector('strong').title = item.binding;
+          if (item.runner_name) title.append(node('small', `绑定 ${binding}`));
+        }
+      } else if (tasks) title.append(node('small', `${kinds.get(item.kind) || '其他'} · 版本 ${revision}`));
       const time = node('time');
       renderTime(time, updated_at);
-      const info = group('record-title', node('span', target), time);
+      const device = node(takeover && devices.has(device_id) ? 'a' : 'span', target);
+      if (device.tagName === 'A') device.href = '#ci/' + encodeURIComponent(device_id);
+      const info = group('record-title', device, time);
       info.title = device_id || '';
       const status = group('record-title', node('span', states.get(item.state) || '结果未知', 'badge'));
       if (states.has(item.state)) status.dataset.state = item.state;
-      if (item.error) status.append(node('small', failures.get(item.error) || '操作异常，请核对设备记录。'));
+      if (item.error) status.append(node('small', recordFailure(item)));
       const controls = group('actions');
       if (tasks && kinds.has(item.kind)) {
         const cancel = item.state === 'queued';
         const uncertain = ['ci.install', 'ci.takeover'].includes(action) && ['ci_failed', 'result_unknown'].includes(item.error);
-        if (cancel || (item.state === 'failed' && !uncertain)) {
+        if (item.state === 'failed' && item.can_retry === false) status.append(node('small', '此任务不可重试，请核对最新任务和设备状态。'));
+        if (cancel || (item.state === 'failed' && item.can_retry !== false && !uncertain)) {
           const text = cancel ? '取消' : '重试';
           controls.append(button(text, () => {
-            if (confirm(`确认${text}「${name}」在 ${target} 上的任务？`)) load({ op: cancel ? 'cancel' : 'retry', kind: item.kind, id, ...(!cancel && { request_id: requestID() }) });
+            if (rows.inert) return;
+            const detail = takeover ? [name, item.runner_name && binding].filter(Boolean).join(' · ') : '';
+            if (confirm(`确认${text}「${label}」在 ${target} 上的任务？${detail ? '\n' + detail : ''}`)) {
+              load({ op: cancel ? 'cancel' : 'retry', kind: item.kind, id, ...(!cancel && { request_id: requestID() }) });
+            }
           }));
         }
       }
@@ -416,12 +468,22 @@ async function records({ root, kind, id, api, signal, renderTime }) {
     error.hidden = true;
     try {
       if (command) {
-        await api.control(command);
-        api.toast(command.op === 'cancel' ? '已提交取消请求' : '已提交重试请求');
+        try {
+          await api.control(command);
+          api.toast(command.op === 'cancel' ? '已提交取消请求' : '已提交重试请求');
+        } catch (err) {
+          if (!['task_conflict', 'ci_takeover_pending'].includes(err.code)) throw err;
+          error.textContent = err.code === 'task_conflict' ? '任务状态已变化，已重新读取任务列表。' : api.message(err);
+          error.hidden = false;
+        }
       }
       items = list(await api.control({ op: kind })).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
-      if (!tasks) for (const entry of items) {
-        if (entry.state === 'complete') entry.state = entry.error ? 'failed' : 'succeeded';
+      if (!tasks) {
+        for (const entry of items) {
+          if (entry.state === 'complete') entry.state = entry.error ? 'failed' : 'succeeded';
+        }
+        try { await enrichAudit(items, api); }
+        catch (err) { if (signal.aborted || err.status === 401) throw err; } // Audit remains readable without task history.
       }
       draw();
       if (tasks && items.some(item => ['queued', 'running'].includes(item.state))) timer = setTimeout(() => load(), 5000);

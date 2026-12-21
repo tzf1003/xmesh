@@ -145,6 +145,11 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 		cmd.ID = newTraceID()
 	}
 	input := cmd.Parse()
+	// Repository-based unbind is a legacy Agent operation. The fleet's
+	// ID-based removal uses ci.remove on the wire, including older v2 Agents.
+	if _, byID := input.(saaswire.CIRequest); byID && cmd.Action == "ci.unbind" {
+		cmd.Action = "ci.remove"
+	}
 	if input == nil || internalAction(cmd) {
 		reject(w, 400, "invalid_request")
 		return
@@ -183,16 +188,24 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("usage write failed")
 		}
 	}
+	// Record the release before publishing a successful removal receipt.
+	// Keep the original binding for task history and stale retry checks.
+	if t.control != nil && cmd.Action == "ci.remove" && reply.Error == "" {
+		if ci, ok := input.(saaswire.CIRequest); ok {
+			if _, err := t.control.db.Exec(`UPDATE jobs SET released=1,payload=NULL,
+				state=CASE WHEN state='unknown' THEN 'cancelled' ELSE state END
+				WHERE tenant=? AND device=? AND generation=? AND binding=?
+				AND (state='succeeded' OR (action='ci.takeover' AND state IN ('failed','unknown')))`,
+				t.id, id, key.generation, ci.ID); err != nil {
+				reply.Error = "audit_unavailable"
+			}
+		}
+	}
 	// Billing can block on storage. Check the grant again before returning
 	// or publishing a reply from the device.
 	outcome := t.finishCommand(key, tracked, ch, reply)
 	if t.control != nil && cmd.Action != "status" {
 		t.control.audit(t.id, cmd.ID, cmd.Action, id, outcome.State, outcome.Error)
-		if cmd.Action == "ci.remove" && outcome.State == "complete" && outcome.Error == "" {
-			if ci, ok := input.(saaswire.CIRequest); ok {
-				_, _ = t.control.db.Exec("UPDATE jobs SET binding=NULL WHERE tenant=? AND device=? AND generation=? AND binding=? AND state='succeeded'", t.id, id, key.generation, ci.ID)
-			}
-		}
 	}
 	if outcome.State == "unknown" {
 		// The console uses the transport error to initiate a result lookup.

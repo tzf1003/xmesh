@@ -50,25 +50,27 @@ type CIRequest struct {
 
 // CIBinding contains only public metadata. Source.Secret must always be empty.
 type CIBinding struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	SourceID    string   `json:"source_id,omitempty"`
-	Revision    uint64   `json:"revision"`
-	Provider    string   `json:"provider"`
-	BaseURL     string   `json:"base_url"`
-	Repo        string   `json:"repo,omitempty"`
-	Scope       string   `json:"scope"`
-	Target      string   `json:"target"`
-	Mode        string   `json:"mode"`
-	Status      string   `json:"status"`
-	Managed     bool     `json:"managed"`
-	Adopted     bool     `json:"adopted,omitempty"`
-	Labels      []string `json:"labels,omitempty"`
-	Concurrency int      `json:"concurrency"`
-	Autostart   bool     `json:"autostart"`
-	KeepAwake   bool     `json:"keep_awake"`
-	Account     string   `json:"account,omitempty"`
-	Source      CISource `json:"source"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	SourceID string `json:"source_id,omitempty"`
+	Revision uint64 `json:"revision"`
+	Provider string `json:"provider"`
+	BaseURL  string `json:"base_url"`
+	Repo     string `json:"repo,omitempty"`
+	Scope    string `json:"scope"`
+	Target   string `json:"target"`
+	Mode     string `json:"mode"`
+	Status   string `json:"status"`
+	Managed  bool   `json:"managed"`
+	Adopted  bool   `json:"adopted,omitempty"`
+	// Inventory hint only. The device must repeat local and provider checks under its lease.
+	TakeoverState string   `json:"takeover_state,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
+	Concurrency   int      `json:"concurrency"`
+	Autostart     bool     `json:"autostart"`
+	KeepAwake     bool     `json:"keep_awake"`
+	Account       string   `json:"account,omitempty"`
+	Source        CISource `json:"source"`
 }
 
 type CIJob struct {
