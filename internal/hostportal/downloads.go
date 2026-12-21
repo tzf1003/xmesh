@@ -56,8 +56,9 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 	}
 	defer f.Close()
 	var manifest struct {
-		Version string            `json:"version"`
-		SHA256  map[string]string `json:"sha256"`
+		Version    string            `json:"version"`
+		SHA256     map[string]string `json:"sha256"`
+		Installers map[string]string `json:"installers,omitempty"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !version.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
@@ -70,6 +71,15 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 			d.Close()
 		}
 	}()
+	assets := make(map[string]string)
+	if manifest.Installers != nil {
+		if prefix != "/saas/" || len(manifest.Installers) != 2 || manifest.Installers["install-saas.sh"] == "" || manifest.Installers["install-saas.ps1"] == "" {
+			return nil, errors.New("invalid SaaS installer manifest")
+		}
+		for name, sum := range manifest.Installers {
+			assets[name] = sum
+		}
+	}
 	for target, sum := range manifest.SHA256 {
 		name := stem + target
 		switch target {
@@ -84,10 +94,13 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 		default:
 			return nil, errors.New("unknown client platform")
 		}
+		assets[name] = sum
+	}
+	for name, sum := range assets {
 		path := filepath.Join(manifest.Version, name)
 		info, err := root.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return nil, fmt.Errorf("missing client release %s", target)
+			return nil, fmt.Errorf("missing client release %s", name)
 		}
 		file, err := root.Open(path)
 		if err != nil {
@@ -96,7 +109,7 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 		d.files[prefix+filepath.ToSlash(path)] = download{file, info, sum}
 		h := sha256.New()
 		if n, err := io.Copy(h, file); err != nil || n != info.Size() || hex.EncodeToString(h.Sum(nil)) != sum {
-			return nil, fmt.Errorf("client checksum mismatch for %s", target)
+			return nil, fmt.Errorf("client checksum mismatch for %s", name)
 		}
 	}
 	success = true

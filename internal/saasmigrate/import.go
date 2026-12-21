@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,10 @@ var (
 // node. Serialize startup, pairing and import with an instance lock outside
 // destination. After success take LockSource before starting the new node.
 func Import(ctx context.Context, source, destination, origin string) (Result, error) {
+	return importNode(ctx, source, destination, origin, nil)
+}
+
+func importNode(ctx context.Context, source, destination, origin string, expected map[string]string) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -84,6 +89,9 @@ func Import(ctx context.Context, source, destination, origin string) (Result, er
 	workspace, err := input.workspace(g.root, destination, base)
 	if err != nil {
 		return Result{}, err
+	}
+	if expected != nil && !maps.Equal(expected, input.digests()) {
+		return Result{}, errChanged
 	}
 	result := Result{Bound: input[bindingFile] != nil, Source: source, Workspace: workspace}
 	parent := filepath.Dir(destination)

@@ -33,6 +33,15 @@ function portable(origin, target, version, sha, extra, saas) {
   return `(set -e; d=$(mktemp -d); trap 'rm -f "$d/${program}"; rmdir "$d"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 300 '${url}' -o "$d/${program}"; (cd "$d" && echo '${sha}  ${program}' | ${hash} -c -); chmod 700 "$d/${program}"; "$d/${program}" connect --server '${origin}'${extra})`;
 }
 
+// The verified release mirror exposes installers only when both understand
+// the switch option. Each installer verifies the signed client before use.
+function installAndSwitch(origin, version, installers, windows, relay, readOnly) {
+  const file = windows ? 'install-saas.ps1' : 'install-saas.sh';
+  const url = `${origin}/saas/${version}/${file}`, sha = installers[file];
+  if (windows) return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("xmesh-"+[Guid]::NewGuid()+".ps1"); try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 '${url}' -OutFile $p; if ((Get-FileHash -Algorithm SHA256 $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p -Server '${origin}' -Version '${version}' -SwitchNode${relay ? ' -Relay' : ''}${readOnly ? ' -ReadOnly' : ''} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
+  return `(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 120 '${url}' -o "$f"; test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '${sha}'; bash "$f" --server '${origin}' --version '${version}' --switch${relay ? ' --relay' : ''}${readOnly ? ' --readonly' : ''})`;
+}
+
 export const saasVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-saas\.(?:0|[1-9]\d*)$/;
 const classicVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
@@ -57,8 +66,22 @@ export function setupLaunch({ approve, refresh }) {
   const isSaaS = () => target.value === 'saas' || target.value.startsWith('saas-');
   // Only the installed client has a durable executable path for a login service.
   const background = () => target.value === 'saas' && $('launch-background').checked;
+  let distribution, migrationShortcut;
+  const switching = () => isSaaS() && $('switch-node').checked;
+  const windows = () => target.value.startsWith('saas-windows-');
+  const rollback = () => {
+    const program = target.value === 'saas' ? 'xmesh-saas' : windows()
+      ? String.raw`& (Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe')` : '"$HOME/.local/bin/xmesh-saas"';
+    return `${program} rollback --server '${origin}'`;
+  };
   const selected = () => {
     const route = $('saas-route').value === 'relay' ? 'relay' : 'private-direct';
+    if (switching()) {
+      const readOnly = $('launch-readonly').checked;
+      if (target.value === 'saas') return `xmesh-saas switch --server '${origin}' --route ${route}${readOnly ? ' --readonly' : ''}`;
+      if (!distribution?.installers) return;
+      return installAndSwitch(origin, distribution.version, distribution.installers, windows(), route === 'relay', readOnly);
+    }
     const extra = isSaaS()
       ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${$('launch-readonly').checked ? ' --readonly' : ''}${background() ? ' --background' : ''}`
       : ($('forget').checked ? ' --forget' : '');
@@ -66,13 +89,27 @@ export function setupLaunch({ approve, refresh }) {
   };
   function render() {
     const saas = isSaaS(), local = target.value === 'connector';
+    const downloadable = target.value.startsWith('saas-');
+    const canInstall = downloadable && !!distribution?.installers;
+    $('switch-option').hidden = target.value !== 'saas' && !canInstall;
+    if (switching() && $('switch-option').hidden) $('migrate').checked = true;
+    const automatic = switching();
+    $('copy-rollback').hidden = !automatic;
+    $('saas-portable').label = automatic ? '安装并切换 · 校验安装程序和签名' : 'SaaS 免安装 · 下载并校验 SHA-256';
+    for (const option of $('saas-portable').children) {
+      const label = binaries.get(option.value.slice(5)).replace(' PowerShell', '');
+      option.textContent = (automatic ? '安装并切换 · ' : 'SaaS 免安装 · ') + label;
+    }
     $('pairing').hidden = local;
     $('saas-mode').hidden = !saas;
     $('launch-options').hidden = !saas;
-    $('launch-background-option').hidden = target.value !== 'saas';
+    $('launch-background-option').hidden = target.value !== 'saas' || automatic;
     $('route-option').hidden = !saas && !local;
-    $('saas-download').hidden = !target.value.startsWith('saas-');
-    $('migration-refresh').hidden = !saas || !$('migrate').checked;
+    $('saas-download').hidden = !downloadable;
+    if (downloadable) $('saas-download').textContent = automatic
+      ? `${distribution.version} · 核对安装脚本的 SHA-256，验签后安装到当前用户目录。`
+      : `${distribution.version} · 从当前平台下载并校验 SHA-256，退出后清理临时程序。`;
+    $('migration-refresh').hidden = !saas || !($('migrate').checked || automatic);
     $('forget-option').hidden = saas || local || target.value === 'mac' || !$('connect-full').hidden;
     const command = selected();
     copy.disabled = !command;
@@ -83,8 +120,13 @@ export function setupLaunch({ approve, refresh }) {
       $('launch-hint').textContent = '在已安装 xmesh-saas 的设备上运行，按提示完成授权。进入设备管理的「连接器」查看本地 MCP 地址与实际路径。';
     } else if (saas) {
       const shell = target.value.startsWith('saas-windows-') ? '在 PowerShell 中运行。' : '';
+      if (automatic) {
+        const installed = downloadable ? '' : '请使用支持 switch 的 xmesh-saas。';
+        $('launch-hint').textContent = shell + installed + '适用于含 Agent 角色的经典版用户服务。先完成旧节点任务，在原机器的独立终端运行。确认后停用旧服务，启动 SaaS 并检查平台连接。失败时自动尝试恢复。原网关和入口会随旧服务停止。';
+        return;
+      }
       const mode = $('migrate').checked
-        ? '先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份，后续启动选择「一条命令接入」。'
+        ? '先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份，后续启动选择「接入设备」。'
         : '首次连接默认共享主目录下的 XMesh Share。';
       const access = $('launch-readonly').checked ? '工作区将锁定为只读。' : '请在本机核对读写权限。';
       $('launch-hint').textContent = shell + mode + access + (background()
@@ -104,10 +146,15 @@ export function setupLaunch({ approve, refresh }) {
       const path = saas ? '/saas/manifest.json' : '/client/manifest.json';
       const result = await fetch(path, { mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000) });
       if (!result.ok) throw new Error();
-      const { version, sha256 } = await result.json();
+      const { version, sha256, installers } = await result.json();
       if (typeof version !== 'string' || version.length > 80 || !(saas ? saasVersion : classicVersion).test(version)) throw new Error();
       const valid = key => typeof sha256?.[key] === 'string' && /^[a-f0-9]{64}$/.test(sha256[key]);
       const platform = saas && await currentPlatform();
+      if (saas) {
+        const verified = ['install-saas.sh', 'install-saas.ps1'].every(name =>
+          typeof installers?.[name] === 'string' && /^[a-f0-9]{64}$/.test(installers[name]));
+        distribution = { version, installers: verified ? installers : null };
+      }
       for (const [key, label] of binaries) {
         if (!valid(key)) continue;
         const value = saas ? `saas-${key}` : key;
@@ -117,9 +164,9 @@ export function setupLaunch({ approve, refresh }) {
       }
       group.hidden = !group.childElementCount;
       if (saas) {
-        $('saas-download').textContent = `${version} · 从当前平台下载并校验 SHA-256，退出后清理临时程序。`;
-        if (autoSelect && preferred && dialog.open) {
+        if (autoSelect && preferred && dialog.open && (!switching() || distribution.installers)) {
           target.value = preferred;
+          if (migrationShortcut && distribution.installers) $('switch-node').checked = true;
           render();
         }
         return;
@@ -135,12 +182,14 @@ export function setupLaunch({ approve, refresh }) {
     } finally { loading.delete(group); }
   }
   function open(mode) {
+    migrationShortcut = mode === 'migrate';
     autoSelect = mode !== 'connector';
     target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
     $('launch-readonly').checked = $('launch-background').checked = false;
     $('saas-route').value = 'private-direct';
-    $('saas-mode').querySelector(mode === 'migrate' ? '[value=migrate]' : '[value=connect]').checked = true;
+    const selectedMode = migrationShortcut ? (distribution?.installers ? 'switch' : 'migrate') : 'connect';
+    $('saas-mode').querySelector(`[value=${selectedMode}]`).checked = true;
     render();
     $('launch-done').hidden = true;
     $('launch-form').hidden = false;
@@ -158,10 +207,19 @@ export function setupLaunch({ approve, refresh }) {
   });
   target.addEventListener('change', () => { autoSelect = false; $('forget').checked = false; render(); });
   target.addEventListener('pointerdown', () => { autoSelect = false; });
-  $('saas-mode').addEventListener('change', render);
+  $('saas-mode').addEventListener('change', () => { autoSelect = false; render(); });
   $('launch-options').addEventListener('change', () => { autoSelect = false; render(); });
   $('saas-route').addEventListener('change', render);
   $('forget').addEventListener('change', render);
+  $('copy-rollback').addEventListener('click', async () => {
+    if (!switching()) return;
+    autoSelect = false;
+    const command = rollback();
+    try {
+      await navigator.clipboard.writeText(command);
+      if (switching() && command === rollback()) $('command-feedback').textContent = '已复制回退命令，请在原机器上运行。';
+    } catch { $('command-feedback').textContent = command; }
+  });
   copy.addEventListener('click', async () => {
     autoSelect = false;
     const command = selected();

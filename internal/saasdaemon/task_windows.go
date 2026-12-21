@@ -15,13 +15,18 @@ import (
 var schedulerSlot = make(chan struct{}, 1)
 
 func runWindowsTask(ctx context.Context, s service, op operation) (taskInfo, error) {
+	return runWithScheduler(ctx, s, func(f *windowsFolder) (taskInfo, error) { return s.applyTask(f, op) })
+}
+
+func runWithScheduler[T any](ctx context.Context, s service, action func(*windowsFolder) (T, error)) (T, error) {
+	var zero T
 	select {
 	case schedulerSlot <- struct{}{}:
 	case <-ctx.Done():
-		return taskInfo{}, ctx.Err()
+		return zero, ctx.Err()
 	}
 	type result struct {
-		t   taskInfo
+		t   T
 		err error
 	}
 	done := make(chan result, 1)
@@ -29,48 +34,49 @@ func runWindowsTask(ctx context.Context, s service, op operation) (taskInfo, err
 		defer func() { <-schedulerSlot }()
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		v, err := withScheduler(ctx, s, op)
+		v, err := withScheduler(ctx, s, action)
 		done <- result{v, err}
 	}()
 	select {
 	case v := <-done:
 		return v.t, v.err
 	case <-ctx.Done():
-		return taskInfo{}, ctx.Err()
+		return zero, ctx.Err()
 	}
 }
 
-func withScheduler(ctx context.Context, s service, op operation) (taskInfo, error) {
+func withScheduler[T any](ctx context.Context, s service, action func(*windowsFolder) (T, error)) (T, error) {
+	var zero T
 	if ctx.Err() != nil {
-		return taskInfo{}, ctx.Err()
+		return zero, ctx.Err()
 	}
 	err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED)
 	// go-ole also returns S_FALSE when this thread already uses the MTA.
 	if err != nil && !hasHRESULT(err, 1) {
-		return taskInfo{}, schedulerError("CoInitializeEx", err)
+		return zero, schedulerError("CoInitializeEx", err)
 	}
 	defer ole.CoUninitialize()
 	object, err := oleutil.CreateObject("Schedule.Service")
 	if err != nil {
-		return taskInfo{}, schedulerError("CreateObject", err)
+		return zero, schedulerError("CreateObject", err)
 	}
 	defer object.Release()
 	api, err := object.QueryInterface(ole.IID_IDispatch)
 	if err != nil {
-		return taskInfo{}, schedulerError("QueryInterface", err)
+		return zero, schedulerError("QueryInterface", err)
 	}
 	defer api.Release()
 	f := &windowsFolder{ctx: ctx, service: s}
 	defer f.clear()
 	if _, err = f.invoke(api, ole.DISPATCH_METHOD, "Connect"); err != nil {
-		return taskInfo{}, err
+		return zero, err
 	}
 	v, err := f.invoke(api, ole.DISPATCH_METHOD, "GetFolder", `\`)
 	if err != nil {
-		return taskInfo{}, err
+		return zero, err
 	}
 	f.folder = v.ToIDispatch()
-	return s.applyTask(f, op)
+	return action(f)
 }
 
 func schedulerError(step string, err error) error {
@@ -133,6 +139,10 @@ func (f *windowsFolder) invoke(d *ole.IDispatch, kind int16, name string, args .
 }
 
 func (f *windowsFolder) read() (taskInfo, error) {
+	return f.readWith(f.taskPath)
+}
+
+func (f *windowsFolder) readWith(parse func(string) (string, error)) (taskInfo, error) {
 	f.registered = nil
 	obj, err := f.invoke(f.folder, ole.DISPATCH_METHOD, "GetTask", f.name)
 	if err != nil {
@@ -146,7 +156,7 @@ func (f *windowsFolder) read() (taskInfo, error) {
 	if err != nil {
 		return taskInfo{}, err
 	}
-	path, err := f.taskPath(doc.ToString())
+	path, err := parse(doc.ToString())
 	if err != nil {
 		return taskInfo{}, err
 	}

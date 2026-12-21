@@ -31,9 +31,11 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.8"
+var version = "v0.1.0-saas.9"
 
 const usage = `XMesh SaaS · Agent
+  xmesh-saas switch [--server https://xs2api.com] [--source 原状态目录] [--readonly] [--route private-direct|relay] [--dry-run]
+  xmesh-saas rollback [--server https://xs2api.com] [--dry-run]
   xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--background]
   xmesh-saas connect --server https://平台域名 --migrate [--source 原状态目录]
   xmesh-saas connector enable [--server https://xs2api.com] [--workspace 目录] [--migrate]
@@ -50,27 +52,35 @@ const usage = `XMesh SaaS · Agent
 --readonly                            锁定工作区为只读
 --background                          在当前用户登录时启动 Agent，保留现有 MCP 授权选择
 --bind-stdin                          从标准输入读取平台绑定链接，随后确认
+switch                                切换含 Agent 角色的经典版用户服务，失败时尝试恢复旧服务
+rollback                              停止本次切换的 SaaS 服务，恢复旧服务和登录启动设置
+--dry-run                             预览切换或回退，保留当前服务状态
 --migrate                             从已停止的旧版导入，保留原安装与备份
 前台模式按 Ctrl+C 停止。disconnect 清除本机平台授权，平台设备登记由账号在控制台撤销。`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && (ctx.Err() == nil || len(os.Args) > 1 && (os.Args[1] == "switch" || os.Args[1] == "rollback")) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 type options struct {
+	approved                        *switchApproval
 	command                         string
 	server, workspace, source, stun string
 	migrate, readOnly, stdin        bool
-	background                      bool
+	background, dryRun              bool
 	route                           hostwire.Route
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	return runCLI(ctx, args, in, out, systemSwitch())
+}
+
+func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops switchOps) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintln(out, usage)
 		return nil
@@ -94,7 +104,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return nil
 	case "update":
 		return updateCommand(ctx, args[1:])
-	case "connect", "approve", "disconnect", "enable", "status", "disable", "stdio", "run", "diagnose", "reauthorize":
+	case "switch", "rollback", "connect", "approve", "disconnect", "enable", "status", "disable", "stdio", "run", "diagnose", "reauthorize":
 	default:
 		return errors.New("请运行 xmesh-saas --help 查看用法")
 	}
@@ -102,6 +112,15 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.server, "server", "https://xs2api.com", "")
+	if o.command == "switch" || o.command == "rollback" {
+		flags.BoolVar(&o.dryRun, "dry-run", false, "")
+	}
+	if o.command == "switch" {
+		o.background = true
+		flags.StringVar(&o.source, "source", "", "")
+		flags.BoolVar(&o.readOnly, "readonly", false, "")
+		flags.StringVar(&o.route.Kind, "route", "private-direct", "")
+	}
 	if args[0] == "connect" {
 		flags.BoolVar(&o.background, "background", false, "")
 	}
@@ -125,10 +144,10 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return nil
 	}
 	o.server = strings.TrimSuffix(strings.ToLower(o.server), "/")
-	if err != nil || flags.NArg() != 0 || !hostwire.ValidOrigin(o.server) || o.source != "" && !o.migrate {
+	if err != nil || flags.NArg() != 0 || !hostwire.ValidOrigin(o.server) || o.source != "" && !o.migrate && o.command != "switch" {
 		return errors.New("请检查 HTTPS 平台地址和选项，详见 xmesh-saas --help")
 	}
-	if args[0] == "connect" || args[0] == "enable" {
+	if args[0] == "connect" || args[0] == "enable" || o.command == "switch" {
 		switch o.route.Kind {
 		case "auto", "private-direct", "relay":
 		default:
@@ -139,7 +158,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return errors.New("请指定工作区绝对路径或 --unlock-readonly")
 	}
 	root, err := os.UserConfigDir()
-	if err != nil || !filepath.IsAbs(root) || os.MkdirAll(root, 0700) != nil {
+	if err != nil || !filepath.IsAbs(root) || !o.dryRun && os.MkdirAll(root, 0700) != nil {
 		return errors.New("无法打开用户配置目录")
 	}
 	root, err = filepath.EvalSymlinks(root)
@@ -147,12 +166,37 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return err
 	}
 	base := filepath.Join(root, "xmesh-saas")
-	if err := ensurePrivate(base); err != nil {
-		return err
+	if !o.dryRun {
+		if err := ensurePrivate(base); err != nil {
+			return err
+		}
+	} else if st, err := os.Lstat(base); !os.IsNotExist(err) && (err != nil || !st.IsDir() || privdir.Verify(base) != nil) {
+		return errors.New("需要私有状态目录")
 	}
 	hash := sha256.Sum256([]byte(o.server))
 	state := filepath.Join(base, fmt.Sprintf("%x", hash[:16]))
 	reader := bufio.NewReaderSize(in, 4096)
+	// Serialize changes to the login service across the handoff. Its own
+	// connector run must be able to start while switch waits for readiness.
+	var change *os.File
+	switch o.command {
+	case "switch", "rollback", "connect", "enable", "disconnect", "approve":
+		if o.dryRun {
+			break
+		}
+		change, err = acquireSwitchLock(ctx, state+".switch.lock", 300*time.Millisecond)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if change != nil {
+				change.Close()
+			}
+		}()
+	}
+	if o.command == "switch" || o.command == "rollback" {
+		return o.cutover(ctx, root, state, reader, out, ops)
+	}
 	var removing consent
 	lockWait := 250 * time.Millisecond
 	switch o.command {
@@ -268,6 +312,14 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			fmt.Fprintln(out, "已保存本机授权。下次启动请使用新工作区，并检查启动项中的只读选项。")
 		}
 		return err
+	}
+	if o.command == "connect" && !o.background {
+		// A foreground Agent keeps the instance lock. Leave hot connector
+		// operations available for the rest of its lifetime.
+		if err := change.Close(); err != nil {
+			return err
+		}
+		change = nil
 	}
 	err = o.connect(ctx, root, state, reader, out)
 	relaunch := errors.Is(err, saasagent.ErrRelaunch)
@@ -437,7 +489,9 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 		return errors.New("连接器授权已失效")
 	}
 	if b.DeviceID == "" {
-		if o.stdin {
+		if o.approved != nil {
+			link = o.approved.link
+		} else if o.stdin {
 			line, e := in.ReadSlice('\n')
 			if e != nil {
 				return errors.New("请从标准输入提供一行完整的绑定链接")
@@ -466,14 +520,15 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 		o.readOnly = true
 	}
 	next := consent{Server: o.server, Workspace: work, ReadOnly: o.readOnly, Pin: pin, Tenant: b.TenantID, Device: b.DeviceID}
+	if o.approved != nil && next != o.approved.grant {
+		return errors.New("本机绑定或工作区授权已变化，请重新确认")
+	}
 	if next != prev || b.DeviceID == "" {
-		mode := "读写"
-		if o.readOnly {
-			mode = "只读"
-		}
-		fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、配置 CI 来源并允许已授权工作流以选定执行账户运行。本机模式可使用当前用户权限。OAuth 授权的客户端可在工作区内%s文件和查看系统信息。\n", pin, mode)
-		if !confirm(ctx, in, out, "确认此平台及工作区授权？") {
-			return errors.New("已取消连接")
+		if o.approved == nil {
+			describeGrant(out, next)
+			if !confirm(ctx, in, out, "确认此平台及工作区授权？") {
+				return errors.New("已取消连接")
+			}
 		}
 		if b.DeviceID == "" {
 			wait, stop := context.WithTimeout(ctx, 48*time.Second)
@@ -507,6 +562,14 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 		return nil
 	}
 	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Route: o.route, Output: out})
+}
+
+func describeGrant(out io.Writer, grant consent) {
+	mode := "读写"
+	if grant.ReadOnly {
+		mode = "只读"
+	}
+	fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、配置 CI 来源并允许已授权工作流以选定执行账户运行。本机模式可使用当前用户权限。OAuth 授权的客户端可在工作区内%s文件和查看系统信息。\n", grant.Pin, mode)
 }
 
 func confirm(ctx context.Context, in *bufio.Reader, out io.Writer, text string) bool {

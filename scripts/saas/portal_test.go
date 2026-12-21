@@ -34,11 +34,17 @@ func TestPortalExport(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	var index struct {
-		Version string            `json:"version"`
-		SHA256  map[string]string `json:"sha256"`
+		Version    string            `json:"version"`
+		SHA256     map[string]string `json:"sha256"`
+		Installers map[string]string `json:"installers"`
 	}
 	if err := json.Unmarshal(get("/saas/manifest.json"), &index); err != nil || len(index.SHA256) == 0 {
 		t.Fatal("invalid portal manifest", err)
+	}
+	for name, sum := range index.Installers {
+		if fmt.Sprintf("%x", sha256.Sum256(get("/saas/"+index.Version+"/"+name))) != sum {
+			t.Fatalf("installer digest mismatch: %s", name)
+		}
 	}
 	for target, sum := range index.SHA256 {
 		path := "/saas/" + index.Version + "/xmesh-saas-" + target

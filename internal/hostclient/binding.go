@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -88,6 +89,16 @@ func (r record) valid() bool {
 	return err == nil && len(fp) == 32 && r.FP == strings.ToLower(r.FP) && r.Generation != "" &&
 		strings.HasPrefix(r.DeviceID, "dev-") && idErr == nil && len(id) == 32 && r.DeviceID != r.Peer.DeviceID &&
 		hostwire.ValidTenant(r.TenantID) && hostwire.ValidOrigin(r.Server) && r.Peer.Validate() == nil
+}
+
+// PreviewBinding validates a local snapshot for display before switching
+// services. Resume must still verify it against the actual device identity.
+func PreviewBinding(data []byte) (hostwire.Binding, error) {
+	var r record
+	if jsonv2.Unmarshal(data, &r, jsonv2.RejectUnknownMembers(true)) != nil || !r.Enabled || !r.valid() {
+		return hostwire.Binding{}, errResume
+	}
+	return r.Binding, nil
 }
 
 func readRecord(dir, name string) (record, error) {

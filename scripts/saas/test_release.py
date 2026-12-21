@@ -164,6 +164,41 @@ class NativeInstall(unittest.TestCase):
                 self.assertIn(' --background', sh)
                 self.assertIn(' -Background', ps)
                 run(*install, '-Background' if os.name == 'nt' else '--background', env=env, success=False)
+                switch = [*tool, 'commands', *flags, '--input', dist, '--switch', '--server', 'https://mesh.example.com']
+                sh, ps = run(*switch).splitlines()
+                self.assertIn(' --switch', sh)
+                self.assertIn(' -SwitchNode', ps)
+                for invalid in ('--background', '--migrate'):
+                    run(*switch, invalid, success=False)
+                run(*install, '-SwitchNode' if WINDOWS else '--switch', env=env, success=False)
+                # A switch preflight must protect existing profiles before
+                # publishing a new client, including on a clean install path.
+                origin = 'https://mesh.example.com'
+                config = (Path(env['APPDATA']) if WINDOWS else
+                          home / 'Library/Application Support' if sys.platform == 'darwin' else
+                          Path(env['XDG_CONFIG_HOME']))
+                run(cli, 'rollback', '--server', 'https://other.example.com', env=env, success=False)
+                state = config / 'xmesh-saas' / hashlib.sha256(origin.encode()).hexdigest()[:32]
+                state.mkdir(mode=0o700)
+                receipt = state / 'consent.json'
+                receipt.write_bytes(b'{}')
+                options = (['-Server', origin, '-SwitchNode', '-Relay', '-ReadOnly'] if WINDOWS else
+                           ['--server', origin, '--switch', '--relay', '--readonly'])
+                result = run(*install[:-1], *options, env=env, success=False)
+                self.assertNotIn(str(cli), result)
+                self.assertFalse(state.with_suffix('.switch.lock').exists())
+                self.assertFalse(state.with_suffix('.lock').exists())
+                self.assertFalse(state.with_suffix('.switch.json').exists())
+                self.assertEqual(receipt.read_bytes(), b'{}')
+                self.assertEqual(classic.read_bytes(), b'classic')
+                portal = root / 'switch-portal'
+                run(*tool, 'export-portal', *flags, '--input', dist, '--out', portal)
+                index = json.loads((portal / 'manifest.json').read_bytes())
+                for name in release.INSTALLERS:
+                    self.assertEqual(index['installers'][name], release.record(dist / name)['sha256'])
+                    self.assertEqual((portal / v / name).read_bytes(), (dist / name).read_bytes())
+                run('go', 'test', '-count=1', './scripts/saas',
+                    env=dict(os.environ, XMESH_SAAS_PORTAL_TEST_DIR=str(portal)))
 
 
 if __name__ == '__main__':

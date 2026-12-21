@@ -337,8 +337,9 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 #saas-mode label:has(:checked) { background: #fff; color: var(--teal); box-shadow: 0 1px 4px #17324d18; }
 #migration-refresh { font-size: 13px; margin-top: 5px; }
 .command-box { background: #10263b; padding: 15px; border-radius: 10px; margin: 10px 0; }
-.command-box code { user-select: all; display: block; max-height: 120px; overflow: auto; color: #e0f7f3; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+.command-box code { user-select: all; display: block; max-height: 6lh; overflow: auto; color: #e0f7f3; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
 .command-box button { display: flex; margin: 10px 0 0 auto; color: #e1fffa; background: #24445b; border-color: #456476; padding: 0 10px; min-height: 32px; font-size: 13px; }
+#copy-rollback { float: left; margin-left: 0; }
 .command-box button:enabled:hover { color: white; background: #31566e; }
 #saas-download { color: var(--teal); font-weight: 550; margin-bottom: 5px; }
 #connect:has(#pairing[hidden]) :is(#download-hint, .step), #connect:has(#saas-download:not([hidden])) #download-hint { display: none; }

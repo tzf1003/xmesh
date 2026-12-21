@@ -381,8 +381,9 @@
         <optgroup label="xmesh 免安装 · 下载并校验命令行版" id="portable" hidden></optgroup>
       </select>
       <div id="saas-mode" role="group" aria-label="SaaS 客户端接入方式">
-        <label><input type="radio" name="launch-mode" value="connect" checked>一条命令接入</label>
-        <label><input type="radio" name="launch-mode" value="migrate" id="migrate">快速迁移</label>
+        <label><input type="radio" name="launch-mode" value="connect" checked>接入设备</label>
+        <label id="switch-option"><input type="radio" name="launch-mode" value="switch" id="switch-node">自动切换</label>
+        <label><input type="radio" name="launch-mode" value="migrate" id="migrate">手动迁移</label>
       </div>
       <div id="launch-options" hidden>
         <label><input type="checkbox" id="launch-readonly">锁定工作区为只读</label>
@@ -397,6 +398,7 @@
       <label id="forget-option" hidden><input type="checkbox" id="forget">已撤销的设备重新配对（本机确认后清除旧绑定）</label>
       <div class="command-box">
         <code id="launch-command" dir="ltr" tabindex="0"></code>
+        <button id="copy-rollback" hidden>复制回退命令</button>
         <button id="copy-command"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制命令</button>
       </div>
       <p class="tip" id="command-feedback" role="status"></p>

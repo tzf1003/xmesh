@@ -5,7 +5,10 @@ param(
     [string]$Version = '@@VERSION@@',
     [string]$Server,
     [string]$Offline,
+    [string]$Source,
     [switch]$Migrate,
+    [switch]$SwitchNode,
+    [switch]$Relay,
     [switch]$ReadOnly,
     [switch]$Background,
     [switch]$NoLaunch
@@ -16,6 +19,8 @@ $publisher = '@@PUBLISHER@@'
 $root = '@@ROOT@@'
 if ($Version -cne '@@VERSION@@' -or $publisher -cnotmatch '^[A-Za-z0-9+/]{68}$') { throw 'Use the pinned installer for this release.' }
 if (!$NoLaunch -and $Server -cnotmatch '^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[1-9][0-9]{0,4})?/?$') { throw 'Supply an HTTPS origin using -Server.' }
+if ($SwitchNode -and ($Migrate -or $Background -or $NoLaunch)) { throw '-SwitchNode manages login startup and requires -Server.' }
+if ($Source -and !$SwitchNode -and !$Migrate) { throw '-Source requires -SwitchNode or -Migrate.' }
 if ($NoLaunch -and ($Migrate -or $Background)) { throw '-Migrate and -Background require launching connect.' }
 if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows.' }
 $native = $env:PROCESSOR_ARCHITEW6432
@@ -63,16 +68,25 @@ try {
     $exe = Get-Asset $name 536870912
     if ((Get-XMeshAssetDigest $exe) -ne $pin) { throw 'Client SHA-256 mismatch.' }
     $expected = Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe'
+    $params = @('connect', '--server', $Server)
+    if ($SwitchNode) { $params = @('switch', '--server', $Server) }
+    if ($Relay) { $params += @('--route', 'relay') }
+    if ($Migrate) { $params += '--migrate' }
+    if ($Source) { $params += @('--source', $Source) }
+    if ($ReadOnly) { $params += '--readonly' }
+    if ($Background) { $params += '--background' }
+    if ($SwitchNode) {
+        & $exe update --check --offline $work --version $Version | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Check the release signature and version.' }
+        & $exe @params --dry-run | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Check the existing installation and selected node above.' }
+    }
     & $exe update --install --offline $work --version $Version | Out-Null
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $expected -PathType Leaf) -or
         (Get-XMeshAssetDigest $expected) -ne $pin) { throw 'Check the installed client path and version.' }
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }
 Write-Output "xmesh-saas $Version  $expected"
 if (!$NoLaunch) {
-    $params = @('connect', '--server', $Server)
-    if ($Migrate) { $params += '--migrate' }
-    if ($ReadOnly) { $params += '--readonly' }
-    if ($Background) { $params += '--background' }
     & $expected @params
     if ($LASTEXITCODE -ne 0) { throw 'Check the connection details above.' }
 }

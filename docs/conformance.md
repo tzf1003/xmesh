@@ -207,3 +207,4 @@ python3 docs/contracts/schemas/check_examples.py
 | CON-SAAS-01 | 离线模型下发、租户隔离、请求去重、密钥轮换和加密信封 |
 | CON-SAAS-02 | 连接中断后回读实际配置，避免重复执行 |
 | CON-SAAS-03 | 运行器绑定回读、来源引用保护和解绑 |
+| CON-SAAS-04 | `TestSwitchToManagedAgentAndBack` 验证配对或沿用登记、管理回读、原节点锁、回退和再次切换。`TestSwitchPreviewConsentAndRecovery`、`TestSwitchCancellationAndInterruptedRollback` 与 `TestClassic*` 覆盖取消、失败恢复、服务归属和启动设置 |

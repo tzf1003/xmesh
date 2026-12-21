@@ -843,6 +843,61 @@ test('SaaS download defaults follow the current desktop platform and respect mis
   await expect(page.locator('#client-target')).toHaveValue('saas');
 });
 
+test('classic switch uses a verified persistent install and offers the matching rollback', async t => {
+  const version = 'v0.1.0-saas.9';
+  const installers = { 'install-saas.sh': 'c'.repeat(64), 'install-saas.ps1': 'e'.repeat(64) };
+  const { page } = await fixture(t, { saas: { json: { ...release, version, installers } } });
+  await page.goto(origin);
+  await page.click('#launch');
+  await page.selectOption('#client-target', 'saas-darwin-arm64');
+  await page.check('#switch-node');
+  await page.check('#launch-readonly');
+  await page.selectOption('#saas-route', 'relay');
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await capture(page, 'switch-desktop');
+  for (const key of saasTargets) {
+    await page.selectOption('#client-target', `saas-${key}`);
+    assert.ok(await page.isHidden('#launch-background-option'));
+    const windows = key.startsWith('windows');
+    const script = windows ? 'install-saas.ps1' : 'install-saas.sh';
+    await page.click('#copy-command');
+    const cmd = await page.evaluate(() => window.copied);
+    assert.equal(cmd, await page.locator('#launch-command').textContent());
+    assert.ok(cmd.includes(`'${origin}/saas/${version}/${script}'`));
+    assert.ok(cmd.includes(installers[script]) && cmd.indexOf(installers[script]) < cmd.indexOf(windows ? ' -SwitchNode' : ' --switch'));
+    assert.ok(cmd.includes(windows ? ' -SwitchNode -Relay -ReadOnly' : ' --switch --relay --readonly'));
+    assert.ok(!/[\r\n]|--forget|--migrate|xmb1_|token=|device_code/.test(cmd));
+    await page.click('#copy-rollback');
+    const undo = await page.evaluate(() => window.copied);
+    assert.ok(undo.includes(windows ? 'LOCALAPPDATA' : '$HOME/.local/bin/xmesh-saas'));
+    assert.ok(undo.endsWith(`rollback --server '${origin}'`));
+  }
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture(page, 'switch-mobile');
+  await page.selectOption('#client-target', 'saas');
+  assert.equal(await page.locator('#launch-command').textContent(), `xmesh-saas switch --server '${origin}' --route relay --readonly`);
+  await page.click('#copy-rollback');
+  assert.equal(await page.evaluate(() => window.copied), `xmesh-saas rollback --server '${origin}'`);
+  await page.check('#migrate');
+  assert.ok(await page.isHidden('#copy-rollback'));
+});
+
+test('older portal releases keep manual migration available when switch installers are absent or invalid', async t => {
+  const { page } = await fixture(t, { saas: { json: { ...release, installers: {
+    'install-saas.sh': "invalid'", 'install-saas.ps1': 'e'.repeat(64),
+  } } } });
+  await page.goto(origin);
+  await page.click('#launch');
+  await page.selectOption('#client-target', 'saas');
+  await page.check('#switch-node');
+  await page.selectOption('#client-target', 'saas-linux-amd64');
+  assert.ok(await page.isHidden('#switch-option'));
+  assert.ok(await page.isHidden('#copy-rollback'));
+  assert.ok(await page.isChecked('#migrate'));
+  assert.match(await page.locator('#launch-command').textContent(), / --migrate[)]$/);
+});
+
 test('SaaS portable commands select a compatible platform and verify the matching file before connect or migration', async t => {
   const { page } = await fixture(t, { saas: { json: release } });
   await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', { value: {

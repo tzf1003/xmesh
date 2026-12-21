@@ -51,14 +51,19 @@ func writeNew(dir, name string, data []byte) error {
 	return nil
 }
 
+func (f files) digests() map[string]string {
+	values := make(map[string]string)
+	for name, data := range f {
+		values[name] = digest(data)
+	}
+	return values
+}
+
 // Only the identity and binding have byte-for-byte copies. The manifest
 // preserves the selected workspace and hashes of the original configuration
 // so the operator can check the original without duplicating other secrets.
 func (f files) backup(stage string, result Result, origin string) error {
-	m := manifest{Result: result, Version: 1, Origin: origin, Inputs: make(map[string]string)}
-	for name, data := range f {
-		m.Inputs[name] = digest(data)
-	}
+	m := manifest{Result: result, Version: 1, Origin: origin, Inputs: f.digests()}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return errWrite

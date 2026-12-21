@@ -2,6 +2,8 @@ package saasdaemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -297,6 +299,7 @@ type taskAction struct {
 	XMLName xml.Name
 	Command string `xml:"Command"`
 	Args    string `xml:"Arguments"`
+	WorkDir string `xml:"WorkingDirectory,omitempty"`
 }
 
 func (s service) taskXML() (string, error) {
@@ -311,7 +314,7 @@ func (s service) taskXMLEnabled(enabled bool) (string, error) {
 	d.Settings.StartAvailable, d.Settings.Enabled = true, enabled
 	d.Settings.Interval, d.Settings.Count = "PT1M", 999
 	d.Actions.Context = d.Principals.Entries[0].ID
-	d.Actions.Entries = []taskAction{{xml.Name{Local: "Exec"}, s.executable, "connector run --server " + s.origin}}
+	d.Actions.Entries = []taskAction{{XMLName: xml.Name{Local: "Exec"}, Command: s.executable, Args: "connector run --server " + s.origin}}
 	b, err := xml.Marshal(d)
 	return string(b), err
 }
@@ -319,16 +322,45 @@ func (s service) taskXMLEnabled(enabled bool) (string, error) {
 // Task Scheduler returns a Unicode BSTR, including a possible UTF-16
 // declaration. COM already decoded it. Preserve tasks of other installations.
 func (s service) taskPath(document string) (string, error) {
+	d, err := s.loginTask(document)
+	if err != nil {
+		return "", err
+	}
+	if d.Source != s.name {
+		return "", fmt.Errorf("%w (RegistrationInfo.Source)", errOther)
+	}
+	trigger, a := d.Triggers.Entries[0], d.Actions.Entries[0]
+	if trigger.Enabled != nil && !*trigger.Enabled {
+		return "", fmt.Errorf("%w (LogonTrigger.Enabled)", errOther)
+	}
+	if a.Args != "connector run --server "+s.origin {
+		return "", fmt.Errorf("%w (Exec.Arguments)", errOther)
+	}
+	return a.Command, nil
+}
+
+// The service definition remains installed while suspended. Exclude the
+// scheduler's changing Enabled flag from the identity of the classic task.
+func (s service) classicTask(document string) (taskAction, string, error) {
+	d, err := s.loginTask(document)
+	if err != nil {
+		return taskAction{}, "", errClassicChanged
+	}
+	d.Settings.Enabled = false
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return taskAction{}, "", errClassicChanged
+	}
+	return d.Actions.Entries[0], fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func (s service) loginTask(document string) (logonTask, error) {
 	dec := xml.NewDecoder(strings.NewReader(strings.TrimPrefix(document, "\uFEFF")))
 	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	var d logonTask
-	// Report only the failed field, never the account, executable or arguments.
-	mismatch := func(field string) (string, error) { return "", fmt.Errorf("%w (%s)", errOther, field) }
+	mismatch := func(field string) (logonTask, error) { return logonTask{}, fmt.Errorf("%w (%s)", errOther, field) }
 	if dec.Decode(&d) != nil || d.XMLName.Space != schedulerNS {
 		return mismatch("Task")
-	}
-	if d.Source != s.name {
-		return mismatch("RegistrationInfo.Source")
 	}
 	if len(d.Principals.Entries) != 1 || len(d.Triggers.Entries) != 1 || len(d.Actions.Entries) != 1 {
 		return mismatch("Principals/Triggers/Actions")
@@ -350,15 +382,10 @@ func (s service) taskPath(document string) (string, error) {
 		return mismatch("Principal.UserId")
 	case trigger.XMLName != (xml.Name{Space: schedulerNS, Local: "LogonTrigger"}):
 		return mismatch("LogonTrigger")
-	// The scheduler may omit the trigger's default value of true.
-	case trigger.Enabled != nil && !*trigger.Enabled:
-		return mismatch("LogonTrigger.Enabled")
 	case !owns(trigger.User):
 		return mismatch("LogonTrigger.UserId")
 	case a.XMLName != (xml.Name{Space: schedulerNS, Local: "Exec"}) || a.Command == "":
 		return mismatch("Exec.Command")
-	case a.Args != "connector run --server "+s.origin:
-		return mismatch("Exec.Arguments")
 	}
-	return a.Command, nil
+	return d, nil
 }

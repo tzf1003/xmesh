@@ -5,26 +5,33 @@ umask 077
 publisher='@@PUBLISHER@@'
 version='@@VERSION@@'
 root='@@ROOT@@'
-server='' offline='' migrate=false readonly_mode=false launch=true background=false
+server='' offline='' source_dir='' migrate=false readonly_mode=false launch=true background=false switch_node=false relay=false
 fail() { printf 'xmesh-saas: %s\n' "$1" >&2; exit 1; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --server|--version|--offline)
+    --server|--version|--offline|--source)
       [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Missing argument.'
       case "$1" in
         --server) server=$2 ;;
         --version) [ "$version" = "$2" ] || fail 'Use the installer from the requested release.' ;;
         --offline) offline=$2 ;;
+        --source) source_dir=$2 ;;
       esac
       shift 2 ;;
     --migrate) migrate=true; shift ;;
+    --switch) switch_node=true; shift ;;
+    --relay) relay=true; shift ;;
     --readonly) readonly_mode=true; shift ;;
     --background) background=true; shift ;;
     --no-launch) launch=false; shift ;;
-    --help|-h) echo 'bash install-saas.sh --server https://mesh.example.com [--version v0.1.0-saas.1] [--migrate] [--readonly] [--background] [--offline DIR] [--no-launch]'; exit 0 ;;
+    --help|-h) echo 'bash install-saas.sh --server https://mesh.example.com [--version v0.1.0-saas.1] [--migrate | --switch] [--source DIR] [--relay] [--readonly] [--background] [--offline DIR] [--no-launch]'; exit 0 ;;
     *) fail 'Unknown argument. See --help.' ;;
   esac
 done
+if "$switch_node" && { "$migrate" || "$background" || ! "$launch"; }; then
+  fail '--switch manages login startup and requires --server.'
+fi
+if [ -n "$source_dir" ] && ! "$switch_node" && ! "$migrate"; then fail '--source requires --switch or --migrate.'; fi
 if "$launch"; then
   [[ "$server" =~ ^https://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[1-9][0-9]{0,4})?/?$ ]] || fail 'Supply an HTTPS origin using --server.'
 elif "$migrate" || "$background"; then fail '--migrate and --background require launching connect.'; fi
@@ -83,15 +90,21 @@ fi
 fetch "$name" "$size"
 [ "$(wc -c < "$tmp/$name")" -eq "$size" ] && [ "$(openssl dgst -sha256 -r "$tmp/$name" | cut -d' ' -f1)" = "$sha" ] || fail 'Client size or SHA-256 mismatch.'
 chmod 700 "$tmp/$name"
+args=(connect --server "$server")
+if "$switch_node"; then args=(switch --server "$server"); fi
+if "$relay"; then args+=(--route relay); fi
+if "$migrate"; then args+=(--migrate); fi
+if [ -n "$source_dir" ]; then args+=(--source "$source_dir"); fi
+if "$readonly_mode"; then args+=(--readonly); fi
+if "$background"; then args+=(--background); fi
+# Check for existing profiles and ambiguous services before replacing a
+# persistent client. The installed binary repeats discovery before consent.
+if "$switch_node"; then "$tmp/$name" "${args[@]}" --dry-run >/dev/null; fi
 cli=$("$tmp/$name" update --install --offline "$tmp" --version "$version")
 [ "$cli" = "${HOME%/}/.local/bin/xmesh-saas" ] && [ -x "$cli" ] && [ ! -L "$cli" ] &&
   [ "$(openssl dgst -sha256 -r "$cli" | cut -d' ' -f1)" = "$sha" ] || fail 'Check the installed client path.'
 printf 'xmesh-saas %s  %s\n' "$version" "$cli"
 if "$launch"; then
-  args=(connect --server "$server")
-  if "$migrate"; then args+=(--migrate); fi
-  if "$readonly_mode"; then args+=(--readonly); fi
-  if "$background"; then args+=(--background); fi
   rm -rf "$tmp"
   trap - EXIT
   exec "$cli" "${args[@]}"

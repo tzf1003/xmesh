@@ -147,7 +147,13 @@ func (s *Service) startConnectorControl(ctx context.Context) func() {
 	}
 	stop, err := saasdaemon.StartIPC(ctx, s.opt.State, func(ctx context.Context, cmd saaswire.Command) (any, string) {
 		if cmd.Action == "connector.status" {
-			return s.connectorStatus(), ""
+			// Local switch confirmation must come from the live Agent. The
+			// optional MCP listener can be disabled while management is online.
+			path := s.path.Status().Path
+			return struct {
+				ConnectorStatus
+				ManagementOnline bool `json:"management_online"`
+			}{s.snapshot(), path == "relay" || path == "https"}, ""
 		}
 		return s.dispatch(ctx, cmd)
 	})

@@ -214,6 +214,11 @@ def package(args, key):
         dist.rename(args.out)
 
 
+def supports_switch(directory):
+    return all(marker in (directory / name).read_bytes() for name, marker in
+               zip(INSTALLERS, (b'--switch)', b'[switch]$SwitchNode'), strict=True))
+
+
 def export_portal(args, key):
     """Publish one fully verified, read-only hostportal tree in a new directory."""
     doc = verify(args.input, key, args.version)
@@ -232,6 +237,14 @@ def export_portal(args, key):
                 raise ValueError('copied portal client mismatch: ' + target)
             checksums[target] = entry['sha256']
         index = dict(version=args.version, sha256=checksums)
+        if supports_switch(args.input):
+            index['installers'] = {}
+            for name in INSTALLERS:
+                dest = clients / name
+                shutil.copyfile(args.input / name, dest)
+                if record(dest) != doc['installers'][name]:
+                    raise ValueError('copied portal installer mismatch: ' + name)
+                index['installers'][name] = doc['installers'][name]['sha256']
         (stage / 'manifest.json').write_bytes((json.dumps(index, indent=2) + '\n').encode())
         # Published files are public data. A distinct unprivileged server UID
         # needs read access even when the operator builds under umask 077.
@@ -277,13 +290,15 @@ def server_context(args, key):
 def commands(args, key):
     doc = verify(args.input, key, args.version)
     validate_origin(args.server)
+    if args.switch and (args.background or not supports_switch(args.input)):
+        raise ValueError('use --switch with a release that supports service switching, omitting --background')
     for installer in INSTALLERS:
         if f"'{args.root}'" not in (args.input / installer).read_text(encoding='utf-8'):
             raise ValueError('use the distribution root built into the signed installer')
     url = args.root + '/' + doc['tag']
     sh, ps = [doc['installers'][name]['sha256'] for name in INSTALLERS]
-    print(f'''(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' '{url}/install-saas.sh' -o "$f" && test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '{sh}' && bash "$f" --version '{args.version}' --server '{args.server}'{' --migrate' if args.migrate else ''}{' --background' if args.background else ''})''')
-    print(f'''& {{ $ErrorActionPreference='Stop'; $f=Join-Path ([IO.Path]::GetTempPath()) "$([guid]::NewGuid()).ps1"; try {{ Invoke-WebRequest -UseBasicParsing '{url}/install-saas.ps1' -OutFile $f; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '{ps}') {{ throw 'Installer SHA-256 mismatch' }}; & $f -Version '{args.version}' -Server '{args.server}'{' -Migrate' if args.migrate else ''}{' -Background' if args.background else ''} }} finally {{ Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }} }}''')
+    print(f'''(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' '{url}/install-saas.sh' -o "$f" && test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '{sh}' && bash "$f" --version '{args.version}' --server '{args.server}'{' --switch' if args.switch else ' --migrate' if args.migrate else ''}{' --background' if args.background else ''})''')
+    print(f'''& {{ $ErrorActionPreference='Stop'; $f=Join-Path ([IO.Path]::GetTempPath()) "$([guid]::NewGuid()).ps1"; try {{ Invoke-WebRequest -UseBasicParsing '{url}/install-saas.ps1' -OutFile $f; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '{ps}') {{ throw 'Installer SHA-256 mismatch' }}; & $f -Version '{args.version}' -Server '{args.server}'{' -SwitchNode' if args.switch else ' -Migrate' if args.migrate else ''}{' -Background' if args.background else ''} }} finally {{ Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }} }}''')
 
 
 def main():
@@ -315,7 +330,9 @@ def main():
             p.add_argument('--partial', action='store_true', help='allow a local subset of the release matrix')
         if command == 'commands':
             p.add_argument('--server', required=True)
-            p.add_argument('--migrate', action='store_true')
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument('--migrate', action='store_true')
+            mode.add_argument('--switch', action='store_true', help='switch an installed classic user service to SaaS')
             p.add_argument('--background', action='store_true')
     args = parser.parse_args()
     try:
