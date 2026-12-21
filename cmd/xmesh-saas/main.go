@@ -31,7 +31,7 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.13"
+var version = "v0.1.0-saas.14"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas switch [--server https://xs2api.com] [--source 原状态目录] [--readonly] [--route private-direct|relay] [--dry-run]
@@ -171,6 +171,9 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
+		if o.dryRun && os.IsNotExist(err) {
+			return errors.New("未找到当前用户的配置目录，请用运行经典版服务的原用户执行")
+		}
 		return err
 	}
 	base := filepath.Join(root, "xmesh-saas")
@@ -225,9 +228,7 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		}
 		lockWait = 5 * time.Second
 	}
-	acquire, stop := context.WithTimeout(ctx, lockWait)
-	lock, err := filelock.Acquire(acquire, state+".lock")
-	stop()
+	lock, err := filelock.AcquireWithWait(ctx, state+".lock", lockWait)
 	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return err

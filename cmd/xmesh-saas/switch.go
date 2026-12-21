@@ -130,9 +130,7 @@ func waitManagementIPC(ctx context.Context, state string) error {
 }
 
 func acquireSwitchLock(ctx context.Context, path string, timeout time.Duration) (*os.File, error) {
-	wait, stop := context.WithTimeout(ctx, timeout)
-	defer stop()
-	lock, err := filelock.Acquire(wait, path)
+	lock, err := filelock.AcquireWithWait(ctx, path, timeout)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

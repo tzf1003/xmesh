@@ -275,6 +275,24 @@ func TestSwitchCancellationAndInterruptedRollback(t *testing.T) {
 	}
 }
 
+func TestSwitchImmediateLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "switch.lock")
+	first, err := acquireSwitchLock(t.Context(), path, 0)
+	if err != nil {
+		t.Fatal("fresh lock must get a first attempt", err)
+	}
+	defer first.Close()
+	if second, err := acquireSwitchLock(t.Context(), path, 0); err == nil {
+		second.Close()
+		t.Fatal("contended lock acquired")
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := acquireSwitchLock(canceled, path, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation", err)
+	}
+}
+
 func TestSwitchRejectsForeignStateAndConcurrentCutover(t *testing.T) {
 	f := newSwitchTest(t, "https://example.invalid")
 	if err := privdir.Ensure(filepath.Dir(f.state)); err != nil {
