@@ -843,6 +843,54 @@ test('SaaS download defaults follow the current desktop platform and respect mis
   await expect(page.locator('#client-target')).toHaveValue('saas');
 });
 
+test('ordinary SaaS install detects classic services on all platforms and keeps temporary mode separate', async t => {
+  const version = 'v0.1.0-saas.16';
+  const installers = { 'install-saas.sh': 'c'.repeat(64), 'install-saas.ps1': 'e'.repeat(64) };
+  const { page } = await fixture(t, { saas: { json: { ...release, version, installers, takeover: true } } });
+  await page.goto(origin);
+  await page.click('#launch');
+  await expect(page.locator('#saas-portable option')).toHaveCount(saasTargets.length);
+  for (const key of saasTargets) {
+    await page.selectOption('#client-target', 'saas-' + key);
+    const win = key.startsWith('windows');
+    const script = win ? 'install-saas.ps1' : 'install-saas.sh';
+    await expect(page.locator('#connect-mode-label')).toHaveText('安装 SaaS');
+    await expect(page.locator('#launch-hint')).toContainText('接管');
+    await page.click('#copy-command');
+    const command = await page.evaluate(() => window.copied);
+    assert.equal(command, await page.locator('#launch-command').textContent());
+    assert.ok(command.includes(origin + '/saas/' + version + '/' + script));
+    assert.ok(command.includes(installers[script]));
+    assert.doesNotMatch(command, /--switch|-SwitchNode|--migrate|-Migrate|[\r\n]/);
+    await page.click('#copy-rollback');
+    assert.ok((await page.evaluate(() => window.copied)).includes('rollback --server'));
+  }
+  await page.check('#launch-readonly');
+  await page.check('#launch-background');
+  await page.selectOption('#saas-route', 'relay');
+  await expect(page.locator('#launch-command')).toContainText(' -Background -Relay -ReadOnly');
+  await page.selectOption('#client-target', 'saas-linux-arm64');
+  await expect(page.locator('#launch-command')).toContainText(' --background --relay --readonly');
+  await checkWidths(page);
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await capture(page, 'install-desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.locator('#saas-mode label:visible').evaluateAll(labels => labels.every(label => label.clientHeight < 48)));
+  await capture(page, 'install-mobile');
+  await page.check('#migrate');
+  await expect(page.locator('#launch-hint')).toContainText('后续启动选择「临时运行」');
+  await page.selectOption('#client-target', 'saas');
+  await expect(page.locator('#launch-hint')).toContainText('后续启动选择「接入设备」');
+  await page.selectOption('#client-target', 'saas-linux-arm64');
+  await page.check('#temporary');
+  await expect(page.locator('#copy-rollback')).toBeHidden();
+  await expect(page.locator('#launch-command')).toContainText('xmesh-saas-linux-arm64');
+  await expect(page.locator('#launch-command')).not.toContainText('install-saas');
+  await page.selectOption('#client-target', 'saas');
+  await expect(page.locator('#temporary-option')).toBeHidden();
+  await expect(page.locator('#launch-command')).toContainText('xmesh-saas connect');
+});
+
 test('classic switch uses a verified persistent install and offers the matching rollback', async t => {
   const version = 'v0.1.0-saas.15';
   const installers = { 'install-saas.sh': 'c'.repeat(64), 'install-saas.ps1': 'e'.repeat(64) };

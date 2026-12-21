@@ -31,9 +31,10 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.15"
+var version = "v0.1.0-saas.16"
 
 const usage = `XMesh SaaS · Agent
+  xmesh-saas install --offline 已验签的发行目录 [--server https://xs2api.com] [--source 原状态目录] [--background] [--readonly] [--route private-direct|relay]
   xmesh-saas switch [--server https://xs2api.com] [--source 原状态目录] [--readonly] [--route private-direct|relay] [--dry-run]
   xmesh-saas rollback [--server https://xs2api.com] [--dry-run]
   xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--terminal on|off] [--background]
@@ -53,6 +54,7 @@ const usage = `XMesh SaaS · Agent
 --terminal on|off                     本机授权或关闭控制台终端，初始关闭。开启后 Shell 具有当前用户权限
 --background                          在当前用户登录时启动 Agent，保留现有 MCP 授权选择
 --bind-stdin                          从标准输入读取平台绑定链接，随后确认
+install                               安装时检测经典版，经确认接管，在线后卸载旧服务和独占程序
 switch                                切换含 Agent 角色的经典版用户服务，失败时尝试恢复旧服务
 rollback                              停止本次切换的 SaaS 服务，恢复旧服务和登录启动设置
 --dry-run                             预览切换或回退，保留当前服务状态
@@ -62,7 +64,7 @@ rollback                              停止本次切换的 SaaS 服务，恢复
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && (ctx.Err() == nil || len(os.Args) > 1 && (os.Args[1] == "switch" || os.Args[1] == "rollback")) {
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && (ctx.Err() == nil || len(os.Args) > 1 && (os.Args[1] == "install" || os.Args[1] == "switch" || os.Args[1] == "rollback")) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -71,6 +73,7 @@ func main() {
 type options struct {
 	approved                        *switchApproval
 	command                         string
+	offline, installed              string
 	server, workspace, source, stun string
 	migrate, readOnly, stdin        bool
 	background, dryRun              bool
@@ -106,7 +109,7 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		return nil
 	case "update":
 		return updateCommand(ctx, args[1:])
-	case "switch", "rollback", "connect", "approve", "disconnect", "enable", "status", "disable", "stdio", "run", "diagnose", "reauthorize":
+	case "install", "switch", "rollback", "connect", "approve", "disconnect", "enable", "status", "disable", "stdio", "run", "diagnose", "reauthorize":
 	default:
 		return errors.New("请运行 xmesh-saas --help 查看用法")
 	}
@@ -117,8 +120,12 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 	if o.command == "switch" || o.command == "rollback" {
 		flags.BoolVar(&o.dryRun, "dry-run", false, "")
 	}
-	if o.command == "switch" {
-		o.background = true
+	if o.command == "install" || o.command == "switch" {
+		o.background = o.command == "switch"
+		if o.command == "install" {
+			flags.StringVar(&o.offline, "offline", "", "")
+			flags.BoolVar(&o.background, "background", false, "")
+		}
 		flags.StringVar(&o.source, "source", "", "")
 		flags.BoolVar(&o.readOnly, "readonly", false, "")
 		flags.StringVar(&o.route.Kind, "route", "private-direct", "")
@@ -149,10 +156,10 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		return nil
 	}
 	o.server = strings.TrimSuffix(strings.ToLower(o.server), "/")
-	if err != nil || flags.NArg() != 0 || !hostwire.ValidOrigin(o.server) || o.source != "" && !o.migrate && o.command != "switch" {
+	if err != nil || flags.NArg() != 0 || !hostwire.ValidOrigin(o.server) || o.source != "" && !o.migrate && o.command != "switch" && o.command != "install" {
 		return errors.New("请检查 HTTPS 平台地址和选项，详见 xmesh-saas --help")
 	}
-	if args[0] == "connect" || args[0] == "enable" || o.command == "switch" {
+	if args[0] == "connect" || args[0] == "enable" || o.command == "switch" || o.command == "install" {
 		switch o.route.Kind {
 		case "auto", "private-direct", "relay":
 		default:
@@ -164,6 +171,14 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 	}
 	if o.command == "approve" && ((o.workspace == "" && !unlock && o.terminal == "") || (o.workspace != "" && !filepath.IsAbs(o.workspace))) {
 		return errors.New("请指定工作区绝对路径、--terminal on|off 或 --unlock-readonly")
+	}
+	if o.command == "install" {
+		if o.offline == "" {
+			return errors.New("请通过签名安装脚本安装 SaaS 客户端")
+		}
+		if err := ops.check(ctx, o.offline); err != nil {
+			return err
+		}
 	}
 	root, err := os.UserConfigDir()
 	if err != nil || !filepath.IsAbs(root) || !o.dryRun && os.MkdirAll(root, 0700) != nil {
@@ -191,7 +206,7 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 	// connector run must be able to start while switch waits for readiness.
 	var change *os.File
 	switch o.command {
-	case "switch", "rollback", "connect", "enable", "disconnect", "approve":
+	case "install", "switch", "rollback", "connect", "enable", "disconnect", "approve":
 		if o.dryRun {
 			break
 		}
@@ -205,8 +220,16 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 			}
 		}()
 	}
-	if o.command == "switch" || o.command == "rollback" {
-		return o.cutover(ctx, root, state, reader, out, ops)
+	if o.command == "install" || o.command == "switch" || o.command == "rollback" {
+		err := o.cutover(ctx, root, state, reader, out, ops)
+		if errors.Is(err, errLaunchInstalled) {
+			if err := change.Close(); err != nil {
+				return err
+			}
+			change = nil
+			return ops.launch(ctx, o, in, out)
+		}
+		return err
 	}
 	var removing consent
 	lockWait := 250 * time.Millisecond

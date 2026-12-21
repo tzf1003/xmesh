@@ -24,14 +24,14 @@ while [ "$#" -gt 0 ]; do
     --readonly) readonly_mode=true; shift ;;
     --background) background=true; shift ;;
     --no-launch) launch=false; shift ;;
-    --help|-h) echo "bash install-saas.sh --server https://mesh.example.com [--version $version] [--migrate | --switch] [--source DIR] [--relay] [--readonly] [--background] [--offline DIR] [--no-launch]"; exit 0 ;;
+    --help|-h) echo "bash install-saas.sh --server https://mesh.example.com [--version $version] [--migrate | --switch] [--source DIR] [--relay] [--readonly] [--background] [--offline DIR] [--no-launch]"; echo "Default installation offers to take over a classic node after confirmation."; exit 0 ;;
     *) fail 'Unknown argument. See --help.' ;;
   esac
 done
 if "$switch_node" && { "$migrate" || "$background" || ! "$launch"; }; then
   fail 'Use --switch with --server. Omit --migrate, --background and --no-launch.'
 fi
-if [ -n "$source_dir" ] && ! "$switch_node" && ! "$migrate"; then fail '--source requires --switch or --migrate.'; fi
+if [ -n "$source_dir" ] && ! "$launch"; then fail '--source requires launching the installer.'; fi
 if "$launch"; then
   [[ "$server" =~ ^https://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[1-9][0-9]{0,4})?/?$ ]] || fail 'Supply an HTTPS origin using --server.'
 elif "$migrate" || "$background"; then fail '--migrate and --background require launching connect.'; fi
@@ -55,7 +55,7 @@ fetch() {
   if [ -n "$offline" ]; then
     [ -f "$offline/$1" ] && [ ! -L "$offline/$1" ] || fail 'Offline asset missing or invalid.'
     cat < "$offline/$1" > "$tmp/$1"
-  elif "$switch_node" && curl -qfsS --proto '=https' --connect-timeout 15 --max-time 600 \
+  elif [ -n "$server" ] && curl -qfsS --proto '=https' --connect-timeout 15 --max-time 600 \
       --max-filesize "$2" "${server%/}/saas/$version/${3:-$1}" -o "$tmp/$1"; then
     : # The portal serves the same signed release under shorter client names.
   else
@@ -94,12 +94,21 @@ fetch "$name" "$size" "xmesh-saas-$platform"
 [ "$(wc -c < "$tmp/$name")" -eq "$size" ] && [ "$(openssl dgst -sha256 -r "$tmp/$name" | cut -d' ' -f1)" = "$sha" ] || fail 'Client size or SHA-256 mismatch.'
 chmod 700 "$tmp/$name"
 args=(connect --server "$server")
-if "$switch_node"; then args=(switch --server "$server"); fi
+if "$switch_node"; then
+  args=(switch --server "$server")
+elif "$launch" && ! "$migrate"; then
+  args=(install --server "$server" --offline "$tmp")
+fi
 if "$relay"; then args+=(--route relay); fi
 if "$migrate"; then args+=(--migrate); fi
 if [ -n "$source_dir" ]; then args+=(--source "$source_dir"); fi
 if "$readonly_mode"; then args+=(--readonly); fi
 if "$background"; then args+=(--background); fi
+# Normal installation checks for a classic node before publishing any files.
+if [ "${args[0]}" = install ]; then
+  "$tmp/$name" "${args[@]}"
+  exit 0
+fi
 # Check for existing profiles and ambiguous services before replacing a
 # persistent client. The installed binary repeats discovery before consent.
 if "$switch_node"; then "$tmp/$name" "${args[@]}" --dry-run >/dev/null; fi

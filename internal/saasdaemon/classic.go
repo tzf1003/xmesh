@@ -24,6 +24,7 @@ type Classic struct {
 	Loaded       bool   `json:"loaded"`
 	Running      bool   `json:"running"`
 	DefaultState bool   `json:"default_state"`
+	Executable   string `json:"executable,omitempty"`
 }
 
 var (
@@ -33,6 +34,9 @@ var (
 	errTransition     = errors.New("旧节点正在切换运行状态，请稍后重试")
 	errClassicState   = errors.New("无法确认旧节点服务的运行状态和登录启动设置")
 )
+
+// IsAbsent distinguishes a clean installation from a failed or ambiguous lookup.
+func IsAbsent(err error) bool { return errors.Is(err, errNotNode) }
 
 // FindClassic uses the service manager's registrations, not a guess based on
 // leftover configurations. Ambiguity is resolved only by an explicit source.
@@ -92,6 +96,7 @@ func (c *Classic) matchArgs(args []string, platform string) error {
 		return err
 	}
 	c.Source = dir
+	c.Executable = args[0]
 	c.DefaultState = !slices.Contains(args, "--state-dir")
 	return nil
 }
@@ -150,7 +155,7 @@ func classicSource(args []string, platform string) (string, error) {
 }
 
 func (c Classic) sameRegistration(live Classic) bool {
-	return c.Name == live.Name && c.Source == live.Source && c.DefaultState == live.DefaultState && c.Digest != "" && c.Digest == live.Digest
+	return c.Name == live.Name && c.Source == live.Source && c.DefaultState == live.DefaultState && c.Digest != "" && c.Digest == live.Digest && (c.Executable == "" || c.Executable == live.Executable)
 }
 
 func (c Classic) Validate(ctx context.Context) error {
@@ -160,15 +165,23 @@ func (c Classic) Validate(ctx context.Context) error {
 	return err
 }
 
-func (c Classic) inspect(ctx context.Context) (service, Classic, error) {
+func (c Classic) manager() (service, error) {
 	if !classicName.MatchString(c.Name) || !validPath(c.Source) || len(c.Digest) != sha256.Size*2 {
-		return service{}, Classic{}, errClassicChanged
+		return service{}, errClassicChanged
 	}
 	s, err := currentUser()
 	if err != nil {
-		return s, Classic{}, err
+		return s, err
 	}
 	s.platform, s.run, s.name = runtime.GOOS, execute, c.Name
+	return s, nil
+}
+
+func (c Classic) inspect(ctx context.Context) (service, Classic, error) {
+	s, err := c.manager()
+	if err != nil {
+		return s, Classic{}, err
+	}
 	now, err := s.classicInfo(ctx)
 	if err != nil {
 		return s, Classic{}, err
@@ -199,8 +212,10 @@ func (c Classic) apply(ctx context.Context, record func() error) error {
 		return err
 	}
 	want := c
+	// Records from the original switch command only stored the registration digest.
+	want.Executable = live.Executable
 	if record != nil {
-		if live != c {
+		if live != want {
 			return errClassicChanged
 		}
 		if err := record(); err != nil {

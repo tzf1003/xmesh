@@ -64,6 +64,19 @@ type service struct {
 }
 
 func control(ctx context.Context, origin, stateDir string, op operation, run executor) (bool, error) {
+	return controlPath(ctx, origin, stateDir, op, run, "")
+}
+
+// EnableInstalled registers the verified, durable executable when the installer is still running from staging.
+func EnableInstalled(ctx context.Context, origin, stateDir, exe string) error {
+	if !validPath(exe) {
+		return errFile
+	}
+	_, err := controlPath(ctx, origin, stateDir, enable, execute, exe)
+	return err
+}
+
+func controlPath(ctx context.Context, origin, stateDir string, op operation, run executor, exe string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -76,7 +89,10 @@ func control(ctx context.Context, origin, stateDir string, op operation, run exe
 		return false, errService
 	}
 	if op == enable {
-		s.executable, err = os.Executable()
+		s.executable = exe
+		if exe == "" {
+			s.executable, err = os.Executable()
+		}
 		if err != nil || !validPath(s.executable) {
 			return false, errFile
 		}

@@ -203,6 +203,9 @@ jobs:
           export XMESH_TEST_SAAS_LOGIN_BINARY="$RUNNER_TEMP/xmesh-saas$ext"
           go build -o "$XMESH_TEST_SAAS_LOGIN_BINARY" ./cmd/xmesh-saas
           go test ./cmd/xmesh-saas -run '^TestNativeSaaSLoginService$' -count=1 -v -timeout=180s
+          if [ "$RUNNER_OS" = Windows ]; then
+            go test ./internal/saasdaemon -run '^TestNativeClassicTaskRemoval$' -count=1 -v -timeout=100s
+          fi
       - name: macOS LaunchAgent install, MCP verification and cleanup
         if: runner.os == 'macOS'
         run: go test -race ./cmd/xmesh -run '^TestOnboardingNativeService$' -count=1 -v -timeout=180s

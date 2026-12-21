@@ -406,8 +406,9 @@
         <optgroup label="xmesh 免安装 · 下载并校验命令行版" id="portable" hidden></optgroup>
       </select>
       <div id="saas-mode" role="group" aria-label="SaaS 客户端接入方式">
-        <label><input type="radio" name="launch-mode" value="connect" checked>接入设备</label>
-        <label id="switch-option"><input type="radio" name="launch-mode" value="switch" id="switch-node">自动切换</label>
+        <label><input type="radio" name="launch-mode" value="connect" checked><span id="connect-mode-label">接入设备</span></label>
+        <label id="temporary-option" hidden><input type="radio" name="launch-mode" value="temporary" id="temporary">临时运行</label>
+        <label id="switch-option"><input type="radio" name="launch-mode" value="switch" id="switch-node"><span id="switch-label">自动切换</span></label>
         <label><input type="radio" name="launch-mode" value="migrate" id="migrate">手动迁移</label>
       </div>
       <div id="launch-options" hidden>

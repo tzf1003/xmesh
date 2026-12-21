@@ -243,6 +243,9 @@ def export_portal(args, key):
             checksums[target] = entry['sha256']
         index = dict(version=args.version, sha256=checksums)
         if supports_switch(args.input):
+            if all(marker in (args.input / name).read_bytes() for name, marker in
+                   zip(INSTALLERS, (b'args=(install --server', b"@('install', '--server'"), strict=True)):
+                index['takeover'] = True
             index['verification'] = {}
             for name, data in metadata.items():
                 dest = clients / name

@@ -192,9 +192,23 @@ class NativeInstall(unittest.TestCase):
                 self.assertFalse(state.with_suffix('.switch.json').exists())
                 self.assertEqual(receipt.read_bytes(), b'{}')
                 self.assertEqual(classic.read_bytes(), b'classic')
+                # The ordinary installation path must reach verified discovery,
+                # including a fail-closed explicit source, before publication.
+                fresh = root / 'clean'
+                fresh.mkdir()
+                clean_env = dict(env, HOME=str(fresh), USERPROFILE=str(fresh), APPDATA=str(fresh / 'AppData'),
+                                 LOCALAPPDATA=str(fresh / 'Local'), XDG_CONFIG_HOME=str(fresh / '.config'))
+                source = ['-Source' if WINDOWS else '--source', fresh / 'missing']
+                normal = [*install[:-1], '-Server' if WINDOWS else '--server', origin, *source]
+                result = subprocess.run(normal, env=clean_env, capture_output=True, timeout=60)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((fresh / cli.relative_to(home)).exists())
+                if not WINDOWS:
+                    self.assertIn('未找到经典版用户节点服务', result.stderr.decode(errors='replace'))
                 portal = root / 'switch-portal'
                 run(*tool, 'export-portal', *flags, '--input', dist, '--out', portal)
                 index = json.loads((portal / 'manifest.json').read_bytes())
+                self.assertIs(index['takeover'], True)
                 for name in release.INSTALLERS:
                     self.assertEqual(index['installers'][name], release.record(dist / name)['sha256'])
                     self.assertEqual((portal / v / name).read_bytes(), (dist / name).read_bytes())

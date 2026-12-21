@@ -111,6 +111,13 @@ func (s service) classicInfo(ctx context.Context) (Classic, error) {
 			}
 		}
 	case "linux":
+		// The Linux distribution installs a separate Node.js web panel.
+		// Its systemd arguments are not in the classic node's quoted format.
+		// Keep the unit in the sharing check (it may set XMESH_BIN).
+		if s.name == "xmesh-webui" && bytes.HasPrefix(raw, []byte("# Written by `xmesh-webui install`")) &&
+			bytes.Count(raw, []byte("ExecStart=")) == 1 && bytes.Contains(raw, []byte("/xmesh-webui.js")) {
+			return c, errNotNode
+		}
 		args, err := systemdArgs(raw)
 		if err != nil {
 			return c, err

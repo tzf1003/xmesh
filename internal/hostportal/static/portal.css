@@ -333,6 +333,9 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 #saas-route { flex: 1; height: 38px; }
 #saas-mode { margin-top: 12px; padding: 4px; display: flex; gap: 4px; background: #eef3f6; border-radius: 10px; }
 #saas-mode label { margin: 0; padding: 8px 2px; flex: 1; justify-content: center; gap: 6px; font-size: 13px; color: var(--muted); border-radius: 7px; cursor: pointer; }
+@media (max-width: 570px) {
+  #saas-mode:has(#temporary-option:not([hidden])) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 #saas-mode input { margin: 0; height: 14px; width: 14px; flex: none; accent-color: var(--teal); }
 #saas-mode label:has(:checked) { background: #fff; color: var(--teal); box-shadow: 0 1px 4px #17324d18; }
 #migration-refresh { font-size: 13px; margin-top: 5px; }

@@ -15,7 +15,7 @@ import (
 // the SID suffix from xmesh install. System services are outside this flow.
 func (s service) classicNames(ctx context.Context) ([]string, error) {
 	return runWithScheduler(ctx, s, func(f *windowsFolder) ([]string, error) {
-		list, err := f.invoke(f.folder, ole.DISPATCH_METHOD, "GetTasks", 0)
+		list, err := f.invoke(f.folder, ole.DISPATCH_METHOD, "GetTasks", 1)
 		if err != nil {
 			return nil, err
 		}

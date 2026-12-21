@@ -60,6 +60,7 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 		SHA256       map[string]string `json:"sha256"`
 		Installers   map[string]string `json:"installers,omitempty"`
 		Verification map[string]string `json:"verification,omitempty"`
+		Takeover     bool              `json:"takeover,omitempty"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !version.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
@@ -73,6 +74,9 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 		}
 	}()
 	assets := make(map[string]string)
+	if manifest.Takeover && (manifest.Installers == nil || manifest.Verification == nil) {
+		return nil, errors.New("missing signed takeover installers")
+	}
 	if manifest.Installers != nil {
 		if prefix != "/saas/" || len(manifest.Installers) != 2 || manifest.Installers["install-saas.sh"] == "" || manifest.Installers["install-saas.ps1"] == "" {
 			return nil, errors.New("invalid SaaS installer manifest")

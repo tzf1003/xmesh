@@ -20,7 +20,7 @@ $root = '@@ROOT@@'
 if ($Version -cne '@@VERSION@@' -or $publisher -cnotmatch '^[A-Za-z0-9+/]{68}$') { throw 'Use the pinned installer for this release.' }
 if (!$NoLaunch -and $Server -cnotmatch '^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[1-9][0-9]{0,4})?/?$') { throw 'Supply an HTTPS origin using -Server.' }
 if ($SwitchNode -and ($Migrate -or $Background -or $NoLaunch)) { throw 'Use -SwitchNode with -Server. Omit -Migrate, -Background and -NoLaunch.' }
-if ($Source -and !$SwitchNode -and !$Migrate) { throw '-Source requires -SwitchNode or -Migrate.' }
+if ($Source -and $NoLaunch) { throw '-Source requires launching the installer.' }
 if ($NoLaunch -and ($Migrate -or $Background)) { throw '-Migrate and -Background require launching connect.' }
 if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows.' }
 $native = $env:PROCESSOR_ARCHITEW6432
@@ -48,7 +48,7 @@ function Get-Asset([string]$FileName, [long]$Limit) {
         Copy-Item -LiteralPath $item.FullName -Destination $dest
     } else {
         $downloaded = $false
-        if ($SwitchNode) {
+        if ($Server) {
             $portalName = if ($FileName -ceq $name) { "xmesh-saas-$platform.exe" } else { $FileName }
             try {
                 Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 600 -Uri "$($Server.TrimEnd('/'))/saas/$Version/$portalName" -OutFile $dest
@@ -80,11 +80,17 @@ try {
     $expected = Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe'
     $params = @('connect', '--server', $Server)
     if ($SwitchNode) { $params = @('switch', '--server', $Server) }
+    elseif (!$NoLaunch -and !$Migrate) { $params = @('install', '--server', $Server, '--offline', $work) }
     if ($Relay) { $params += @('--route', 'relay') }
     if ($Migrate) { $params += '--migrate' }
     if ($Source) { $params += @('--source', $Source) }
     if ($ReadOnly) { $params += '--readonly' }
     if ($Background) { $params += '--background' }
+    if ($params[0] -eq 'install') {
+        & $exe @params
+        if ($LASTEXITCODE -ne 0) { throw 'Installation ended. See the message above.' }
+        return
+    }
     if ($SwitchNode) {
         & $exe update --check --offline $work --version $Version | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Check the release signature and version.' }
