@@ -180,6 +180,12 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     notice('agent-error', error);
   }
 
+  function recoveredReply(text = '') {
+    notice('recovered-reply', text);
+    $('reply-receipt').hidden = !text;
+  }
+  $('dismiss-reply').addEventListener('click', () => recoveredReply());
+
   function consentURL(target) {
     const url = new URL(target);
     const query = url.searchParams;
@@ -284,6 +290,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   function showSection(section) {
     confirmation.close();
     current.section = section;
+    if (section === 'pi' && !$('agent-body').hidden) recoveredReply();
     $('agent-title').textContent = services.get(section) || '设备详情';
     panel.querySelector('.close').setAttribute('aria-label', section === 'connector' ? '返回连接器列表' : '返回设备列表');
     $('agent-tabs').hidden = section !== 'device' || $('agent-body').hidden;
@@ -418,7 +425,6 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   function render(status) {
     const previous = current.status;
     const { config, pi } = status;
-    notice('recovered-reply');
     $('agent-version').textContent = status.version;
     $('agent-route').textContent = status.route === 'relay' ? '仅云端中继' : ['private-direct', 'auto'].includes(status.route) ? '自动连接（推荐）' : '—';
     const capabilities = Array.isArray(status.capabilities) ? status.capabilities : [];
@@ -467,17 +473,21 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     if (action !== 'status' && action !== 'lookup' && ($('agent-body').hidden || pending.has(session.id))) return;
     if (inFlight.has(session.id)) return feedback('', errors.get('agent_busy'));
     inFlight.add(session.id);
+    // A preview is relevant only to the view that requested it, including time
+    // spent waiting for the cross-tab lock. Device mutations keep their receipts.
+    const view = session.view;
+    const stalePreview = () => action === 'config.preview' && session.view !== view;
     lock(true);
     try {
       if (navigator.locks) {
         await navigator.locks.request(`xmesh-agent:${session.id}`, { ifAvailable: true }, grant => {
-          if (!active(session)) return;
+          if (!active(session) || stalePreview()) return;
           if (!grant) return feedback('', '其他页面正在管理这台设备，请稍后刷新状态。');
-          return execute(session, action, input);
+          return execute(session, action, input, stalePreview);
         });
-      } else await execute(session, action, input);
+      } else await execute(session, action, input, stalePreview);
     } catch {
-      if (active(session)) feedback('', '设备管理暂不可用，请刷新状态核对操作结果。');
+      if (active(session) && !stalePreview()) feedback('', '设备管理暂不可用，请刷新状态核对操作结果。');
     } finally {
       inFlight.delete(session.id);
       if (active(session)) {
@@ -537,13 +547,12 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     if (active(session)) return lookup(session, operation);
   }
 
-  async function preview(session, input) {
-    const view = session.view;
+  async function preview(session, input, stalePreview) {
     const { result } = await api('agent', { device_id: session.id, action: 'config.preview', request_id: requestID(), input }, {
       signal: session.controller.signal, timeoutMs: 90000,
     });
     if (!active(session)) return;
-    if (session.view !== view) return feedback();
+    if (stalePreview()) return feedback();
     if (result?.ok !== true) return feedback('', '请重新校验配置。');
     if (result.mode === 'unchanged') return feedback('设备已使用这份配置。');
     const stage = result.mode === 'process_restart';
@@ -599,7 +608,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     feedback(receipts[session.accepted]);
   }
 
-  async function execute(session, action, input) {
+  async function execute(session, action, input, stalePreview) {
     let reading = action === 'status';
     feedback(reading ? '正在读取设备状态…' : action === 'pi.chat' ? '正在等待 Pi 回复…' : '设备正在处理请求…');
     try {
@@ -615,7 +624,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
         session.release = result;
         return feedback('设备已验证 SaaS 发布签名。');
       }
-      if (action === 'config.preview') return await preview(session, input);
+      if (action === 'config.preview') return await preview(session, input, stalePreview);
       if (!reading) {
         const operation = pending.get(session.id);
         const result = operation ? await lookup(session, operation) : await submit(session, action, input);
@@ -626,8 +635,8 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
           appendMessage('Pi', result.text);
           $('pi-text').value = '';
           if (operation && (session.section !== 'pi' || $('agent-body').hidden)) {
-            notice('recovered-reply', result.text);
-            feedback('已找回 Pi 回复');
+            recoveredReply(result.text);
+            feedback();
           } else feedback(session.section === 'pi' ? '' : 'Pi 已回复，可在对话中查看。');
           pending.delete(session.id);
           return;
@@ -667,6 +676,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     } catch (error) {
       if (!active(session)) return;
       if (error.status === 401) return signOut('登录已过期，请重新登录。');
+      if (stalePreview()) return feedback();
       if (error.code === 'unknown_device') pending.delete(session.id);
       if (!reading && pending.has(session.id)) {
         return feedback('', [404, 405, 501].includes(error.status)
@@ -835,7 +845,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('access-help').hidden = true;
     $('config-form').querySelector('[value=developer]').removeAttribute('aria-describedby');
     $('runners').replaceChildren();
-    notice('recovered-reply');
+    recoveredReply();
     renderConnector();
     showPending();
     clearChat();

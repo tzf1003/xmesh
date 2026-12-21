@@ -38,7 +38,9 @@
 #agent-tabs button[aria-selected=true] { border-bottom-color: var(--teal); }
 #agent-error, #agent-feedback { margin: 16px var(--edge) 0; padding: 9px 13px; line-height: 1.65; font-size: 13px; }
 #agent-feedback { background: #ebf9f5; color: #116956; border-radius: 9px; }
-#recovered-reply { margin: 0 var(--edge) 24px; white-space: pre-wrap; overflow: auto; max-height: 45dvh; }
+#reply-receipt { margin: 12px var(--edge) 18px; padding: 10px 16px 14px; background: #f4f8fa; border-radius: 10px; }
+#reply-receipt .actions { justify-content: space-between; font-size: 14px; }
+#recovered-reply { color: var(--ink); white-space: pre-wrap; overflow: auto; max-height: 45dvh; }
 #agent-pending { margin: 14px var(--edge) 0; padding: 12px 15px; background: #fffaef; border: 1px solid #f3deb2; border-radius: 10px; }
 #pending-state { line-height: 1.6; font-size: 13px; color: #814c0e; }
 #agent-pending .actions { margin-top: 8px; gap: 15px; flex-wrap: wrap; }

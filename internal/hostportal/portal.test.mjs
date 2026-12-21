@@ -1640,6 +1640,72 @@ test('service navigation keeps profile saves and invalidates a pending configura
   assert.deepEqual(requests.map(r => r.action), ['status', 'config.preview']);
 });
 
+test('a preview belongs to its originating view before and after the device lock', async t => {
+  const { page, responses, requests, open } = await managedV2(t);
+  await open();
+  await page.fill('#agent-directory', 'draft');
+  await page.evaluate(() => {
+    const locks = navigator.locks;
+    const request = locks.request.bind(locks);
+    locks.request = (...args) => new Promise(resolve => {
+      window.allowPreview = () => { locks.request = request; resolve(request(...args)); };
+    });
+  });
+  responses['config.preview'] = { json: { result: { ok: true, revision: 8, mode: 'runtime_reload', restart_required: false } } };
+  await page.click('#config-apply');
+  await page.click('[data-kind=connector]');
+  await expect(page.locator('#agent-connector')).toBeVisible();
+  await page.evaluate(() => window.allowPreview());
+  await expect(page.locator('#agent-refresh')).toBeEnabled();
+  await expect(page.locator('#agent-confirm')).toBeHidden();
+  assert.deepEqual(requests, [statusInput('status')]);
+
+  await page.goBack();
+  let preview;
+  responses['config.preview'] = route => { preview = route; };
+  await page.click('#config-apply');
+  await expect.poll(() => Boolean(preview)).toBe(true);
+  await page.click('[data-kind=connector]');
+  await expect(page.locator('#agent-connector')).toBeVisible();
+  await preview.fulfill({ status: 409, json: { error: 'revision_conflict' } });
+  await expect(page.locator('#agent-refresh')).toBeEnabled();
+  await expect(page.locator('#agent-connector')).toBeVisible();
+  await expect(page.locator('#agent-error')).toBeHidden();
+  await page.goBack();
+  await expect(page.locator('#agent-directory')).toHaveValue('draft');
+});
+
+test('a recovered legacy reply survives an Agent upgrade and a visit to the CI studio', async t => {
+  const { page, responses, status, lookups } = await managed(t);
+  responses['pi.chat'] = { status: 409, json: { error: 'result_unknown' } };
+  await page.locator('.manage').nth(1).click();
+  await expect(page.locator('#agent-tabs')).toBeVisible();
+  await page.click('[data-kind=pi]');
+  await page.fill('#pi-text', 'recover me');
+  await page.click('#pi-send');
+  await expect(page.locator('#pending-state')).toContainText('结果未知');
+  await page.click('#agent .close');
+  status.capabilities = ['config.v2', 'ci.v2', 'pi.v2'];
+  responses['ci.list'] = { json: { result: { runners: [], external: [], jobs: [] } } };
+  let response;
+  responses.lookup = route => { response = route; };
+  await page.locator('.manage').nth(1).click();
+  await page.click('#check-result');
+  await expect.poll(() => Boolean(response)).toBe(true);
+  await page.click('[data-kind=ci]');
+  await expect(page.locator('.st-root h1')).toContainText(build.name);
+  await response.fulfill({ json: { state: 'complete', result: { text: 'recovered after upgrade' } } });
+  await expect(page.locator('#agent-refresh')).toBeEnabled();
+  await page.goBack();
+  await expect(page.locator('#agent-tabs')).toBeVisible();
+  await expect(page.locator('#agent-refresh')).toBeEnabled();
+  await expect(page.locator('#recovered-reply')).toBeVisible();
+  await expect(page.locator('#recovered-reply')).toHaveText('recovered after upgrade');
+  await page.click('#dismiss-reply');
+  await expect(page.locator('#recovered-reply')).toBeEmpty();
+  assert.equal(lookups.length, 2);
+});
+
 test('current device drafts survive studio navigation and clear on device change', async t => {
   const { page, open, responses } = await managedV2(t);
   responses['ci.list'] = { json: { result: { runners: [], external: [], jobs: [] } } };
