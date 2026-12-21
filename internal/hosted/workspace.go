@@ -22,13 +22,14 @@ const workspaceProtocol = "xmesh-workspace-v1"
 // A tab has one transport-authenticated caller for its entire lifetime.
 // Neither transfer IDs nor terminal ownership can migrate to a new tab.
 type workspace struct {
-	ws       *websocket.Conn
-	tenant   *tenant
-	device   deviceView
-	peer     downstream
-	scopes   []string
-	catalog  map[string]string // published name -> actual backend
-	signedIn func() bool
+	ws        *websocket.Conn
+	tenant    *tenant
+	device    deviceView
+	peer      downstream
+	scopes    []string
+	agentDone <-chan struct{}
+	catalog   map[string]string // published name -> actual backend
+	signedIn  func() bool
 
 	mu       sync.Mutex
 	calls    map[uint64]context.CancelFunc
@@ -88,7 +89,7 @@ func (p *Platform) workspace(w http.ResponseWriter, r *http.Request) {
 	}}
 	setup, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if code := s.connect(setup, stop); code != "" {
+	if code := s.connect(setup, stop, p.opts.SaaSWorkspaceGrants); code != "" {
 		s.send(ctx, workspaceReply{Error: code})
 		return
 	}
@@ -103,7 +104,25 @@ func (s *workspace) send(ctx context.Context, value any) bool {
 	return wsjson.Write(write, s.ws, value) == nil
 }
 
-func (s *workspace) connect(ctx context.Context, invalidate context.CancelFunc) string {
+// Extra owner permissions live only as long as the matching authenticated
+// management channel. The Agent still enforces its local file and PTY grants.
+func (s *workspace) addManagedGrants(grants []string) {
+	d := s.device
+	if len(grants) == 0 || (!oauth.Allows(grants, d.Name, "fs_write", "") && !oauth.Allows(grants, d.Name, "pty_open", "")) {
+		return
+	}
+	t := s.tenant
+	t.enrollment.Lock()
+	defer t.enrollment.Unlock()
+	ch := t.agents[d.ID]
+	if ch == nil || ch.mux == nil || ch.generation != d.Generation || ch.ctx.Err() != nil {
+		return
+	}
+	s.agentDone = ch.ctx.Done()
+	s.scopes = slices.Concat(s.scopes, grants)
+}
+
+func (s *workspace) connect(ctx context.Context, invalidate context.CancelFunc, grants []string) string {
 	s.ws.SetReadLimit(1024)
 	kind, raw, err := s.ws.Read(ctx)
 	var hello struct {
@@ -135,6 +154,7 @@ func (s *workspace) connect(ctx context.Context, invalidate context.CancelFunc) 
 	if !oauth.Allows(s.scopes, "", "devices_list", "") {
 		return "policy_denied"
 	}
+	s.addManagedGrants(grants)
 	peer, err := t.openPeer(ctx, d, saaswire.WorkspaceClient, mcpmux.Options{Changed: invalidate})
 	if err != nil {
 		return "device_unavailable"
@@ -179,6 +199,11 @@ func (s *workspace) connect(ctx context.Context, invalidate context.CancelFunc) 
 }
 
 func (s *workspace) authorized() bool {
+	select {
+	case <-s.agentDone:
+		return false
+	default:
+	}
 	grant, ok := s.tenant.trust.Find(s.device.ID)
 	return ok && grant.Generation == s.device.Generation && !s.peer.session.Closed() &&
 		s.tenant.reg.active(s.tenant.id, s.device.ID) && s.tenant.inPlan(s.device.ID)
@@ -201,6 +226,9 @@ func (s *workspace) watch(ctx context.Context, stop context.CancelFunc) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-s.agentDone:
+			stop()
 			return
 		case <-link.C:
 			if !s.online() || s.peer.session.Closed() {

@@ -844,7 +844,7 @@ test('SaaS download defaults follow the current desktop platform and respect mis
 });
 
 test('classic switch uses a verified persistent install and offers the matching rollback', async t => {
-  const version = 'v0.1.0-saas.14';
+  const version = 'v0.1.0-saas.15';
   const installers = { 'install-saas.sh': 'c'.repeat(64), 'install-saas.ps1': 'e'.repeat(64) };
   const { page } = await fixture(t, { saas: { json: { ...release, version, installers } } });
   await page.goto(origin);

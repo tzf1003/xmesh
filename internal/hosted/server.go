@@ -34,6 +34,7 @@ import (
 type Options struct {
 	Dir, Issuer, Fingerprint string
 	Scopes                   []string
+	SaaSWorkspaceGrants      []string
 	Surface                  string
 	Admission                AdmissionHook
 	Usage                    UsageEmitter
@@ -118,6 +119,14 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	}
 	if _, err := oauth.Expand(o.Scopes); err != nil {
 		return nil, err
+	}
+	if _, err := oauth.Expand(o.SaaSWorkspaceGrants); err != nil {
+		return nil, err
+	}
+	for _, grant := range o.SaaSWorkspaceGrants {
+		if !strings.HasPrefix(grant, "fs:write:") && !strings.HasPrefix(grant, "pty:") {
+			return nil, errors.New("SaaS workspace grants accept only fs:write:<device> and pty:<device>")
+		}
 	}
 	if e := privdir.Ensure(o.Dir); e != nil {
 		return nil, e

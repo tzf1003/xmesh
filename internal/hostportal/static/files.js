@@ -168,7 +168,7 @@ export function mountFiles(root, client) {
   const blank = group('file-empty');
   const hint = writable ? el('span', 'work-note', has('fs_upload') ? '可拖入文件上传 · 单个文件 ≤ 64 MiB' : '部分写入操作已授权') :
     button('只读 · 如何开启写入', 'tune', async () => {
-      const details = hello.write_scope ? '平台已允许写入。' : '请管理员在平台 --scopes 中保留原权限并添加 fs:write:' + hello.alias + '，然后重启服务。';
+      const details = hello.write_scope ? '平台已允许写入。' : '确认 SaaS 管理连接在线。请平台管理员在 --saas-workspace-grants 中添加 fs:write:' + hello.alias + '，然后重启服务。';
       const confirmed = await promptAction({ title: '文件写入权限', body: details +
         '在设备配置中选择「开发」并启用所需的文件工具。本机只读锁需要设备管理员在本机确认解除。权限调整后重新连接。',
         label: '查看设备配置', signal });

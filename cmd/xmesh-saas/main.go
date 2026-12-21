@@ -31,7 +31,7 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.14"
+var version = "v0.1.0-saas.15"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas switch [--server https://xs2api.com] [--source 原状态目录] [--readonly] [--route private-direct|relay] [--dry-run]

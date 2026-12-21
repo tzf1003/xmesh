@@ -55,7 +55,7 @@ export function mountTerminal(root, client) {
     const scope = el('code', '', 'pty:' + hello.alias);
     const command = 'xmesh-saas approve --server ' + location.origin + ' --terminal on';
     const steps = el('ol', 'terminal-steps');
-    if (!hello.terminal_scope) steps.append(el('li', '', '请平台管理员在服务端 --scopes 中保留原权限并添加 ', scope, '，然后重启服务。'));
+    if (!hello.terminal_scope) steps.append(el('li', '', '确认 SaaS 管理连接在线。请平台管理员在 --saas-workspace-grants 中添加 ', scope, '，然后重启服务。'));
     steps.append(el('li', '', '将设备访问权限设为「开发」。在设备本机暂停 Agent，执行下方命令并核对授权。'),
       el('li', '', group('terminal-command', el('code', '', command), glyphButton('复制授权命令', 'copy', () => copy(command, toast)))),
       el('li', '', '启动更新后的 Agent，回到这里重新连接。使用 --terminal off 可在本机撤销。'));

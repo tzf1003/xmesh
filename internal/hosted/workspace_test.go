@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/tzf1003/xmesh/internal/hostwire"
+	"github.com/tzf1003/xmesh/internal/oauth"
 	"github.com/tzf1003/xmesh/internal/saasagent"
 )
 
@@ -191,6 +192,70 @@ func TestWorkspaceFilesAndTerminal(t *testing.T) {
 	}
 	c.call("pty_close", `{"session_id":"`+id+`"}`, "")
 	c.call("pty_read", `{"session_id":"`+id+`"}`, "terminal_unavailable")
+}
+
+func TestWorkspaceManagedGrants(t *testing.T) {
+	f, opt := startControlAgentWithGrants(t, nil, []string{"fs:write:laptop", "pty:*"}, func(o *saasagent.Options) {
+		o.ReadOnly = false
+		o.Terminal = true
+	})
+	ten, err := f.p.getTenant(opt.Binding.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var channel *agentChannel
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
+		ten.enrollment.Lock()
+		channel = ten.agents[opt.Binding.DeviceID]
+		ten.enrollment.Unlock()
+		if channel != nil && channel.mux != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if channel == nil || channel.mux == nil {
+		t.Fatal("SaaS channel unavailable")
+	}
+	c := openWorkspace(t, f, opt, f.owner, "")
+	for _, tool := range []string{"fs_write", "pty_open"} {
+		if !slices.Contains(c.tools, tool) || oauth.Allows(f.p.opts.Scopes, opt.Name, tool, "") {
+			t.Fatalf("expected owner-only grant for %s", tool)
+		}
+	}
+	c.call("fs_write", `{"path":"sample.txt","content":"hello"}`, "")
+	channel.cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	if _, _, err := c.ws.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("workspace survived replacement of its management channel")
+	}
+}
+
+func TestWorkspaceGrantsRequireMatchingManagedAgent(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ch := &agentChannel{generation: 4, ctx: ctx, mux: &agentMux{}}
+	ten := &tenant{agents: map[string]*agentChannel{"managed": ch}}
+	for _, d := range []deviceView{{ID: "classic", Name: "studio", Generation: 4}, {ID: "managed", Name: "studio", Generation: 3}, {ID: "managed", Name: "other", Generation: 4}} {
+		s := &workspace{tenant: ten, device: d, scopes: []string{"devices:read"}}
+		s.addManagedGrants([]string{"fs:write:studio", "pty:studio"})
+		if len(s.scopes) != 1 || s.agentDone != nil {
+			t.Fatal("unmatched managed grant")
+		}
+	}
+	cancel()
+	s := &workspace{tenant: ten, device: deviceView{ID: "managed", Name: "studio", Generation: 4}}
+	s.addManagedGrants([]string{"pty:*"})
+	if len(s.scopes) != 0 {
+		t.Fatal("inactive channel granted access")
+	}
+	for _, grant := range []string{"exec:*", "fs:*", "pty:", "backend:*:*", "fs:write:bad/name"} {
+		p, err := Open(t.Context(), Options{Dir: t.TempDir(), Issuer: "https://example.test", Fingerprint: strings.Repeat("a", 64), SaaSWorkspaceGrants: []string{grant}})
+		if err == nil {
+			p.Close()
+			t.Fatalf("accepted %s", grant)
+		}
+	}
 }
 
 func TestWorkspaceLocalTerminalOptIn(t *testing.T) {

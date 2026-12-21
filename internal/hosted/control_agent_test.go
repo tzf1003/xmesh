@@ -28,6 +28,11 @@ func newControlAgent(t *testing.T) (*resultFixture, saasagent.Options) {
 
 func startControlAgent(t *testing.T, scopes []string, configure func(*saasagent.Options), expectedExit ...error) (*resultFixture, saasagent.Options) {
 	t.Helper()
+	return startControlAgentWithGrants(t, scopes, nil, configure, expectedExit...)
+}
+
+func startControlAgentWithGrants(t *testing.T, scopes, grants []string, configure func(*saasagent.Options), expectedExit ...error) (*resultFixture, saasagent.Options) {
+	t.Helper()
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
 	t.Setenv("HOME", t.TempDir())
@@ -37,7 +42,7 @@ func startControlAgent(t *testing.T, scopes []string, configure func(*saasagent.
 	cert := registryKey(t).TLSCertificate()
 	srv := httptest.NewUnstartedServer(nil)
 	t.Cleanup(srv.Close)
-	p, err := Open(t.Context(), Options{Dir: t.TempDir(), Issuer: "https://" + srv.Listener.Addr().String(), Fingerprint: hostwire.Fingerprint(cert.Leaf), Scopes: scopes})
+	p, err := Open(t.Context(), Options{Dir: t.TempDir(), Issuer: "https://" + srv.Listener.Addr().String(), Fingerprint: hostwire.Fingerprint(cert.Leaf), Scopes: scopes, SaaSWorkspaceGrants: grants})
 	if err != nil {
 		t.Fatal(err)
 	}

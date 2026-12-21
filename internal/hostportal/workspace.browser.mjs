@@ -14,7 +14,7 @@ const { SERVER_BIN, SAAS_BIN, PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, XMESH_PORTAL_
 const options = { skip: !SERVER_BIN || !SAAS_BIN, timeout: 90000 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function workspace(t, scopes, flags) {
+async function workspace(t, scopes, flags, grants = '') {
   const root = await mkdtemp(join(tmpdir(), 'xw-')), dir = join(root, 'work');
   const children = [], faults = [];
   let browser;
@@ -57,7 +57,7 @@ async function workspace(t, scopes, flags) {
       });
     });
   }
-  const origin = await launch(SERVER_BIN, ['--local', '--listen', '127.0.0.1:0', '--state-dir', join(root, 'edge'), '--scopes', scopes],
+  const origin = await launch(SERVER_BIN, ['--local', '--listen', '127.0.0.1:0', '--state-dir', join(root, 'edge'), '--scopes', scopes, '--saas-workspace-grants', grants],
     /listening (https:\/\/127\.0\.0\.1:\d+)$/);
   browser = await chromium.launch({ executablePath: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args: ['--no-proxy-server'] });
   const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block', locale: 'zh-CN',
@@ -136,7 +136,7 @@ async function workspace(t, scopes, flags) {
 }
 
 test('account workspace calls local tools, manages files and maintains a real interactive PTY', options, async t => {
-  const { page, dir, click, nav, check, screenshot } = await workspace(t, 'devices:read sys:* fs:* pty:*', ['--terminal', 'on']);
+  const { page, dir, click, nav, check, screenshot } = await workspace(t, 'devices:read sys:* fs:read:*', ['--terminal', 'on'], 'fs:write:* pty:*');
   await check('overview');
   await page.setViewportSize({ width: 320, height: 680 });
   await click('更多功能');
@@ -364,6 +364,7 @@ test('readonly workspace exposes no file mutations and explains terminal consent
   const { page, nav, check, agent } = await workspace(t, 'devices:read sys:* fs:read:*', ['--readonly']);
   await nav('terminal');
   await expect(page.locator('.terminal-help')).toContainText('终端需要单独授权');
+  await expect(page.locator('.terminal-help')).toContainText('--saas-workspace-grants');
   await expect(page.locator('.terminal-command')).toContainText('--terminal on');
   await check('terminal-help');
   await nav('files');
@@ -420,6 +421,6 @@ test('switching devices separates file state and a locally withdrawn PTY grant s
   await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeEnabled();
   await verifyRestart('off');
   await expect(page.locator('.terminal-help')).toBeVisible();
-  await expect(page.locator('.terminal-help')).not.toContainText('--scopes');
+  await expect(page.locator('.terminal-help')).not.toContainText('--saas-workspace-grants');
   assert.deepEqual(await page.evaluate(() => window.violations), []);
 });

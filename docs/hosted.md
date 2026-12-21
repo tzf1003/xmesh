@@ -73,7 +73,7 @@ rtk ./xmesh-server --listen :443 --issuer https://mesh.example.com \
 
 ## 授权和数据范围
 
-账号工作台也受 `--scopes` 限制，默认可测试系统和只读文件工具。按需加入 `fs:write:<设备别名>` 或 `pty:<设备别名>`，前者开放工作区写入，后者允许使用本机单独批准的终端。调整上限也影响 OAuth 客户端可申请的权限，请按部署范围选择。SaaS Agent 向控制台单独授权终端，经典节点需检查各自的入口策略。终端具有设备系统用户权限。
+账号工作台以 `--scopes` 为基础，默认可测试系统和只读文件工具。对管理连接在线的 SaaS Agent，可用 `--saas-workspace-grants "fs:write:studio pty:studio"` 单独允许账号在设备 `studio` 上写入工作区、打开本机已批准的终端。参数默认为空，支持按需选择其中一项。别名匹配所有租户中同名设备，`*` 匹配所有设备。附加授权随对应管理连接结束而失效。经典节点和 OAuth 客户端继续使用原有权限。终端具有设备系统用户权限。
 
 `--scopes` 指定 OAuth 动态注册上限，默认为 `devices:read sys:* fs:read:*`。客户端和用户可缩减授权。设备端独立执行 `agent.authz`、`agent.cwd_policy` 及 `agent.policy`。`tag:*` 同样匹配 `tag:ingress`，请审核所有匹配的规则。平台有能力查看转发中的参数和结果，务必只信任自己认可的运营方。设备侧可从以下只读授权起步，合并到节点已有配置并移除冲突的宽泛授权。
 
