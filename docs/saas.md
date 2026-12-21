@@ -11,6 +11,10 @@
 
 ## 在控制台操作设备
 
+在「设备总览」点击「管理」，可查看「设备配置」「基本资料」和「日志与更新」。从详情页点击侧栏的「连接器」「CI 运行器」或「Pi 模型与对话」会直接打开这台设备的服务。切换这三项服务后，用浏览器后退可回到原来的页签和草稿。再次点击当前服务的侧栏入口可查看全部设备。
+
+「开发」显示为灰色且设备已锁定只读时，展开访问权限下方的「如何解除本机只读锁？」。按提示在设备上核对并授权，重启 Agent 后刷新页面，再选择「开发」并应用配置。
+
 打开「设备总览」，从在线设备进入「调用测试」「文件管理」或「终端」。也可以从导航进入，在页首选择设备。手机上的配置与记录入口在「更多功能」里。三页共用当前设备连接，切换页面会保留目录、调用表单和运行中的终端。
 
 | 操作 | 使用方法 |
@@ -36,7 +40,7 @@ rtk xmesh-saas approve --server https://xs2api.com --terminal on
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.16) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.17) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com
@@ -49,7 +53,7 @@ rtk xmesh-saas status
 rtk xmesh-saas connect --server https://xs2api.com --background
 ```
 
-后台服务沿用本机已确认的工作区、只读锁与连接器偏好。在「设备管理 → 连接器」确认设备和 MCP 权限，或在另一终端执行 `connector enable`。已运行的新版 Agent 通过当前用户的本机认证通道接收请求，CLI 首次启用会通过浏览器完成 OAuth PKCE 登录。设备在线只表示管理连接已建立。请以连接器就绪状态及 MCP 实际调用为准。macOS 使用 launchd，Linux 使用 systemd 用户服务和 Secret Service，Windows 使用当前用户登录任务。需要可用的系统钥匙串和交互登录会话。
+后台服务沿用本机已确认的工作区、只读锁与连接器偏好。从侧栏打开「连接器」，确认设备和 MCP 权限，或在另一终端执行 `connector enable`。已运行的新版 Agent 通过当前用户的本机认证通道接收请求，CLI 首次启用会通过浏览器完成 OAuth PKCE 登录。设备在线只表示管理连接已建立。请以连接器就绪状态及 MCP 实际调用为准。macOS 使用 launchd，Linux 使用 systemd 用户服务和 Secret Service，Windows 使用当前用户登录任务。需要可用的系统钥匙串和交互登录会话。
 
 ```sh
 rtk xmesh-saas connector enable --server https://xs2api.com
@@ -72,9 +76,9 @@ rtk xmesh-saas connector disable
 - **仅云端中继**使用 `--route relay`，关闭本机设备直连和 STUN。HTTP 代理由 Go 的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 环境变量控制。企业网络需允许平台 HTTPS、OAuth 回调和本机回环通信。
 - `connector status` 和控制台连接详情显示上一次协商路径、握手时间、计数与 trace。云端 URL 由 SaaS 解析 MCP 请求。使用本地连接器时，设备之间的工具帧在直连和中继路径都由端点加密。浏览器配置、CI 和 Pi 对话会经过管理服务。详见[私有连接契约](contracts/saas-private.md)。
 - 初始开发权限覆盖已确认工作区内的文件操作与系统信息。最终范围还受平台权限上限、授权者选择和设备只读锁限制。服务端默认 `devices:read sys:* fs:read:*`。确需写入时在专用部署配置 `--scopes 'devices:read sys:* fs:*'`，控制台重新连接，OAuth 客户端重新授权。终端需按上文单独启用。
-- 在「CI 管理」保存 GitHub、GitLab、Gitea 或 Forgejo 来源，再进入设备的「CI 运行器」选择来源、范围和目标。先验证配置，再绑定。隔离运行需要设备预置可信镜像。本机模式下，工作流拥有当前执行账户的权限。只绑定可信目标。已有运行器需逐一确认接管。
-- 在「Pi 模型中心」保存网关、凭据和多个模型，选择目标设备和模型子集，再确认下发。在设备的「Pi 对话」选择已生效的配置与模型。设备需要 Node.js 22.19 或更高版本和可用的系统凭据存储。详见 [Pi 配置](../packages/saas-pi/README.md)。
-- 在「配置中心」预览模板，在「任务中心」核对各设备回执。上线、备份与撤销流程见[管理契约](contracts/saas-control.md)。
+- 在「CI 运行器」保存 GitHub、GitLab、Gitea 或 Forgejo 来源，再选择目标设备、来源和范围。先验证配置，再绑定。隔离运行需要设备预置可信镜像。本机模式下，工作流拥有当前执行账户的权限。只绑定可信目标。已有运行器需逐一确认接管。
+- 在「Pi 模型与对话」保存网关、凭据和多个模型，选择目标设备和模型子集，再确认下发。点击目标设备旁的「打开对话」，选择已生效的配置与模型。设备需要 Node.js 22.19 或更高版本和可用的系统凭据存储。详见 [Pi 配置](../packages/saas-pi/README.md)。
+- 在「配置模板」预览模板，在「下发任务」核对各设备回执。上线、备份与撤销流程见[管理契约](contracts/saas-control.md)。
 
 ## 从经典版切换到 SaaS
 

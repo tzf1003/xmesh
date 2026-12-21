@@ -156,13 +156,16 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
   await expect(page.locator('#devices h3')).toHaveText('本地构建机');
   await page.click('.manage:enabled');
   await expect(page.locator('#agent-retention')).toHaveValue('15');
-  await page.click('#tab-ci');
+  await expect(page.locator('#agent-tabs')).toBeVisible();
+  await page.click('[data-kind=ci]');
   await expect(page.locator('.st-root')).toContainText('托管实例 · 0');
   await click('读取作业');
   await expect.poll(() => actions.at(-1)).toBe('ci.jobs');
   await expect(page.locator('.st-root [role=status]')).toBeEmpty();
   await expect(page.locator('.st-root [role=alert]')).toBeHidden();
   await page.click('[data-kind=pi]');
+  await expect(page.locator('.st-root h1')).toHaveText('本地构建机 · Pi 对话');
+  await click('返回Pi 模型中心');
   await click('新建模型配置');
   await field('provider').selectOption('local');
   await field('name').fill('回环模型');
@@ -180,7 +183,8 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
   await capture('tasks');
   await page.click('[data-kind=overview]');
   await page.click('.manage:enabled');
-  await page.click('#tab-pi');
+  await expect(page.locator('#agent-tabs')).toBeVisible();
+  await page.click('[data-kind=pi]');
   await expect(field('model')).toHaveValue('mock-chat');
   for (const n of [1, 2, 3]) {
     if (n === 3) {
@@ -209,7 +213,8 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
     await other.locator('#credentials input[autocomplete^=current-]').fill(loginSecret);
     await other.click('#signin');
     await other.click('.manage:enabled');
-    await other.click('#tab-pi');
+    await expect(other.locator('#agent-tabs')).toBeVisible();
+    await other.click('[data-kind=pi]');
     await other.locator('.st-session').filter({hasText:'message 1'}).click();
     await expect(other.locator('.st-message').last()).toContainText('reply 2');
     await other.locator('.st-root [name=text]').fill('message 4');

@@ -77,6 +77,9 @@ const actions = {
 const size = text => new TextEncoder().encode(text).length;
 const string = value => typeof value === 'string';
 
+function supportsStudio(status, kind) {
+  return ['ci', 'pi'].includes(kind) && Array.isArray(status?.capabilities) && status.capabilities.includes(kind + '.v2');
+}
 function validStatus(status) {
   const config = status?.config;
   return status?.role === 'agent' && string(status.version) && string(status.route) &&
@@ -161,10 +164,11 @@ function renderHealth(info, active, notice) {
   return direct && validCount(info.quic_rtt_ms) ? `　RTT ${latency(info.quic_rtt_ms)}` : '';
 }
 
-export function setupAgent({ api, message, notice, renderTime, bytes, signOut, saveTemplate, tenant, openStudio, metadataSaved }) {
+export function setupAgent({ api, message, notice, renderTime, bytes, signOut, saveTemplate, tenant, metadataSaved }) {
   const workspace = editor($('config-form'));
   const panel = $('agent'), confirmation = $('agent-confirm');
   const tabs = [...$('agent-tabs').querySelectorAll('[role=tab]')];
+  const services = new Map([['connector', '连接器'], ['ci', 'GitHub Actions'], ['pi', 'Pi 对话']]);
   const inFlight = new Set();
   // Keep only lookup metadata across device views, scoped to the signed-in page.
   const pending = new Map();
@@ -244,14 +248,23 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     const trace = string(info.trace_id) && /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(info.trace_id);
     notice('connector-trace', trace ? `Trace ID · ${info.trace_id}` : '');
   }
-  for (const [id, source, label] of [['copy-connector-config', 'connector-url', 'MCP 配置，请在已安装 xmesh-saas 的连接器设备上使用'], ['copy-connector-url', 'connector-url', '本地 MCP 地址'], ['copy-connector', 'connector-command', '启用命令']]) {
+  $('access-command').textContent = `xmesh-saas approve --server ${location.origin} --unlock-readonly`;
+  for (const [id, source, label] of [
+    ['copy-access', 'access-command', '本机授权命令'],
+    ['copy-connector-config', 'connector-url', 'MCP 配置，请在已安装 xmesh-saas 的连接器设备上使用'],
+    ['copy-connector-url', 'connector-url', '本地 MCP 地址'],
+    ['copy-connector', 'connector-command', '启用命令'],
+  ]) {
     $(id).addEventListener('click', async () => {
       const session = current, value = $(source).textContent;
       if (!session || !value || $(id).hidden) return;
       try {
         const content = id === 'copy-connector-config' ? JSON.stringify({ mcpServers: { xmesh: { command: 'xmesh-saas', args: ['connector', 'stdio', '--server', location.origin] } } }, null, 2) : value;
         await navigator.clipboard.writeText(content);
-        if (session === current) feedback(`已复制${label}`);
+        if (session === current) {
+          if (id === 'copy-access') session.view.toast(`已复制${label}`);
+          else feedback(`已复制${label}`);
+        }
       } catch {
         if (session === current) feedback('', '复制失败，请选中文本手动复制。');
       }
@@ -259,25 +272,32 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   }
 
   function selectTab(selected) {
+    current.tab = selected;
     for (const tab of tabs) {
       tab.setAttribute('aria-selected', String(tab === selected));
       tab.tabIndex = tab === selected ? 0 : -1;
-      $(tab.getAttribute('aria-controls')).hidden = tab !== selected;
+      $(tab.getAttribute('aria-controls')).hidden = tab !== selected || current.section !== 'device';
     }
     $('agent-body').scrollTop = 0;
-    feedback();
+    if (!current.busy) feedback();
   }
-  for (const tab of tabs) tab.addEventListener('click', () => {
-    if (tab.dataset.studio) openStudio(tab.dataset.studio, current.id);
-    else selectTab(tab);
-  });
+  function showSection(section) {
+    confirmation.close();
+    current.section = section;
+    $('agent-title').textContent = services.get(section) || '设备详情';
+    panel.querySelector('.close').setAttribute('aria-label', section === 'connector' ? '返回连接器列表' : '返回设备列表');
+    $('agent-tabs').hidden = section !== 'device' || $('agent-body').hidden;
+    for (const key of services.keys()) $('agent-' + key).hidden = key !== section;
+    selectTab(current.tab || tabs[0]);
+  }
+  for (const tab of tabs) tab.addEventListener('click', () => selectTab(tab));
   $('agent-tabs').addEventListener('keydown', event => {
     const i = tabs.indexOf(event.target);
     const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[event.key];
     if (!Number.isInteger(next)) return;
     event.preventDefault();
     const tab = tabs[(next + tabs.length) % tabs.length];
-    if (!tab.dataset.studio) selectTab(tab);
+    selectTab(tab);
     tab.focus();
   });
 
@@ -296,7 +316,15 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('device-rollback').disabled = blocked || dirty || (!staged && current.status.config.revision <= 1);
     $('service-startup').disabled = blocked || dirty || !current.status.startup?.supported;
     $('service-relaunch').disabled = blocked || dirty || current.ciBusy || !!current.restart;
-    $('config-form').querySelector('[value=developer]').disabled = blocked || !!current.status.readonly_lock;
+    const developer = $('config-form').querySelector('[value=developer]');
+    const locked = !!current.status.readonly_lock;
+    developer.disabled = blocked || locked;
+    $('access-help').hidden = !locked;
+    if (locked) developer.setAttribute('aria-describedby', 'access-help');
+    else {
+      developer.removeAttribute('aria-describedby');
+      $('access-help').open = false;
+    }
     $('config-revert').disabled = blocked || (!dirty && !conflict);
     $('config-apply').disabled = blocked || staged || conflict || !dirty;
   }
@@ -395,13 +423,8 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-route').textContent = status.route === 'relay' ? '仅云端中继' : ['private-direct', 'auto'].includes(status.route) ? '自动连接（推荐）' : '—';
     const capabilities = Array.isArray(status.capabilities) ? status.capabilities : [];
     renderConnector(status.connector, capabilities.includes('connector.v2'));
-    $('config-form').querySelector('details').hidden = !capabilities.includes('config.v2');
+    $('config-form').querySelector('.advanced').hidden = !capabilities.includes('config.v2');
     renderSettings(status, capabilities.includes('config.v2'));
-    for (const kind of ['ci', 'pi']) {
-      const tab = $(`tab-${kind}`);
-      tab.dataset.studio = capabilities.includes(`${kind}.v2`) ? kind : '';
-      if (kind === 'ci') tab.lastChild.textContent = tab.dataset.studio ? 'CI 运行器' : 'GitHub Actions';
-    }
     renderTime($('agent-started'), status.started_at);
     $('agent-revision').textContent = `版本 ${config.revision}`;
     // A repository or Pi update also reads status. Keep independent drafts and never
@@ -427,11 +450,12 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     if (!previous || current.accepted === 'pi.configure') settings(!configured);
     current.status = status;
     current.accepted = null;
-    $('agent-tabs').hidden = $('agent-body').hidden = false;
+    $('agent-tabs').hidden = current.section !== 'device';
+    $('agent-body').hidden = false;
   }
 
   function active(session) {
-    return current === session && !panel.hidden && !session.controller.signal.aborted;
+    return current === session && !session.controller.signal.aborted;
   }
 
   // Hold the device lock through the status readback. Reject concurrent clicks
@@ -514,10 +538,12 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   }
 
   async function preview(session, input) {
+    const view = session.view;
     const { result } = await api('agent', { device_id: session.id, action: 'config.preview', request_id: requestID(), input }, {
       signal: session.controller.signal, timeoutMs: 90000,
     });
     if (!active(session)) return;
+    if (session.view !== view) return feedback();
     if (result?.ok !== true) return feedback('', '请重新校验配置。');
     if (result.mode === 'unchanged') return feedback('设备已使用这份配置。');
     const stage = result.mode === 'process_restart';
@@ -595,18 +621,18 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
         const result = operation ? await lookup(session, operation) : await submit(session, action, input);
         if (!active(session) || !result) return;
         if (operation) action = operation.action;
-        pending.delete(session.id);
         if (action === 'pi.chat') {
-          selectTab($('tab-pi'));
           if ($('pi-text').value) appendMessage('你', $('pi-text').value);
           appendMessage('Pi', result.text);
           $('pi-text').value = '';
-          if ($('agent-body').hidden) {
+          if (operation && (session.section !== 'pi' || $('agent-body').hidden)) {
             notice('recovered-reply', result.text);
-            return feedback('已找回 Pi 回复');
-          }
-          return feedback();
+            feedback('已找回 Pi 回复');
+          } else feedback(session.section === 'pi' ? '' : 'Pi 已回复，可在对话中查看。');
+          pending.delete(session.id);
+          return;
         }
+        pending.delete(session.id);
         session.accepted = action;
         if (action === 'update.apply') {
           session.release = null;
@@ -636,6 +662,8 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       }
       readback(session, result);
       render(result);
+      // A direct service link may arrive before we know the Agent's capabilities.
+      if (supportsStudio(result, session.section)) session.view.open(session.section, session.id);
     } catch (error) {
       if (!active(session)) return;
       if (error.status === 401) return signOut('登录已过期，请重新登录。');
@@ -685,7 +713,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     lock(true);
     try {
       const data = profileData();
-      const { item } = await view.control({ op: 'metadata', id: session.id, revision, data });
+      const { item } = await view.control({ op: 'metadata', id: session.id, revision, data }, session.controller.signal);
       if (!active(session)) return;
       if (item?.revision !== revision + 1) throw new Error();
       device.metadata = item;
@@ -803,7 +831,9 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-started').removeAttribute('title');
     for (const id of ['profile-id', 'profile-revision', 'log-retention', 'active-tools', 'update-current', 'update-latest', 'update-note', 'update-signature', 'device-changes', 'device-platform', 'device-root', 'device-lock', 'staged-changes', 'service-note']) $(id).textContent = '';
     clearInterval(currentPoll);
-    $('config-form').querySelector('details').open = false;
+    for (const details of $('config-form').querySelectorAll('details')) details.open = false;
+    $('access-help').hidden = true;
+    $('config-form').querySelector('[value=developer]').removeAttribute('aria-describedby');
     $('runners').replaceChildren();
     notice('recovered-reply');
     renderConnector();
@@ -815,8 +845,25 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   window.addEventListener('pagehide', close);
   return {
     hasPending: id => pending.has(id),
-    open(id, name, shortID, online, tab, device, view) {
-      if (current?.id === id && !panel.hidden) return;
+    needsPanel: (id, kind) => current?.id !== id || !supportsStudio(current.status, kind),
+    // The studio owns its own requests. Keep the device form and pending receipts
+    // alive until the user leaves this device, even while its panel is hidden.
+    suspend(id, view) {
+      if (current?.id !== id) return close();
+      confirmation.close();
+      current.section = 'studio';
+      current.view = view;
+      panel.hidden = true;
+    },
+    open(id, name, shortID, online, section, device, view) {
+      if (current?.id === id) {
+        const refresh = panel.hidden || $('agent-body').hidden;
+        panel.hidden = false;
+        current.view = view;
+        showSection(section);
+        if (online && !current.busy && refresh) void run();
+        return;
+      }
       if (current) close();
       current = { id, device, view, originalName: device.metadata?.name ? null : device.name, controller: new AbortController() };
       profile(device);
@@ -824,12 +871,12 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       $('agent-name').textContent = name;
       $('agent-id').textContent = shortID;
       $('agent-id').title = id;
-      selectTab($(`tab-${tab}`) || tabs[0]);
+      showSection(section);
       panel.hidden = false;
       if (online) {
         void run();
         currentPoll = setInterval(() => {
-          if (!document.hidden && !confirmation.open && !$('agent-connector').hidden && !$('connector-controls').hidden &&
+          if (!document.hidden && !panel.hidden && current.section === 'connector' && !confirmation.open && !$('connector-controls').hidden &&
               !current.busy && !pending.has(current.id)) void run();
         }, 15000);
       }

@@ -262,6 +262,7 @@ function renderTime(element, raw) {
 const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut,
   saveTemplate: config => control.fromDevice(config), tenant: () => account?.tenant_id,
   metadataSaved(device) {
+    control.renamed(device);
     const index = displayedDevices.findIndex(entry => entry.row.querySelector('code').title === device.device_id);
     if (index < 0) return;
     const updated = displayEntry(device);
@@ -269,7 +270,6 @@ const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut,
     displayedDevices[index] = updated;
     filterDevices();
   },
-  openStudio: (kind, id) => control.open(kind, id),
 });
 const control = setupControl({ api, agent, message, toast, signOut, renderTime, reportLine,
   onReturn: signal => perform($('refresh'), 'console-error', () => refresh(signal)) });

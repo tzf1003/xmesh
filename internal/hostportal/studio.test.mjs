@@ -33,7 +33,7 @@ const boot = `
       const data = await res.json();
       if (!res.ok) throw { code: data.error, status: res.status };
       return data;
-    }, agent: { close() {} }, toast() {}, signOut() {}, message: () => '请求失败', renderTime: String
+    }, agent: { close() {}, needsPanel() { return false; }, suspend() {} }, toast() {}, signOut() {}, message: () => '请求失败', renderTime: String
   });
   await import('./studio.js');
   window.connect = online => { devices[1].online = online; control.update(devices); };

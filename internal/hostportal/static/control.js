@@ -95,6 +95,19 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
       more.focus();
     }
   });
+  const links = [...nav.querySelectorAll('a')];
+  const services = new Set(['connector', 'ci', 'pi']);
+  function linkDevice(device, kind) {
+    for (const link of links) {
+      const key = link.dataset.kind;
+      if (!workModes.has(key) && !services.has(key)) continue;
+      // The active service links back to its catalog. Other entries follow the device.
+      const scoped = device && key !== kind;
+      link.setAttribute('href', '#' + key + (scoped ? '/' + encodeURIComponent(device.device_id) : ''));
+      if (scoped) link.title = (device.name || short(device.device_id)) + ' · ' + link.textContent;
+      else link.removeAttribute('title');
+    }
+  }
   const workspace = setupWorkspace({ open, api, toast, signOut });
   const renderers = new Map();
   let devices = [], active, seed;
@@ -104,6 +117,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     active?.controller.abort();
     active = seed = undefined;
     devices = [];
+    linkDevice();
     agent.close();
     page.replaceChildren();
     page.hidden = nav.hidden = true;
@@ -124,8 +138,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
   function describe(error) {
     return ciFailure(error.code) || failures.get(error.code) || message(error);
   }
-  async function request(view, payload) {
-    const signal = view?.controller.signal;
+  async function request(signal, payload) {
     if (!signal || signal.aborted) throw new DOMException('View closed', 'AbortError');
     try {
       const data = await api('control', payload, { signal, timeoutMs: 90000 });
@@ -136,7 +149,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
       throw error;
     }
   }
-  const studio = Object.freeze({ mount, open, toast, control: payload => request(active, payload),
+  const studio = Object.freeze({ mount, open, toast, control: payload => request(active?.controller.signal, payload),
     devices: () => devices.map(device => ({ ...device })), message: describe });
   window.xmeshStudio = studio;
 
@@ -146,13 +159,15 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     const [kind, raw] = location.hash.slice(1).split('/');
     let id = '';
     try { id = decodeURIComponent(raw || ''); } catch { /* Invalid fragment. */ }
-    const detail = kind === 'device' || (kind === 'connector' && id);
+    const device = id && devices.find(d => d.device_id === id);
+    const scoped = device?.online && (kind === 'device' || services.has(kind));
+    const detail = kind === 'device' || (kind === 'connector' && id) || (scoped && agent.needsPanel(id, kind));
     const selected = kind === 'device' ? 'overview' : kind;
-    const links = [...nav.querySelectorAll('a')];
     if (kind && !links.some(link => link.dataset.kind === selected)) return open('overview');
     const work = workModes.has(kind);
     const previous = active?.kind;
     if (!workspace.navigate(kind, id, devices)) return;
+    linkDevice(scoped ? device : null, kind);
     for (const link of links) {
       if (link.dataset.kind === (selected || 'overview')) {
         link.setAttribute('aria-current', 'page');
@@ -161,11 +176,11 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
       else link.removeAttribute('aria-current');
     }
     active?.controller.abort();
-    agent.close();
+    if (!detail && !scoped) agent.close();
     const root = node('div');
     const view = active = { kind, id, controller: new AbortController() };
     const signal = view.controller.signal;
-    const api = { ...studio, control: payload => request(view, payload),
+    const api = { ...studio, control: (payload, lifetime = signal) => request(lifetime, payload),
       open: (...args) => { if (!signal.aborted) open(...args); },
       toast: (...args) => { if (!signal.aborted) toast(...args); } };
     const draft = seed;
@@ -174,19 +189,19 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     $('overview-page').hidden = !overview;
     page.replaceChildren(root);
     page.hidden = overview || detail || work;
-    document.title = `${detail ? '设备详情' : nav.querySelector('[aria-current]')?.textContent || '云控制台'} · xmesh`;
+    document.title = `${kind === 'device' ? '设备详情' : nav.querySelector('[aria-current]')?.textContent || '云控制台'} · xmesh`;
     window.scrollTo(0, 0);
     if (overview && workModes.has(previous)) onReturn?.(signal);
     if (overview || work) return;
     if (detail) {
-      const device = devices.find(d => d.device_id === id);
       if (!device || (!device.online && !agent.hasPending(id))) {
         toast('请在设备上线后打开详情。', 'error');
         return open('overview');
       }
-      agent.open(id, device.name || id, short(id), device.online, kind === 'connector' ? 'connector' : 'config', device, api);
+      agent.open(id, device.name || id, short(id), device.online, kind, device, api);
       return;
     }
+    if (scoped) agent.suspend(id, api);
     root.append(node('p', '正在加载…', 'control-empty'));
     const render = renderers.get(kind) || { template: templates, connector: connectors, tasks: records, audit: records }[kind];
     if (!render) return root.replaceChildren(node('p', '正在加载工作区…', 'control-empty'));
@@ -202,6 +217,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
   window.addEventListener('pagehide', () => { active?.controller.abort(); workspace.reset(); });
   return {
     open, reset, canLeave: workspace.canLeave,
+    renamed(device) { if (active?.id === device.device_id) linkDevice(device, active.kind); },
     fromDevice(config) { seed = config; open('template', 'new'); },
     update(items) {
       devices = items;
@@ -262,9 +278,11 @@ function editTemplate({ root, api }, back, item, config = { directory: '.', acce
   name.value = item?.name || '';
   label.append(name);
   const fields = $('config-form').querySelector('.config-editor').cloneNode(true);
+  fields.querySelector('#access-help').remove();
+  fields.querySelector('[value=developer]').removeAttribute('aria-describedby');
   for (const field of fields.querySelectorAll('[id]')) field.id = `template-${field.id}`;
   for (const field of fields.querySelectorAll('[aria-describedby]')) field.setAttribute('aria-describedby', `template-${field.getAttribute('aria-describedby')}`);
-  fields.querySelector('details').hidden = false;
+  fields.querySelector('.advanced').hidden = false;
   for (const field of fields.querySelectorAll('input, select, textarea')) field.disabled = false;
   const save = node('button', '保存模板', 'primary');
   const remove = button('删除模板', () => {

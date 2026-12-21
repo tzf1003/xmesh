@@ -74,7 +74,7 @@
         <div id="nav-services">
           <span class="nav-caption">配置与服务</span>
           <a href="#template" data-kind="template"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>配置模板</a>
-          <a href="#pi" data-kind="pi"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#chat"/></svg>Pi 模型</a>
+          <a href="#pi" data-kind="pi"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#chat"/></svg>Pi 模型与对话</a>
           <a href="#ci" data-kind="ci"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg>CI 运行器</a>
           <a href="#connector" data-kind="connector"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>连接器</a>
           <span class="nav-caption">运行记录</span>
@@ -181,11 +181,8 @@
         </header>
         <div id="agent-tabs" role="tablist" aria-label="设备管理" hidden>
           <button id="tab-config" role="tab" aria-controls="agent-config"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>设备配置</button>
-          <button id="tab-connector" role="tab" aria-controls="agent-connector"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>连接器</button>
-          <button id="tab-ci" role="tab" aria-controls="agent-ci"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg>GitHub Actions</button>
-          <button id="tab-pi" role="tab" aria-controls="agent-pi"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#chat"/></svg>Pi 对话</button>
-          <button id="tab-profile" role="tab" aria-controls="agent-profile">基本资料</button>
-          <button id="tab-maintenance" role="tab" aria-controls="agent-maintenance">日志与更新</button>
+          <button id="tab-profile" role="tab" aria-controls="agent-profile"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg>基本资料</button>
+          <button id="tab-maintenance" role="tab" aria-controls="agent-maintenance"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#history"/></svg>日志与更新</button>
         </div>
         <p id="agent-error" class="error" role="alert" hidden></p>
         <p id="agent-feedback" role="status" hidden></p>
@@ -239,6 +236,12 @@
                   <label><input type="radio" name="access" value="readonly"><span>只读<small>查看文件和设备信息</small></span></label>
                   <label><input type="radio" name="access" value="developer"><span>开发<small>读写和管理工作区文件</small></span></label>
                 </fieldset>
+                <details id="access-help" hidden>
+                  <summary><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#shield"/></svg>如何解除本机只读锁？</summary>
+                  <p>先暂停这台设备的 Agent。在本机终端运行以下命令，核对平台和工作区后确认授权。</p>
+                  <div class="actions"><code id="access-command" dir="ltr" tabindex="0"></code><button type="button" id="copy-access">复制命令</button></div>
+                  <p>重新启动 Agent，刷新本页，选择「开发」并应用配置。交互式终端需要单独授权。</p>
+                </details>
               </div>
               <p id="device-changes" class="differences" hidden></p>
               <p id="config-conflict" class="note" hidden>设备配置已更新。请载入最新配置后重新编辑。</p>
@@ -273,7 +276,7 @@
             <p id="active-tools"></p>
             <div class="actions management-actions"><span>诊断文件仅包含运行环境、配置版本与连接质量摘要。</span><button id="device-audit">操作记录</button><button id="diagnostic-export">导出脱敏诊断</button></div>
           </section>
-          <section id="agent-connector" role="tabpanel" aria-labelledby="tab-connector" hidden>
+          <section id="agent-connector" aria-label="本地连接器" hidden>
             <div class="section-title"><h3>本地连接器</h3><span id="connector-path"></span></div>
             <div id="connector-controls" class="actions" hidden>
               <strong id="connector-state"></strong>
@@ -321,7 +324,7 @@
               <button id="copy-connector"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制命令</button>
             </div>
           </section>
-          <section id="agent-ci" role="tabpanel" aria-labelledby="tab-ci" hidden>
+          <section id="agent-ci" aria-label="GitHub Actions" hidden>
             <form id="repo-form" method="post" autocomplete="off" novalidate>
               <label for="repo">GitHub 仓库</label>
               <div class="actions">
@@ -342,7 +345,7 @@
             </template>
             <p id="runner-empty">还没有运行器。绑定仓库后，可在此查看运行状态。</p>
           </section>
-          <section id="agent-pi" role="tabpanel" aria-labelledby="tab-pi" hidden>
+          <section id="agent-pi" aria-label="Pi 对话" hidden>
             <div class="pi-toolbar">
               <div><strong>内置 Pi</strong><span id="pi-current" dir="ltr"></span></div>
               <button id="pi-settings" aria-controls="pi-form" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>模型设置</button>
