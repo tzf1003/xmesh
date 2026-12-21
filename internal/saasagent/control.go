@@ -73,7 +73,7 @@ func (s *Service) serveControl(parent context.Context, ws *websocket.Conn) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	runtime := filepath.Join(s.opt.State, "runtime.json")
-	if WritePrivate(runtime, map[string]any{"route": s.opt.Route.Kind, "online": true}) != nil {
+	if WritePrivate(runtime, map[string]any{"route": s.opt.Route.Kind, "online": true, "pid": os.Getpid(), "version": s.opt.Version}) != nil {
 		return
 	}
 	defer os.Remove(runtime)

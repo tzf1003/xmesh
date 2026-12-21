@@ -135,6 +135,9 @@ func (t *tenant) streamExchange(parent context.Context, id string, ch *agentChan
 	}
 }
 func internalAction(cmd saaswire.Command) bool {
+	if in, ok := cmd.Parse().(saaswire.UpdateInput); ok && in.Version != "" && cmd.Action == "update.apply" {
+		return true
+	}
 	switch cmd.Action {
 	case "pi.deploy", "pi.remove", "pi.send", "ci.install", "ci.takeover":
 		return true

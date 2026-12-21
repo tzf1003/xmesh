@@ -26,12 +26,13 @@ import (
 	"github.com/tzf1003/xmesh/internal/saasdaemon"
 	"github.com/tzf1003/xmesh/internal/saaslogin"
 	"github.com/tzf1003/xmesh/internal/saasmigrate"
+	"github.com/tzf1003/xmesh/internal/saasupdate"
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.18"
+var version = "v0.1.0-saas.19"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas install --offline 已验签的发行目录 [--server https://xs2api.com] [--source 原状态目录] [--background] [--readonly] [--route private-direct|relay]
@@ -62,10 +63,15 @@ rollback                              停止本次切换的 SaaS 服务，恢复
 --migrate                             从已停止的旧版导入，保留原安装与备份
 前台模式按 Ctrl+C 停止。disconnect 清除本机平台授权，平台设备登记由账号在控制台撤销。`
 
+var errSupervisedRelaunch = errors.New("交由服务进程重启")
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && (ctx.Err() == nil || len(os.Args) > 1 && (os.Args[1] == "install" || os.Args[1] == "switch" || os.Args[1] == "rollback")) {
+		if errors.Is(err, errSupervisedRelaunch) {
+			os.Exit(saasupdate.RelaunchExit)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -358,8 +364,19 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		}
 		change = nil
 	}
-	err = o.connect(ctx, root, state, reader, out)
-	relaunch := errors.Is(err, saasagent.ErrRelaunch)
+	// Keep the original executable path across a live replacement.
+	exe, exeErr := os.Executable()
+	recovered := false
+	if exeErr == nil && (o.command == "run" || o.command == "connect" && !o.background) {
+		recovered, err = saasupdate.RecoverInterrupted(exe, o.server)
+		if err != nil {
+			return err
+		}
+	}
+	if !recovered {
+		err = o.connect(ctx, root, state, reader, out)
+	}
+	relaunch := recovered || errors.Is(err, saasagent.ErrRelaunch)
 	if !relaunch && (err != nil || !o.background && o.command != "enable") {
 		return err
 	}
@@ -375,9 +392,14 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		return ctx.Err()
 	}
 	if relaunch {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
+		if exeErr != nil {
+			return exeErr
+		}
+		if saasupdate.Supervised() {
+			return errSupervisedRelaunch
+		}
+		if handled, e := saasupdate.Supervise(ctx, exe, state, o.server); handled || e != nil {
+			return e
 		}
 		return replaceProcess(exe, []string{"connector", "run", "--server", o.server})
 	}

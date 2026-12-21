@@ -2014,3 +2014,110 @@ test('new accounts can go directly from any workspace section to local setup', a
   await expect(page.locator('#connect')).toBeVisible();
   await expect(page.locator('#launch-command')).toContainText('xmesh-saas connect');
 });
+
+async function updatePage(t) {
+  const latest = 'v0.1.0-saas.10';
+  const managed = (d, version) => ({ ...d, report: { version, reported_at: d.last_seen, protocol: 'xmesh-agent-v2', connector_state: 'ready' } });
+  const devices = [managed(studio, 'v0.1.0-saas.9'), managed(build, 'v0.1.0-saas.2'), managed(device, latest), laptop];
+  const data = { ...overview, devices, agent_release: latest, agent_updates: [], usage: { ...usage, device_limit: 8 } };
+  const commands = [];
+  const { page, routes } = await fixture(t, {
+    overview: { json: data },
+    control: (route, body) => {
+      if (body.op === 'deploy') {
+        commands.push(body);
+        data.agent_updates = body.devices.map((device_id, i) => ({ id: 'c'.repeat(31) + i, device_id, ref: 'b'.repeat(32),
+          name: latest, action: 'update.apply', kind: 'update', state: 'queued', phase: 'waiting', updated_at: '2026-01-18T04:00:00Z' }));
+      } else if (body.op === 'retry') {
+        commands.push(body);
+        Object.assign(data.agent_updates[0], { state: 'queued', phase: 'waiting', error: '' });
+      } else assert.ok(['updates', 'tasks'].includes(body.op));
+      return route.fulfill({ json: { items: data.agent_updates, release: latest } });
+    },
+  });
+  await page.goto(origin);
+  await expect(page.locator('#updates')).toBeVisible();
+  return { page, commands, data, routes };
+}
+
+test('Agent updates select, preview and queue only approved devices on desktop and mobile', async t => {
+  const { page, commands, data } = await updatePage(t);
+  const rows = page.locator('#devices > li');
+  await expect(rows.nth(2).locator('.update-action')).toBeHidden();
+  await expect(rows.nth(2).locator('.update-phase')).toHaveText('已是最新');
+  await expect(page.locator('#update-summary')).toContainText('2 台可更新');
+  await page.setViewportSize({ width: 1500, height: 1020 });
+  await page.locator('#updates').scrollIntoViewIfNeeded();
+  await capture(page, 'updates-list');
+  await rows.first().locator('.update-select').check();
+  await rows.nth(1).locator('.update-select').check();
+  await expect(page.locator('#updates-batch')).toContainText('更新所选（2）');
+  await page.click('#updates-batch');
+  await expect(page.locator('#update-plan li')).toHaveCount(2);
+  await expect(page.locator('#defer-offline')).toBeHidden();
+  await page.keyboard.press('Escape');
+  assert.equal(commands.length, 0);
+  await page.click('#updates-clear');
+  await page.click('#updates-batch');
+  await expect(page.locator('#update-plan li')).toHaveCount(3);
+  await expect(page.locator('#include-offline')).not.toBeChecked();
+  await expect(page.locator('#update-submit')).toContainText('2 台');
+  await page.check('#include-offline');
+  await expect(page.locator('#update-submit')).toContainText('3 台');
+  await capture(page, 'updates-confirm');
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await capture(page, 'updates-mobile');
+  await page.click('#update-submit');
+  await expect(page.locator('#update-confirm')).toBeHidden();
+  assert.equal(commands.length, 1);
+  const [cmd] = commands;
+  assert.equal(cmd.kind, 'update');
+  assert.equal(cmd.id, data.agent_release);
+  assert.match(cmd.request_id, /^[a-f0-9]{32}$/);
+  assert.deepEqual(cmd.devices, [studio.device_id, build.device_id, laptop.device_id]);
+  assert.equal(cmd.input.include_offline, true);
+  Object.assign(data.agent_updates[0], { state: 'running', phase: 'downloading', percent: 47 });
+  Object.assign(data.agent_updates[1], { state: 'queued', phase: 'ci_busy' });
+  await expect(rows.first().locator('progress')).toHaveAttribute('value', '47');
+  await expect(rows.nth(1).locator('.update-phase')).toHaveText('等待 CI 完成');
+  await checkWidths(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#updates').evaluate(el => el.scrollIntoView());
+  await capture(page, 'updates-mobile-progress');
+  await rows.first().locator('.update-action').click();
+  await expect(page.locator('.event-row')).toHaveCount(3);
+  await expect(page.locator('.event-row progress')).toHaveAttribute('value', '47');
+  await checkWidths(page);
+});
+
+test('Agent updates single and selected jobs persist and display verified rollback with scoped retry', async t => {
+  const { page, commands, data } = await updatePage(t);
+  const row = page.locator('#devices > li').first();
+  await row.locator('.update-action').click();
+  await expect(page.locator('#update-plan li')).toHaveCount(1);
+  await page.click('#update-submit');
+  await expect(page.locator('#update-confirm')).toBeHidden();
+  assert.deepEqual(commands[0].devices, [studio.device_id]);
+  assert.equal(commands[0].input.include_offline, false);
+  Object.assign(data.agent_updates[0], { state: 'unknown', phase: 'reconnecting' });
+  await page.reload();
+  await expect(row.locator('.update-phase')).toHaveText('等待重启并核对版本');
+  Object.assign(data.agent_updates[0], { state: 'failed', phase: 'rolled_back', error: 'update_rolled_back' });
+  await expect(row.locator('.update-phase')).toHaveText('已回滚');
+  await expect(row.locator('.update-detail')).toContainText('已恢复原版本');
+  await row.locator('.update-action').click();
+  await page.click('#update-submit');
+  await expect(page.locator('#update-confirm')).toBeHidden();
+  assert.equal(commands[1].op, 'retry');
+  assert.equal(commands[1].id, data.agent_updates[0].id);
+  Object.assign(data.agent_updates[0], { state: 'succeeded', phase: 'completed' });
+  data.devices[0].report.version = data.agent_release;
+  await expect(row.locator('.update-phase')).toHaveText('更新成功');
+  await expect(row.locator('.update-action')).toBeHidden();
+  await page.locator('#devices > li').nth(1).locator('.update-select').check();
+  await page.click('#updates-batch');
+  await page.click('#update-submit');
+  await expect(page.locator('#update-confirm')).toBeHidden();
+  assert.deepEqual(commands[2].devices, [build.device_id]);
+});

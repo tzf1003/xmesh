@@ -31,7 +31,7 @@ func Handler() http.Handler {
 			file = "static/index.html"
 		case "/bind":
 			file = "static/bind.html"
-		case "/portal/portal.js", "/portal/bind.js", "/portal/launch.js", "/portal/agent.js",
+		case "/portal/portal.js", "/portal/updates.js", "/portal/bind.js", "/portal/launch.js", "/portal/agent.js",
 			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js",
 			"/portal/workspace.js", "/portal/kit.js", "/portal/tools.js", "/portal/files.js",
 			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js":
@@ -39,7 +39,7 @@ func Handler() http.Handler {
 			// same module MIME type with nosniff on every host.
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
 			fallthrough
-		case "/portal/portal.css", "/portal/agent.css", "/portal/control.css", "/portal/studio.css",
+		case "/portal/portal.css", "/portal/updates.css", "/portal/agent.css", "/portal/control.css", "/portal/studio.css",
 			"/portal/workspace.css", "/portal/xterm.css",
 			"/portal/mark.svg", "/portal/mesh.svg", "/portal/icons.svg":
 			file = "static/" + r.URL.Path[len("/portal/"):]

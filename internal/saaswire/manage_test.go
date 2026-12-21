@@ -24,6 +24,12 @@ func TestManagementCommands(t *testing.T) {
 		{"config.apply", `{"revision":0,"directory":".","access":"readonly","retention_days":30}`, false},
 		{"config.apply", `{"revision":1,"directory":"../other","access":"developer","retention_days":30}`, false},
 		{"config.apply", `{"revision":1,"directory":".","access":"developer","retention_days":0}`, false},
+		{"update.apply", `{}`, true}, {"update.apply", `{"version":"v0.1.0-saas.10"}`, true},
+		{"update.check", `{"version":"v0.1.0-saas.10"}`, true},
+		{"update.apply", `{"version":"v0.1.0-saas.01"}`, false},
+		{"update.apply", `{"version":"v1.0.0"}`, false},
+		{"update.apply", `{"url":"https://example.invalid"}`, false},
+		{"update.apply", `{"version":"v1.0.0-saas.1","path":"data"}`, false},
 		{"exec", `{}`, false},
 	} {
 		cmd := Command{ID: "id", Action: tc.action, Input: json.RawMessage(tc.input)}

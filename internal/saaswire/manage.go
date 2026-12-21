@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"io/fs"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,10 +24,13 @@ const WorkspaceClient = "xmesh:account-workspace:v1"
 const MaxMessage = 256 << 10
 const Timeout = 85 * time.Second
 
-// CommandTimeout extends only the durable CI transfer. GitHub can retain a
+// CommandTimeout allows for large downloads and durable CI transfers. GitHub can retain a
 // session for minutes after a listener has exited. Other RPCs keep their
 // existing budgets, including discovery and user-initiated restarts.
 func CommandTimeout(action string) time.Duration {
+	if action == "update.apply" {
+		return 6 * time.Minute
+	}
 	if action == "ci.takeover" {
 		return 9 * time.Minute
 	}
@@ -36,6 +40,16 @@ func CommandTimeout(action string) time.Duration {
 // StatusInput keeps template verification independent of inventory probes.
 type StatusInput struct {
 	ConfigOnly bool `json:"config_only,omitempty"`
+}
+
+var updateVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-saas\.(0|[1-9][0-9]*)$`)
+
+type UpdateInput struct {
+	Version string `json:"version,omitempty"`
+}
+type UpdateProgress struct {
+	Phase   string `json:"phase"`
+	Percent int    `json:"percent"`
 }
 
 type Startup struct {
@@ -92,7 +106,12 @@ func (cmd Command) Parse() any {
 		if Decode(cmd.Input, &p) {
 			return p
 		}
-	case "update.check", "update.apply", "service.restart", "service.reload", "service.relaunch", "pi.reset":
+	case "update.apply", "update.check":
+		var p UpdateInput
+		if Decode(cmd.Input, &p) && (p.Version == "" || len(p.Version) <= 80 && updateVersion.MatchString(p.Version)) {
+			return p
+		}
+	case "service.restart", "service.reload", "service.relaunch", "pi.reset":
 		var p struct{}
 		if Decode(cmd.Input, &p) {
 			return p

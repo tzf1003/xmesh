@@ -2,11 +2,13 @@ package saasagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/saasci"
 	"github.com/tzf1003/xmesh/internal/saasdaemon"
 	"github.com/tzf1003/xmesh/internal/saaspi"
@@ -96,7 +98,10 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 			status["startup"] = info
 		}
 		status["device_id"] = s.opt.Binding.DeviceID
-		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "ci.v2"}
+		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "ci.v2", "update.v2"}
+		if outcome := saasupdate.Activation(); outcome != nil {
+			status["update_outcome"] = outcome
+		}
 		return status, ""
 	case "config.preview":
 		return s.planConfig(in.(saaswire.Config))
@@ -111,7 +116,9 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 		}
 		return value, ""
 	case "update.check":
-		result, err := saasupdate.Managed(ctx, s.opt.Version, false)
+		b := s.opt.Binding
+		link := hostwire.Link{Server: b.Server, FP: b.FP}
+		result, err := saasupdate.Managed(ctx, s.opt.Version, "", in.(saaswire.UpdateInput).Version, b.Server, link.TLSConfig(nil), nil)
 		if err != nil {
 			return nil, "update_failed"
 		}
@@ -123,11 +130,27 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 		if cmd.Action == "update.apply" && s.pendingConfig() != nil {
 			return nil, "agent_busy"
 		}
+		if cmd.Action == "update.apply" && s.current != nil {
+			sessions := s.current.Sessions()
+			if len(sessions.PTY) > 0 || len(sessions.Exec) > 0 {
+				return nil, "agent_busy"
+			}
+		}
 		if code := s.prepareRestart(ctx); code != "" {
 			return nil, code
 		}
 		if cmd.Action == "update.apply" {
-			result, err := saasupdate.Managed(ctx, s.opt.Version, true)
+			target := in.(saaswire.UpdateInput).Version
+			b := s.opt.Binding
+			var progress func(string, int)
+			if target != "" && emit != nil {
+				progress = func(phase string, pct int) {
+					msg, _ := json.Marshal(saaswire.UpdateProgress{Phase: phase, Percent: pct})
+					emit(string(msg))
+				}
+			}
+			link := hostwire.Link{Server: b.Server, FP: b.FP}
+			result, err := saasupdate.Managed(ctx, s.opt.Version, cmd.ID, target, b.Server, link.TLSConfig(nil), progress)
 			if err != nil {
 				if s.ci != nil {
 					s.ci.CancelRestart()

@@ -18,6 +18,7 @@ var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-
 // A dedicated, read-only release directory is mounted by the operator. Keep the
 // verified files open so even an atomic release switch cannot mix two versions.
 type Downloads struct {
+	version  string
 	prefix   string
 	manifest []byte
 	files    map[string]download
@@ -28,6 +29,9 @@ type download struct {
 	info os.FileInfo
 	sum  string
 }
+
+// Version identifies the immutable snapshot served by this handler.
+func (d *Downloads) Version() string { return d.version }
 
 func (d *Downloads) Close() {
 	for _, item := range d.files {
@@ -66,7 +70,7 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !version.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
 		return nil, errors.New("invalid client manifest")
 	}
-	d := &Downloads{prefix: prefix, manifest: raw, files: map[string]download{}}
+	d := &Downloads{prefix: prefix, version: manifest.Version, manifest: raw, files: map[string]download{}}
 	success := false
 	defer func() {
 		if !success {

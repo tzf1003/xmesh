@@ -63,27 +63,29 @@ type attempt struct {
 }
 
 type tenant struct {
-	control    *controlStore
-	results    commandResults
-	id         string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	reg        *registry
-	identity   *device.Identity
-	trust      *device.TrustStore
-	links      *devicelink.Manager
-	directory  *device.Directory
-	billing    *hostbilling.Store
-	surface    string
-	admission  AdmissionHook
-	usage      UsageEmitter
-	edge       http.Handler
-	enrollment sync.Mutex
-	agents     map[string]*agentChannel
-	auth       *oauth.Server
-	leases     map[string]*lease
-	seen       sync.Map
-	workspaces chan struct{}
+	control     *controlStore
+	results     commandResults
+	id          string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	reg         *registry
+	identity    *device.Identity
+	trust       *device.TrustStore
+	links       *devicelink.Manager
+	directory   *device.Directory
+	billing     *hostbilling.Store
+	surface     string
+	admission   AdmissionHook
+	usage       UsageEmitter
+	edge        http.Handler
+	enrollment  sync.Mutex
+	agents      map[string]*agentChannel
+	auth        *oauth.Server
+	leases      map[string]*lease
+	seen        sync.Map
+	workspaces  chan struct{}
+	maintenance maintenanceGate
+	lastReport  map[string]cachedReport // guarded by enrollment
 }
 
 // Browser TLS and device mTLS share one port. A device advertises a marker
@@ -192,6 +194,9 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	}
 	if o.SaaSClients != nil {
 		mux.Handle("/saas/", o.SaaSClients)
+		if snapshot, ok := o.SaaSClients.(interface{ Version() string }); ok {
+			p.control.release = snapshot.Version()
+		}
 	}
 	mux.HandleFunc("POST /v1/agent/result", p.manage)
 	mux.HandleFunc("POST /v1/relay/{tenant}/negotiate", p.negotiate)
@@ -497,7 +502,14 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/overview":
-		respond(w, 200, map[string]any{"tenant_id": t.id, "email": a.Email, "mcp_url": p.opts.Issuer + "/t/" + t.id + "/mcp", "devices": t.ownerDevices(), "usage": p.usage.Snapshot(t.id)})
+		view := record{"tenant_id": t.id, "email": a.Email, "mcp_url": p.opts.Issuer + "/t/" + t.id + "/mcp", "devices": t.ownerDevices(), "usage": p.usage.Snapshot(t.id)}
+		if p.control.release != "" {
+			view["agent_release"] = p.control.release
+			if data, code := p.control.execute(r.Context(), t, controlRequest{Op: "updates"}); code == "" {
+				view["agent_updates"] = data["items"]
+			}
+		}
+		respond(w, 200, view)
 	case "/v1/bootstrap":
 		if !readJSON(r, &struct{}{}) {
 			reject(w, 400, "invalid_request")
@@ -548,20 +560,27 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.links.RecheckTrust()
+		delete(t.lastReport, in.ID)
 		t.seen.Delete(in.ID)
 		respond(w, 200, map[string]bool{"ok": true})
 	}
 }
 
+type cachedReport struct {
+	generation uint64
+	version    string
+}
+
 type deviceView struct {
-	Metadata   *deviceMetadata     `json:"metadata,omitempty"`
-	Report     *saaswire.Heartbeat `json:"report,omitempty"`
-	ID         string              `json:"device_id"`
-	Name       string              `json:"name"`
-	Online     bool                `json:"online"`
-	BoundAt    time.Time           `json:"bound_at"`
-	LastSeen   *time.Time          `json:"last_seen"`
-	Generation uint64              `json:"-"`
+	LastVersion string              `json:"last_agent_version,omitempty"`
+	Metadata    *deviceMetadata     `json:"metadata,omitempty"`
+	Report      *saaswire.Heartbeat `json:"report,omitempty"`
+	ID          string              `json:"device_id"`
+	Name        string              `json:"name"`
+	Online      bool                `json:"online"`
+	BoundAt     time.Time           `json:"bound_at"`
+	LastSeen    *time.Time          `json:"last_seen"`
+	Generation  uint64              `json:"-"`
 }
 
 func (t *tenant) devices() []deviceView {
@@ -596,6 +615,9 @@ func (t *tenant) ownerDevices() []deviceView {
 		}
 		t.enrollment.Lock()
 		ch := t.agents[v.ID]
+		if last := t.lastReport[v.ID]; last.generation == v.Generation {
+			v.LastVersion = last.version
+		}
 		t.enrollment.Unlock()
 		if ch != nil && ch.generation == v.Generation && ch.ctx.Err() == nil && ch.mux != nil {
 			ch.mux.Lock()

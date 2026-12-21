@@ -1,7 +1,8 @@
 import { reportLine } from './device.js';
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
-import { setupControl } from './control.js';
+import { setupControl, requestID } from './control.js';
+import { setupUpdates } from './updates.js';
 import { setupAgent } from './agent.js';
 
 const $ = id => document.getElementById(id);
@@ -133,6 +134,7 @@ function setSignup(enabled) {
 
 function resetOverview({ keepData = false } = {}) {
   clearTimeout(pairingPoll);
+  updates.reset();
   control.reset();
   for (const button of $('devices').querySelectorAll('.manage, [data-work]')) button.disabled = true;
   $('binding').close();
@@ -259,7 +261,11 @@ function renderTime(element, raw) {
   element.title = date.toLocaleString('zh-CN', { hour12: false });
 }
 
-const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut,
+const updates = setupUpdates({ api, message, notice, toast, signOut, requestID,
+  check: () => perform($('updates-refresh'), 'console-error', () => refresh()),
+  tasks: id => control.open('tasks', id), busy: () => busy,
+});
+const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut, updates,
   saveTemplate: config => control.fromDevice(config), tenant: () => account?.tenant_id,
   metadataSaved(device) {
     control.renamed(device);
@@ -268,6 +274,7 @@ const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut,
     const updated = displayEntry(device);
     displayedDevices[index].row.replaceWith(updated.row);
     displayedDevices[index] = updated;
+    updates.rename(device, updated.row);
     filterDevices();
   },
 });
@@ -393,6 +400,7 @@ function render(data) {
   displayedDevices = devices.map(displayEntry);
   const online = devices.filter(d => d.online).length;
   $('devices').replaceChildren(...displayedDevices.map(entry => entry.row));
+  updates.render(data, displayedDevices);
   $('device-filter').hidden = devices.length < 2;
   if ($('device-filter').hidden) $('device-search').value = $('device-status').value = '';
   filterDevices();

@@ -85,6 +85,16 @@ func (p *Platform) agentRelay(w http.ResponseWriter, r *http.Request) {
 		defer t.enrollment.Unlock()
 		if t.agents[id] == ch {
 			t.closeLeasesLocked(id)
+			if ch.mux != nil {
+				ch.mux.Lock()
+				if report := ch.mux.report; report != nil && report.Version != "" {
+					if t.lastReport == nil {
+						t.lastReport = map[string]cachedReport{}
+					}
+					t.lastReport[id] = cachedReport{ch.generation, report.Version}
+				}
+				ch.mux.Unlock()
+			}
 			delete(t.agents, id)
 		}
 	}()
@@ -150,6 +160,10 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 	if _, byID := input.(saaswire.CIRequest); byID && cmd.Action == "ci.unbind" {
 		cmd.Action = "ci.remove"
 	}
+	if check, ok := input.(saaswire.UpdateInput); ok && cmd.Action == "update.check" && check.Version != "" && (t.control == nil || check.Version != t.control.release) {
+		reject(w, 409, "release_changed")
+		return
+	}
 	if input == nil || internalAction(cmd) {
 		reject(w, 400, "invalid_request")
 		return
@@ -158,6 +172,14 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 	key, ok := t.authorizeCommand(w, r, id, cmd.ID, cmd.Action)
 	if !ok || r.Context().Err() != nil {
 		return
+	}
+	if cmd.Action == "update.apply" {
+		release := t.maintenance.enter(id, true)
+		if release == nil {
+			reject(w, 409, "agent_busy")
+			return
+		}
+		defer release()
 	}
 	tracked := requestID != ""
 	ch, previous := t.beginCommand(key, tracked, cmd.Action, input)

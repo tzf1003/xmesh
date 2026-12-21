@@ -23,7 +23,10 @@ var (
 )
 
 type publication struct {
+	owner                               string
 	target, version, publisher, running string
+	attempt                             string
+	progress                            func(string, int)
 	asset                               Asset
 	probe                               func(context.Context, string, string) error
 }
@@ -36,9 +39,12 @@ type record struct {
 // The private journal describes both sides of one rename. After interruption
 // match the actual bytes before committing a pending version or retrying.
 type journal struct {
-	Publisher string  `json:"publisher"`
-	Current   *record `json:"current,omitempty"`
-	Pending   *record `json:"pending,omitempty"`
+	Owner     string   `json:"owner,omitempty"`
+	Attempt   string   `json:"attempt,omitempty"`
+	Last      *Outcome `json:"last,omitempty"`
+	Publisher string   `json:"publisher"`
+	Current   *record  `json:"current,omitempty"`
+	Pending   *record  `json:"pending,omitempty"`
 }
 
 func (j journal) save(path string) error {
@@ -91,6 +97,14 @@ func (p publication) readJournal(ctx context.Context, path, backup string, exist
 		if j.Current != nil && j.Pending != nil && (compare(j.Current.Version, j.Pending.Version) > 0 ||
 			(j.Current.Version == j.Pending.Version && j.Current.Asset != j.Pending.Asset)) {
 			return j, errConflict
+		}
+		if j.Attempt != "" {
+			// An outstanding trial belongs to the local supervisor. A failed
+			// replacement can be retried once the original file is back.
+			if !exists || j.Current == nil || !matches(p.target, j.Current.Asset) {
+				return j, errConflict
+			}
+			j.Attempt, j.Pending, j.Owner = "", nil, ""
 		}
 		if j.Pending != nil && exists && matches(p.target, j.Pending.Asset) {
 			if err := p.probe(ctx, p.target, j.Pending.Version); err != nil {
@@ -183,6 +197,15 @@ func (p publication) apply(ctx context.Context, s source) error {
 	if exists && j.Current.Version == p.version {
 		return p.probe(ctx, p.target, p.version)
 	}
+	if p.attempt != "" {
+		if !attemptRE.MatchString(p.attempt) || !exists || j.Current.Version != p.running {
+			return errConflict
+		}
+		backup = trialBackup(p.target, p.attempt)
+		if _, err = regularOrMissing(backup); err != nil {
+			return err
+		}
+	}
 	dir, err := os.MkdirTemp(state, "stage-*")
 	if err != nil {
 		return err
@@ -192,12 +215,20 @@ func (p publication) apply(ctx context.Context, s source) error {
 	if err = p.download(ctx, s, stage); err != nil {
 		return err
 	}
+	if p.progress != nil {
+		p.progress("verifying", 0)
+	}
 	if err = p.probe(ctx, stage, p.version); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	if p.progress != nil {
+		p.progress("installing", 0)
+	}
+	j.Owner = p.owner
+	j.Attempt = p.attempt
 	j.Pending = &record{p.version, p.asset}
 	if err = j.save(receipt); err != nil {
 		return err
@@ -237,6 +268,11 @@ func (p publication) apply(ctx context.Context, s source) error {
 		}
 		return errors.Join(err, os.Remove(p.target))
 	}
+	// Managed updates retain the verified running image until its replacement
+	// can establish an authenticated management connection.
+	if j.Attempt != "" {
+		return nil
+	}
 	j.Current, j.Pending = j.Pending, nil
 	if err = j.save(receipt); err != nil {
 		return fmt.Errorf("程序已替换，请重试相同版本以完成安装记录: %w", err)
@@ -259,7 +295,12 @@ func (p publication) download(ctx context.Context, s source, path string) error 
 		return err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, p.asset.Size+1))
+	var output io.Writer = io.MultiWriter(f, h)
+	if p.progress != nil {
+		p.progress("downloading", 0)
+		output = &downloadCounter{Writer: output, total: p.asset.Size, progress: p.progress}
+	}
+	n, err := io.Copy(output, io.LimitReader(body, p.asset.Size+1))
 	if err == nil && (n != p.asset.Size || fmt.Sprintf("%x", h.Sum(nil)) != p.asset.SHA256) {
 		err = errors.New("SaaS 客户端大小或 SHA-256 校验失败")
 	}

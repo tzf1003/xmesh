@@ -23,10 +23,11 @@ import (
 )
 
 type controlStore struct {
-	db   *sql.DB
-	box  cipher.AEAD
-	wg   sync.WaitGroup
-	wake chan struct{}
+	release string
+	db      *sql.DB
+	box     cipher.AEAD
+	wg      sync.WaitGroup
+	wake    chan struct{}
 }
 
 const controlSchema = `
@@ -105,6 +106,9 @@ func openControl(dir string) (*controlStore, error) {
 	}
 	// Existing jobs keep their original command ID until an explicit retry.
 	for _, col := range []struct{ name, typ string }{
+		{"phase", "TEXT NOT NULL DEFAULT ''"}, {"percent", "INTEGER NOT NULL DEFAULT 0"},
+		{"from_version", "TEXT NOT NULL DEFAULT ''"}, {"from_start", "TEXT NOT NULL DEFAULT ''"},
+		{"guarded", "INTEGER NOT NULL DEFAULT 0"}, {"verify_until", "INTEGER NOT NULL DEFAULT 0"},
 		{"attempt_id", "TEXT"}, {"runner_name", "TEXT"}, {"released", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var exists bool
@@ -122,6 +126,14 @@ func openControl(dir string) (*controlStore, error) {
 	// already unknown and must be resolved by readback.
 	if _, err = tx.Exec(`UPDATE jobs AS j SET state='cancelled',error='superseded',payload=NULL,updated=?
 		WHERE j.action='ci.takeover' AND j.state='queued' AND NOT (`+currentTakeover+`)`, stamp()); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS update_history ON jobs(tenant,device) WHERE kind='update';
+        CREATE INDEX IF NOT EXISTS update_batch ON jobs(tenant,ref,state) WHERE kind='update';
+        CREATE UNIQUE INDEX IF NOT EXISTS one_update_per_device ON jobs(tenant,device,generation)
+        WHERE kind='update' AND state IN ('queued','running','unknown');
+        UPDATE jobs SET state='queued',error='',phase='waiting' WHERE kind='update' AND state='unknown' AND phase='checking';
+        UPDATE jobs SET phase='reconnecting',check_after=0 WHERE kind='update' AND state='unknown'`); err != nil {
 		return nil, err
 	}
 	var check []byte
@@ -268,6 +280,7 @@ func (c *controlStore) execute(ctx context.Context, t *tenant, r controlRequest)
 	// Snapshot the grant before acquiring the single SQLite writer. Queued work
 	// is always checked against this generation again on dispatch.
 	generations := map[string]uint64{}
+	online := map[string]bool{}
 	if r.Op == "deploy" || r.Op == "revoke" {
 		if len(r.Devices) < 1 || len(r.Devices) > 256 {
 			return nil, bad
@@ -281,6 +294,12 @@ func (c *controlStore) execute(ctx context.Context, t *tenant, r controlRequest)
 				return nil, "unknown_device"
 			}
 			generations[id] = g.Generation
+			if r.Kind == "update" {
+				t.enrollment.Lock()
+				ch := t.agents[id]
+				online[id] = ch != nil && ch.generation == g.Generation && ch.mux != nil && ch.ctx.Err() == nil
+				t.enrollment.Unlock()
+			}
 		}
 	}
 	tx, e := c.db.BeginTx(ctx, nil)
@@ -320,13 +339,39 @@ func (c *controlStore) execute(ctx context.Context, t *tenant, r controlRequest)
 		return out, ""
 	}
 	switch r.Op {
+	case "updates":
+		items, err := records(tx, t.id, r)
+		if err != nil {
+			return nil, fail
+		}
+		return record{"items": items, "release": c.release}, ""
 	case "tasks", "audit":
 		items, err := records(tx, t.id, r)
 		if err != nil {
 			return nil, fail
 		}
+		for _, item := range items {
+			if item["kind"] == "update" && item["name"] != c.release {
+				item["can_retry"] = false
+			}
+		}
 		return record{"items": items}, ""
+	case "deploy":
+		if r.Kind == "update" {
+			items, code := c.queueUpdates(tx, t.id, r, generations, online)
+			if code != "" {
+				return nil, code
+			}
+			return commit(record{"items": items, "release": c.release})
+		}
 	case "cancel", "retry":
+		var kind string
+		if e := tx.QueryRow("SELECT kind FROM jobs WHERE tenant=? AND id=?", t.id, r.ID).Scan(&kind); e == nil && kind == "update" {
+			if code := c.changeUpdate(tx, t.id, r); code != "" {
+				return nil, code
+			}
+			return commit(record{"item": record{"id": r.ID, "state": map[string]string{"retry": "queued", "cancel": "cancelled"}[r.Op]}})
+		}
 		state, from := "cancelled", "queued"
 		var attemptID any
 		if r.Op == "retry" {

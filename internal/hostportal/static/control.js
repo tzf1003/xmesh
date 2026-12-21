@@ -1,9 +1,10 @@
 import { editor, validConfig, differences } from './config.js';
 import { setupWorkspace, workModes } from './workspace.js';
+import { updateLabel, updateFailure } from './updates.js';
 
 export const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 const $ = id => document.getElementById(id);
-const kinds = new Map([['template', '配置模板'], ['pi', 'Pi 模型'], ['ci', 'CI 运行器']]);
+const kinds = new Map([['template', '配置模板'], ['pi', 'Pi 模型'], ['ci', 'CI 运行器'], ['update', 'Agent 更新']]);
 const states = new Map(Object.entries({
   queued: '排队中', running: '执行中', succeeded: '已完成', failed: '失败', cancelled: '已取消', unknown: '结果未知',
 }));
@@ -36,7 +37,7 @@ export function ciFailure(code, action) {
   return '运行器操作未获允许，请核对来源权限、目标范围和设备策略。';
 }
 export function recordFailure(item) {
-  return ciFailure(item.error, item.action) || failures.get(item.error) || '操作异常，请核对设备记录。';
+  return updateFailure(item.error) || ciFailure(item.error, item.action) || failures.get(item.error) || '操作异常，请核对设备记录。';
 }
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -463,10 +464,11 @@ async function records({ root, kind, id, api, signal, renderTime }) {
       const { id, name, revision, device_id, action, updated_at } = item;
       const target = devices.get(device_id) || device_id || '控制台';
       const takeover = action === 'ci.takeover' || (!tasks && item.binding && ['retry', 'cancel'].includes(action));
-      const label = takeover ? takeoverTitle(item) : tasks ? name || kinds.get(item.kind) : action || '操作记录';
+      const update = tasks && item.kind === 'update';
+      const label = update ? '更新至 ' + name : takeover ? takeoverTitle(item) : tasks ? name || kinds.get(item.kind) : action || '操作记录';
       const binding = takeover && item.binding ? short(item.binding) : '';
       if ((category.value && category.value !== item.kind) || (state.value && state.value !== item.state) ||
-        ![id, name, device_id, target, action, label, item.binding, binding, item.runner_name].join(' ').toLowerCase().includes(term)) continue;
+        ![id, item.ref, name, device_id, target, action, label, item.binding, binding, item.runner_name].join(' ').toLowerCase().includes(term)) continue;
       const title = identity(label, id);
       if (takeover) {
         title.append(node('small', [!tasks && action, name && `来源 ${name}`, revision && `版本 ${revision}`].filter(Boolean).join(' · ')));
@@ -474,15 +476,23 @@ async function records({ root, kind, id, api, signal, renderTime }) {
           title.querySelector('strong').title = item.binding;
           if (item.runner_name) title.append(node('small', `绑定 ${binding}`));
         }
-      } else if (tasks) title.append(node('small', `${kinds.get(item.kind) || '其他'} · 版本 ${revision}`));
+      } else if (update) title.append(node('small', item.previous ? '原版本 ' + item.previous : 'Agent 更新'));
+      else if (tasks) title.append(node('small', `${kinds.get(item.kind) || '其他'} · 版本 ${revision}`));
       const time = node('time');
       renderTime(time, updated_at);
       const device = node(takeover && devices.has(device_id) ? 'a' : 'span', target);
       if (device.tagName === 'A') device.href = '#ci/' + encodeURIComponent(device_id);
       const info = group('record-title', device, time);
       info.title = device_id || '';
-      const status = group('record-title', node('span', states.get(item.state) || '结果未知', 'badge'));
+      const status = group('record-title', node('span', update ? updateLabel(item) : states.get(item.state) || '结果未知', 'badge'));
       if (states.has(item.state)) status.dataset.state = item.state;
+      if (update && item.phase === 'downloading') {
+        const bar = node('progress');
+        bar.max = 100;
+        bar.value = item.percent;
+        bar.setAttribute('aria-label', target + ' 下载进度');
+        status.append(bar);
+      }
       if (item.error) status.append(node('small', recordFailure(item)));
       if (tasks && takeover && item.state === 'running') status.append(node('small', '设备正在交接运行器。GitHub 释放原会话可能需要几分钟，请等待回读确认。'));
       const controls = group('actions');
@@ -531,7 +541,8 @@ async function records({ root, kind, id, api, signal, renderTime }) {
         catch (err) { if (signal.aborted || err.status === 401) throw err; } // Audit remains readable without task history.
       }
       draw();
-      if (tasks && items.some(item => ['queued', 'running'].includes(item.state))) timer = setTimeout(() => load(), 5000);
+      if (tasks && items.some(item => item.kind === 'update' && ['queued', 'running', 'unknown'].includes(item.state))) timer = setTimeout(() => load(), 1200);
+      else if (tasks && items.some(item => ['queued', 'running'].includes(item.state))) timer = setTimeout(() => load(), 5000);
       else if (tasks && items.some(item => item.state === 'unknown')) timer = setTimeout(() => load(), 30000);
     } catch (err) {
       error.textContent = api.message(err);

@@ -22,14 +22,15 @@ const workspaceProtocol = "xmesh-workspace-v1"
 // A tab has one transport-authenticated caller for its entire lifetime.
 // Neither transfer IDs nor terminal ownership can migrate to a new tab.
 type workspace struct {
-	ws        *websocket.Conn
-	tenant    *tenant
-	device    deviceView
-	peer      downstream
-	scopes    []string
-	agentDone <-chan struct{}
-	catalog   map[string]string // published name -> actual backend
-	signedIn  func() bool
+	releaseAccess func()
+	ws            *websocket.Conn
+	tenant        *tenant
+	device        deviceView
+	peer          downstream
+	scopes        []string
+	agentDone     <-chan struct{}
+	catalog       map[string]string // published name -> actual backend
+	signedIn      func() bool
 
 	mu       sync.Mutex
 	calls    map[uint64]context.CancelFunc
@@ -87,6 +88,11 @@ func (p *Platform) workspace(w http.ResponseWriter, r *http.Request) {
 		a, ok := p.accounts.Current(r)
 		return ok && a.TenantID == t.id
 	}}
+	defer func() {
+		if s.releaseAccess != nil {
+			s.releaseAccess()
+		}
+	}()
 	setup, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	if code := s.connect(setup, stop, p.opts.SaaSWorkspaceGrants); code != "" {
@@ -153,6 +159,10 @@ func (s *workspace) connect(ctx context.Context, invalidate context.CancelFunc, 
 	}
 	if !oauth.Allows(s.scopes, "", "devices_list", "") {
 		return "policy_denied"
+	}
+	s.releaseAccess = t.maintenance.enter(d.ID, false)
+	if s.releaseAccess == nil {
+		return "agent_busy"
 	}
 	s.addManagedGrants(grants)
 	peer, err := t.openPeer(ctx, d, saaswire.WorkspaceClient, mcpmux.Options{Changed: invalidate})

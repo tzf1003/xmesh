@@ -34,6 +34,11 @@ var (
 	errManifest  = errors.New("SaaS 发布清单的产品、版本、平台或文件信息无效")
 )
 
+// Newer compares only canonical SaaS versions, including the numeric release index.
+func Newer(candidate, current string) bool {
+	return validVersion(candidate) && validVersion(current) && compare(candidate, current) > 0
+}
+func ValidVersion(s string) bool { return validVersion(s) }
 func validVersion(s string) bool { return len(s) <= 80 && versionRE.MatchString(s) }
 
 // Inputs have canonical decimal components. Comparing lengths first avoids

@@ -43,10 +43,18 @@ func records(tx *sql.Tx, tenant string, r controlRequest) ([]record, error) {
 		CASE WHEN j.action='ci.takeover' THEN COALESCE(j.runner_name,
 			(SELECT x.runner_name FROM jobs x WHERE ` + sameTakeover + `
 				AND x.runner_name IS NOT NULL ORDER BY x.rowid DESC LIMIT 1),'') ELSE '' END,
-		CASE WHEN j.action='ci.takeover' THEN (` + retryTakeover + `) ELSE 0 END
-		FROM jobs j WHERE tenant=?1 AND (?2='' OR id=?2 OR ref=?2) ORDER BY rowid DESC LIMIT 500`
+		CASE WHEN j.action='ci.takeover' THEN (` + retryTakeover + `)
+             WHEN j.kind='update' THEN j.state='failed' AND j.payload IS NOT NULL AND NOT EXISTS
+               (SELECT 1 FROM jobs n WHERE n.tenant=j.tenant AND n.device=j.device AND n.kind='update' AND n.rowid>j.rowid)
+             ELSE 0 END,
+        phase,percent,from_version,guarded
+        FROM jobs j WHERE tenant=?1 AND (?2='' OR id=?2 OR ref=?2)`
+	if r.Op == "updates" {
+		q += ` AND kind='update' AND NOT EXISTS(SELECT 1 FROM jobs n WHERE n.tenant=j.tenant AND n.device=j.device AND n.kind='update' AND n.rowid>j.rowid)`
+	}
+	q += " ORDER BY rowid DESC LIMIT 500"
 	if r.Op == "audit" {
-		q = `SELECT id,device,'','',0,action,state,error,updated,'','','',0 FROM events
+		q = `SELECT id,device,'','',0,action,state,error,updated,'','','',0,'',0,'',0 FROM events
 			WHERE tenant=?1 AND (?2='' OR id=?2) ORDER BY rowid DESC LIMIT 500`
 	}
 	rows, err := tx.Query(q, tenant, r.ID)
@@ -57,12 +65,18 @@ func records(tx *sql.Tx, tenant string, r controlRequest) ([]record, error) {
 	items := []record{}
 	for rows.Next() {
 		var id, device, kind, name, action, state, code, updated, ref, binding, runnerName string
-		var canRetry bool
+		var phase, previous string
+		var percent int
+		var canRetry, guarded bool
 		var rev uint64
-		if err = rows.Scan(&id, &device, &kind, &name, &rev, &action, &state, &code, &updated, &ref, &binding, &runnerName, &canRetry); err != nil {
+		if err = rows.Scan(&id, &device, &kind, &name, &rev, &action, &state, &code, &updated, &ref, &binding, &runnerName, &canRetry, &phase, &percent, &previous, &guarded); err != nil {
 			return nil, err
 		}
 		item := record{"id": id, "device_id": device, "kind": kind, "name": name, "revision": rev, "action": action, "state": state, "error": code, "updated_at": updated, "ref": ref}
+		if kind == "update" {
+			item["can_retry"] = canRetry
+			item["phase"], item["percent"], item["previous"], item["guarded"] = phase, percent, previous, guarded
+		}
 		if r.Op == "tasks" && action == "ci.takeover" {
 			item["binding"], item["can_retry"] = binding, canRetry
 			if runnerName != "" {
@@ -305,8 +319,9 @@ func (c *controlStore) run(p *Platform) {
 		case <-tick.C:
 		case <-c.wake:
 		}
-		_, _ = c.db.Exec(`UPDATE jobs SET state='failed',error='expired',payload=NULL,updated=? WHERE state='queued' AND action!='pi.remove' AND created<?`, stamp(), time.Now().Add(-7*24*time.Hour).Unix())
-		rows, err := c.db.QueryContext(p.ctx, `SELECT tenant,id,device,generation,kind,ref,rev,action,payload,state='unknown' FROM jobs j WHERE (state='unknown' AND check_after<=unixepoch() AND payload IS NOT NULL AND NOT EXISTS (SELECT 1 FROM jobs newer WHERE newer.tenant=j.tenant AND newer.device=j.device AND newer.kind=j.kind AND (newer.ref=j.ref OR j.kind='template') AND newer.rowid>j.rowid AND j.kind!='ci')) OR state='queued' AND NOT EXISTS (SELECT 1 FROM jobs n WHERE n.tenant=j.tenant AND n.device=j.device AND n.state IN ('queued','running') AND n.rowid<j.rowid) ORDER BY state='unknown', rowid`)
+		c.expireUpdates()
+		_, _ = c.db.Exec(`UPDATE jobs SET state='failed',error='expired',payload=NULL,updated=? WHERE state='queued' AND kind!='update' AND action!='pi.remove' AND created<?`, stamp(), time.Now().Add(-7*24*time.Hour).Unix())
+		rows, err := c.db.QueryContext(p.ctx, `SELECT tenant,id,device,generation,kind,ref,rev,action,payload,state='unknown' FROM jobs j WHERE (state='unknown' AND check_after<=unixepoch() AND payload IS NOT NULL AND NOT EXISTS (SELECT 1 FROM jobs newer WHERE newer.tenant=j.tenant AND newer.device=j.device AND newer.kind=j.kind AND (newer.ref=j.ref OR j.kind='template') AND newer.rowid>j.rowid AND j.kind!='ci')) OR state='queued' AND (j.kind!='update' OR j.phase!='paused' AND j.check_after<=unixepoch()) AND NOT EXISTS (SELECT 1 FROM jobs n WHERE n.tenant=j.tenant AND n.device=j.device AND (n.state IN ('queued','running') AND n.phase!='paused' OR n.state='unknown' AND n.kind='update') AND n.rowid<j.rowid) ORDER BY state='unknown', rowid`)
 		if err != nil {
 			continue
 		}
@@ -339,6 +354,10 @@ func (c *controlStore) run(p *Platform) {
 	}
 }
 func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob) {
+	if j.kind == "update" {
+		c.dispatchUpdate(ctx, t, j)
+		return
+	}
 	key := commandKey{j.device, j.generation, j.id}
 	t.enrollment.Lock()
 	active := t.currentCommandLocked(key)

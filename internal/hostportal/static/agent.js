@@ -164,7 +164,7 @@ function renderHealth(info, active, notice) {
   return direct && validCount(info.quic_rtt_ms) ? `　RTT ${latency(info.quic_rtt_ms)}` : '';
 }
 
-export function setupAgent({ api, message, notice, renderTime, bytes, signOut, saveTemplate, tenant, metadataSaved }) {
+export function setupAgent({ api, message, notice, renderTime, bytes, signOut, saveTemplate, tenant, metadataSaved, updates }) {
   const workspace = editor($('config-form'));
   const panel = $('agent'), confirmation = $('agent-confirm');
   const tabs = [...$('agent-tabs').querySelectorAll('[role=tab]')];
@@ -314,6 +314,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('config-revert').textContent = conflict ? '载入最新配置' : '还原';
     const blocked = current.busy || pending.has(current.id);
     updateStatus(current, blocked);
+    updates.detail(current, blocked);
     const staged = !!current.status.pending_config;
     $('device-rollback').disabled = blocked || dirty || (!staged && current.status.config.revision <= 1);
     $('service-startup').disabled = blocked || dirty || !current.status.startup?.supported;
@@ -616,7 +617,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     try {
       if (action === 'update.check') {
         session.release = null;
-        const { result } = await api('agent', { device_id: session.id, action, request_id: requestID(), input: {} }, {
+        const { result } = await api('agent', { device_id: session.id, action, request_id: requestID(), input: updates.checkInput(session) }, {
           signal: session.controller.signal, timeoutMs: 90000,
         });
         if (!active(session)) return;
@@ -748,7 +749,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('update-check').focus();
   });
   $('update-check').addEventListener('click', () => run('update.check'));
-  $('update-apply').addEventListener('click', () => confirmAction('安装最新签名版本？',
+  $('update-apply').addEventListener('click', () => updates.single(current) || confirmAction('安装最新签名版本？',
     `${$('agent-name').textContent} · 当前 ${current.status.version}，检查到 ${current.release.latest}。设备将重新验签、安装最新发布版本并重启。`,
     '确认更新', 'update.apply'));
   $('agent-refresh').addEventListener('click', () => run());

@@ -24,6 +24,7 @@ const (
 var errDiscoveryLimit = errors.New("GitHub 发布列表查询达到限额，请稍后重试或通过 --version 指定版本")
 
 type source struct {
+	mirror        bool
 	offline, root string
 	http          *http.Client
 }
@@ -189,6 +190,15 @@ func (s source) newestFromFeed(ctx context.Context, best string) (string, error)
 func (s source) path(version, name string) string {
 	if s.offline != "" {
 		return name
+	}
+	if s.mirror {
+		if name != manifestFile && name != manifestFile+".sig" {
+			name = "xmesh-saas-" + platform
+			if strings.HasPrefix(platform, "windows-") {
+				name += ".exe"
+			}
+		}
+		return s.root + "/saas/" + version + "/" + name
 	}
 	if version == "" {
 		return s.root + "/" + name

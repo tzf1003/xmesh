@@ -104,7 +104,7 @@ func TestPendingReceipt(t *testing.T) {
 	}
 	state := filepath.Join(filepath.Dir(target), ".xmesh-saas-update")
 	backup := filepath.Join(state, "previous-"+executableName())
-	j := journal{next.publisher, &record{old.version, old.asset}, &record{next.version, next.asset}}
+	j := journal{Publisher: next.publisher, Current: &record{old.version, old.asset}, Pending: &record{next.version, next.asset}}
 	if err := j.save(filepath.Join(state, "installed.json")); err != nil {
 		t.Fatal(err)
 	}

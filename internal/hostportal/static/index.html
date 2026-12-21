@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/portal/control.css">
   <link rel="stylesheet" href="/portal/studio.css">
   <link rel="stylesheet" href="/portal/workspace.css">
+  <link rel="stylesheet" href="/portal/updates.css">
   <script type="module" src="/portal/portal.js"></script>
   <script type="module" src="/portal/studio.js"></script>
 </head>
@@ -114,6 +115,19 @@
                 <label class="work-search"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#search"/></svg><input type="search" id="device-search" aria-label="搜索设备" placeholder="搜索设备、分组或标签"></label>
                 <select id="device-status" aria-label="按在线状态筛选"><option value="">全部状态</option><option value="online">在线</option><option value="offline">离线</option></select>
               </div>
+              <section id="updates" hidden aria-label="Agent 更新">
+                <div class="update-heading">
+                  <div><strong>Agent 更新</strong><span id="update-version"></span></div>
+                  <span id="update-summary" role="status"></span>
+                </div>
+                <div class="actions">
+                  <button id="updates-refresh" class="quiet"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg>检查更新</button>
+                  <button id="updates-tasks" class="link" hidden>查看进度</button>
+                  <button id="updates-clear" class="quiet" hidden>清空选择</button>
+                  <button id="updates-batch" class="primary" hidden></button>
+                </div>
+                <span id="update-notice" role="status" hidden></span>
+              </section>
               <p id="device-unmatched" role="status" hidden>没有匹配的设备，请换个关键词或调整筛选条件。</p>
               <div id="empty" hidden>
                 <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#empty"/></svg>
@@ -133,6 +147,15 @@
                   <div class="actions device-actions">
                     <button class="manage"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg><span>管理</span></button>
                     <button class="quiet revoke">撤销</button>
+                  </div>
+                  <div class="device-update" hidden>
+                    <input class="update-select" type="checkbox" hidden>
+                    <div class="update-description">
+                      <div><span class="update-installed"></span><span class="update-phase"></span></div>
+                      <progress class="update-progress" hidden></progress>
+                      <small class="update-detail" hidden></small>
+                    </div>
+                    <button class="update-action" hidden></button>
                   </div>
                   <div class="device-shortcuts">
                     <button data-work="tools"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#play"/></svg>调用测试</button>
@@ -476,6 +499,19 @@
     <button class="link close" id="check-bind">已在客户端确认，刷新状态<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
   </dialog>
 
+  <dialog id="update-confirm" aria-labelledby="update-title" aria-describedby="update-impact">
+    <h2 id="update-title">更新 Agent</h2>
+    <p id="update-target"></p>
+    <ul id="update-plan"></ul>
+    <label id="defer-offline" hidden><input id="include-offline" type="checkbox"><span></span></label>
+    <p id="update-impact"></p>
+    <p id="update-compat" hidden>旧版设备本次显示阶段进度。升级到 v0.1.0-saas.19 后，后续更新支持下载百分比和启动失败自动回滚。</p>
+    <p id="update-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="update-cancel" autofocus>取消</button>
+      <button id="update-submit" class="primary">确认更新</button>
+    </div>
+  </dialog>
   <dialog id="revoke" aria-labelledby="revoke-title">
     <div class="card-header"><h2 id="revoke-title">确认撤销绑定？</h2></div>
     <h3 id="revoke-name" dir="auto"></h3>

@@ -203,6 +203,8 @@ python3 docs/contracts/schemas/check_examples.py
 
 ### SaaS 管理通道
 
+`TestCloudUpdateGuardAndRetry`、`TestUpdateCanaryPauseAndRecovery`、`TestUpdateResumesChecksWithoutReplayingInstall` 与 `TestHealthCommitOrRollback` 覆盖更新去重、回执、暂停恢复、任务持久化和本机回滚。`internal/hostportal/updates.browser.mjs` 使用隔离的签名发行目录和两个实际 Agent 验证关闭网页、启动失败和恢复后的运行版本。
+
 | 编号 | 观察点 |
 | --- | --- |
 | CON-SAAS-01 | 离线模型下发、租户隔离、请求去重、密钥轮换和加密信封 |
