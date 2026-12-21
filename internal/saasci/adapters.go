@@ -167,6 +167,12 @@ func command(ctx context.Context, in request, dir string, v invocation) (*exec.C
 	cmd.Dir = dir
 	cmd.Env = append(runnerEnv(), v.env...)
 	cmd.WaitDelay = 2 * time.Second
+	if in.Source.Provider == "github" && in.Mode == "host" && len(v.args) == 1 && v.args[0] == "run" && runtime.GOOS != "windows" {
+		// A normal Ctrl+C lets the GitHub listener remove its session.
+		// Do not change registration, container or Windows commands.
+		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+		cmd.WaitDelay = 15 * time.Second
+	}
 	if in.Source.Provider == "gitea" && len(v.args) != 0 && v.args[0] == "daemon" && runtime.GOOS != "windows" {
 		// The final acknowledgement follows the post-task hook. Allow a
 		// drained runner to finish it before falling back to a hard stop.

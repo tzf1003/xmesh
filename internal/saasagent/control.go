@@ -155,7 +155,7 @@ func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit fun
 	if len(s.recent) >= 128 {
 		return nil, "agent_busy"
 	}
-	s.recent[cmd.ID] = outcome{hash: h, until: now.Add(saaswire.Timeout), code: "agent_busy"}
+	s.recent[cmd.ID] = outcome{hash: h, until: now.Add(saaswire.CommandTimeout(cmd.Action)), code: "agent_busy"}
 	s.recentMu.Unlock()
 	result, code := s.dispatchStream(ctx, cmd, emit)
 	s.recentMu.Lock()

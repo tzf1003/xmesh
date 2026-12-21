@@ -42,17 +42,19 @@ type instance struct {
 }
 
 type fleet struct {
-	ctx     context.Context
-	dir     string
-	gate    chan struct{}
-	client  *http.Client
-	items   map[string]*instance
-	jobs    jobHistory
-	roots   []string
-	prepare func(context.Context, request, string, bool) error
-	start   func(context.Context, request, string, func(string)) (*listener, error)
-	running func(context.Context, string, bool) (bool, error)
-	service func(context.Context, external, string) (handoff, error)
+	ctx          context.Context
+	dir          string
+	gate         chan struct{}
+	transferID   string
+	transferDone chan struct{}
+	client       *http.Client
+	items        map[string]*instance
+	jobs         jobHistory
+	roots        []string
+	prepare      func(context.Context, request, string, bool) error
+	start        func(context.Context, request, string, func(string)) (*listener, error)
+	running      func(context.Context, string, bool) (bool, error)
+	service      func(context.Context, external, string) (handoff, error)
 }
 
 func openFleet(ctx context.Context, dir string, transport http.RoundTripper) (*fleet, error) {
@@ -137,6 +139,14 @@ func (f *fleet) publish(ready func() bool) error {
 func (f *fleet) close() {
 	f.gate <- struct{}{}
 	defer func() { <-f.gate }()
+	// Cancelling f.ctx interrupts provider requests. Let the owner finish
+	// its compensation and reacquire the gate before closing the fleet.
+	for f.transferDone != nil {
+		done := f.transferDone
+		<-f.gate
+		<-done
+		f.gate <- struct{}{}
+	}
 	for _, i := range f.items {
 		if i.rollback != nil {
 			// The manager context has already shut down all children.
@@ -263,7 +273,12 @@ func (f *fleet) snapshot(ctx context.Context, discover bool) saaswire.CIResult {
 				candidates = append(candidates, ext)
 			}
 		}
-		out.External = probeInventory(ctx, candidates, takeoverState)
+		out.External = probeInventory(ctx, candidates, func(c context.Context, e external) string {
+			if e.ID == f.transferID {
+				return "transferring"
+			}
+			return takeoverState(c, e)
+		})
 	}
 	return out
 }
@@ -310,7 +325,7 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 		return nil, "invalid_request"
 	}
 	f := m.fleet
-	ctx, cancel := context.WithTimeout(ctx, saaswire.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, saaswire.CommandTimeout(cmd.Action))
 	defer cancel()
 	stop := context.AfterFunc(f.ctx, cancel)
 	defer stop()
@@ -327,7 +342,7 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 	case "ci.list", "ci.status", "ci.discover", "ci.jobs":
 		return f.snapshot(ctx, cmd.Action == "ci.discover" || cmd.Action == "ci.list"), ""
 	}
-	if m.restarting.Load() {
+	if m.restarting.Load() || f.transferDone != nil {
 		return nil, "ci_busy"
 	}
 	switch cmd.Action {

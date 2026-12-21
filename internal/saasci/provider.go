@@ -3,6 +3,7 @@ package saasci
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -205,24 +206,37 @@ func (f *fleet) targets(ctx context.Context, s saaswire.CISource) (any, string) 
 // Wait only for a disconnect we initiated. An online registration with no
 // matching local process may still belong to a different machine.
 func (f *fleet) waitOffline(ctx context.Context, in request, ext external, stopped bool) error {
-	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return waitForOffline(ctx, stopped, func(c context.Context) (runnerActivity, error) { return f.externalActivity(c, in, ext) })
+}
+
+// Never launch a replacement while GitHub still reports an active session.
+// Retry read-only transient failures only, with capped polling backoff.
+func waitForOffline(ctx context.Context, stopped bool, probe func(context.Context) (runnerActivity, error)) error {
+	wait, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
+	delay, failures := time.Second, 0
 	for {
-		r, err := f.externalActivity(wait, in, ext)
-		if wait.Err() != nil && ctx.Err() == nil {
+		r, err := probe(wait)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if wait.Err() != nil {
 			return errHandoffTimeout
 		}
-		if err != nil {
-			return err
-		}
-		if r.Busy {
+		switch {
+		case err != nil:
+			if !stopped || !errors.Is(err, ErrUnavailable) || failures >= 3 {
+				return err
+			}
+			failures++
+		case r.Busy:
 			return ErrBusy
-		}
-		if r.Status == "offline" {
+		case r.Status == "offline":
 			return nil
-		}
-		if !stopped {
+		case !stopped || r.Status != "online":
 			return errRunnerUnverified
+		default:
+			failures = 0
 		}
 		select {
 		case <-wait.Done():
@@ -230,7 +244,8 @@ func (f *fleet) waitOffline(ctx context.Context, in request, ext external, stopp
 				return ctx.Err()
 			}
 			return errHandoffTimeout
-		case <-time.After(time.Second):
+		case <-time.After(delay):
+			delay = min(8*time.Second, delay*2)
 		}
 	}
 }

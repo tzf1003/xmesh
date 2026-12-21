@@ -19,6 +19,16 @@ const ProtocolV2 = "xmesh-agent-v2"
 const MaxMessage = 256 << 10
 const Timeout = 85 * time.Second
 
+// CommandTimeout extends only the durable CI transfer. GitHub can retain a
+// session for minutes after a listener has exited. Other RPCs keep their
+// existing budgets, including discovery and user-initiated restarts.
+func CommandTimeout(action string) time.Duration {
+	if action == "ci.takeover" {
+		return 9 * time.Minute
+	}
+	return Timeout
+}
+
 // StatusInput keeps template verification independent of inventory probes.
 type StatusInput struct {
 	ConfigOnly bool `json:"config_only,omitempty"`

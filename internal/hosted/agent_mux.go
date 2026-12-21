@@ -80,7 +80,7 @@ func (ch *agentChannel) startMux() {
 }
 func (t *tenant) streamExchange(parent context.Context, id string, ch *agentChannel, cmd saaswire.Command, emit func(string) error) saaswire.Reply {
 	bad := saaswire.Reply{ID: cmd.ID, Error: "agent_unavailable"}
-	ctx, cancel := context.WithTimeout(parent, saaswire.Timeout)
+	ctx, cancel := context.WithTimeout(parent, saaswire.CommandTimeout(cmd.Action))
 	defer cancel()
 	stop := context.AfterFunc(ch.ctx, cancel)
 	defer stop()

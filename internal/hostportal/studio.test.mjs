@@ -211,7 +211,7 @@ test('CI jobs, lifecycle, discovery and single-device takeover', async t => {
 });
 
 test('CI explains external startup detection and gates unsafe takeovers', async t => {
-  const states = ['standalone', 'service', 'stopped', 'busy', 'unverified', 'unavailable', 'future'];
+  const states = ['standalone', 'service', 'stopped', 'busy', 'unverified', 'unavailable', 'transferring', 'future'];
   const external = states.map(takeover_state => ({ ...runner, managed: false, status: 'external', takeover_state,
     id: 'external-' + takeover_state, name: 'mac-' + takeover_state }));
   external.push({ ...runner, managed: false, id: 'legacy', name: 'mac-legacy' },
@@ -221,7 +221,7 @@ test('CI explains external startup detection and gates unsafe takeovers', async 
   });
   const card = name => page.locator('.st-panel .st-panel').filter({ has: page.getByRole('heading', { name: 'mac-' + name, exact: true }) });
   for (const [name, hint] of Object.entries({ standalone: '独立运行', service: '服务启动', stopped: '已停止', busy: '忙碌',
-    unverified: '无法核验', unavailable: '服务不可用', future: '升级', legacy: '升级', draining: '作业' })) {
+    unverified: '无法核验', unavailable: '服务不可用', transferring: '交接中', future: '升级', legacy: '升级', draining: '作业' })) {
     await expect(card(name)).toContainText(hint);
     const takeover = card(name).getByRole('button', { name: '接管', exact: true });
     if (['standalone', 'service', 'stopped', 'legacy'].includes(name)) await expect(takeover).toBeEnabled();
@@ -237,6 +237,24 @@ test('CI explains external startup detection and gates unsafe takeovers', async 
   for (const text of ['mac-standalone', '独立运行', '预检', '停止原', '保留原注册', '工作目录']) await expect(summary).toContainText(text);
   await mobile();
   assert.ok(!calls.some(c => c.op === 'deploy'));
+});
+
+test('CI prefers the last matching source on this device without changing the binding', async t => {
+  const other = { ...ci, name: '另一个账号', id: 'other' };
+  const external = [{ ...runner, managed: false, status: 'external', takeover_state: 'standalone' }];
+  const task = { action: 'ci.takeover', kind: 'ci', device_id: 'a', binding: runner.id, state: 'failed', ref: ci.id };
+  const { field, click, call } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external } } }),
+    tasks: r => r.fulfill({ json: { items: [{ ...task, device_id: 'b', ref: other.id }, { ...task, binding: 'unrelated', ref: other.id }, task, { ...task, ref: other.id }] } }),
+    list: r => r.fulfill({ json: { items: [other, ci] } }),
+  });
+  await click('接管');
+  await expect(field('source')).toHaveValue(ci.id);
+  await click('预览变更');
+  await click('确认接管');
+  const request = await call('deploy');
+  assert.equal(request.id, ci.id);
+  assert.equal(request.input.id, runner.id);
 });
 
 test('CI isolates active takeovers by device and binding and blocks repeated confirmation', async t => {

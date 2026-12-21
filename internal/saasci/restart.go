@@ -27,6 +27,9 @@ func (m *Manager) Busy() bool {
 	return m.busyLocked()
 }
 func (m *Manager) busyLocked() bool {
+	if m.fleet.transferDone != nil {
+		return true
+	}
 	if m.core != nil {
 		for _, b := range m.core.Bindings() {
 			for _, in := range b.Instances {
@@ -81,6 +84,13 @@ func (m *Manager) PrepareRestart(ctx context.Context) error {
 	if m.busyLocked() {
 		return ErrBusy
 	}
+	for _, i := range f.items {
+		if i.Adopted && len(i.processes) > 0 {
+			if worker, err := f.running(ctx, i.dir, true); err != nil || worker {
+				return ErrBusy
+			}
+		}
+	}
 	if m.core != nil {
 		m.core.SetDraining(true)
 	}
@@ -95,7 +105,7 @@ func (m *Manager) PrepareRestart(ctx context.Context) error {
 	}
 	var err error
 	for _, p := range listeners {
-		if p.status == "busy" {
+		if p.status == "busy" || p.remoteBusy {
 			err = ErrBusy
 		}
 	}

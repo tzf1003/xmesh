@@ -79,7 +79,7 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 			send(saaswire.Reply{ID: cmd.ID, Error: "agent_busy"})
 			continue
 		}
-		call, stop := context.WithTimeout(ctx, saaswire.Timeout-5*time.Second)
+		call, stop := context.WithTimeout(ctx, saaswire.CommandTimeout(cmd.Action)-5*time.Second)
 		pending[cmd.ID] = stop
 		mu.Unlock()
 		wg.Go(func() {

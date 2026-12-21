@@ -115,6 +115,43 @@ func newAdoptionLab(t *testing.T) *adoptionLab {
 	return a
 }
 
+func TestAdoptionProgressAndFence(t *testing.T) {
+	a := newAdoptionLab(t)
+	f := a.m.fleet
+	f.gate <- struct{}{}
+	err := f.waitForProvider(a.in.ID, func() error {
+		if !a.m.Busy() || a.m.PrepareRestart(t.Context()) != ErrBusy {
+			t.Fatal("restart allowed during handoff")
+		}
+		view := manage(t, a.m, "list", struct{}{}, "")
+		if len(view.External) != 1 || view.External[0].TakeoverState != "transferring" || len(view.Runners) > 0 {
+			t.Fatal("provisional owner reported as committed")
+		}
+		manage(t, a.m, "takeover", a.in, "ci_busy")
+		manage(t, a.m, "remove", map[string]string{"id": a.in.ID}, "ci_busy")
+		return ErrBusy
+	})
+	<-f.gate
+	if err != ErrBusy || a.m.Busy() || a.stops.Load() != 0 {
+		t.Fatal("provisional ownership leaked")
+	}
+}
+
+func TestAdoptionRestartChecksLateWorker(t *testing.T) {
+	a := newAdoptionLab(t)
+	manage(t, a.m, "takeover", a.in, "")
+	a.worker.Store(true)
+	if a.m.PrepareRestart(t.Context()) != ErrBusy {
+		t.Fatal("late worker was missed")
+	}
+	select {
+	case <-a.p.done:
+		t.Fatal("busy listener was stopped")
+	default:
+	}
+	a.worker.Store(false)
+}
+
 func TestAdoptionStopErrorReconcilesOwner(t *testing.T) {
 	for _, exited := range []bool{false, true} {
 		t.Run(fmt.Sprintf("exited-%t", exited), func(t *testing.T) {

@@ -660,6 +660,7 @@ function takeoverStatus(r) {
     return { label: '忙碌', blocked: true, hint: ciFailure('ci_busy') };
   }
   switch (r.takeover_state) {
+    case 'transferring': return { label: '交接中', blocked: true, hint: '正在等待 GitHub 会话切换，请在下发任务中查看结果。' };
     case 'standalone': return { label: '独立运行', hint: '检测到独立运行的 Runner。接管前请暂停新作业调度。', step: '停止原独立进程并等待它退出' };
     case 'service': return { label: '服务启动', hint: '检测到原启动服务。接管前请暂停新作业调度。', step: '停止原启动服务并等待进程退出' };
     case 'stopped': return { label: '已停止', hint: '接管时将从原工作目录启动 Runner。', step: '再次确认原进程已退出' };
@@ -673,7 +674,7 @@ function takeoverStatus(r) {
 function takeoverPlan(r) {
   const { label, hint, step } = takeoverStatus(r);
   return stack(row(title('接管预检'), pill(label)), note(hint),
-    note(`设备会核对运行器身份和作业状态。确认空闲后，设备将${step}，再由 SaaS 启动并接管。保留原注册和工作目录。`),
+    note(`设备会核对运行器身份和作业状态。确认空闲后，设备将${step}，再由 SaaS 启动并接管。保留原注册和工作目录。等待 GitHub 释放会话可能需要几分钟。`),
     note(`绑定 ${r.id}`));
 }
 const ciWord = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
@@ -696,7 +697,9 @@ async function deploy(v, item, external, imported) {
   }
   page.dataset.editor = 'true';
   const picker = devicePicker(api.devices(), local);
-  const source = select('source', items.map(s => [s.id, s.name]));
+  // Only reuse the most recent source from this device and binding. A
+  // matching provider domain alone does not select the right account.
+  const source = select('source', items.map(s => [s.id, s.name]), external?.previousSource);
   const selected = () => items.find(s => s.id === source.value);
   const detail = stack(), modelList = row(), preferred = select('default_model', []);
   const binding = !pi && bindingSettings(external);
@@ -1159,19 +1162,21 @@ async function runners(v) {
   const external = stack(), jobs = stack();
   async function showExternal(list) {
     const pending = new Map();
+    const lastSource = new Map();
     if (!list.length) return external.replaceChildren(note('暂无已发现的外部实例。'));
     try {
       const tasks = arrayField(await v.control('tasks'), 'items');
       for (const task of tasks) {
-        if (task.action === 'ci.takeover' && task.device_id === v.local.device_id && task.binding &&
-          ['queued', 'running', 'unknown'].includes(task.state)) pending.set(task.binding, task);
+        if (task.action !== 'ci.takeover' || task.device_id !== v.local.device_id || !task.binding) continue;
+        if (!lastSource.has(task.binding)) lastSource.set(task.binding, task.ref);
+        if (['queued', 'running', 'unknown'].includes(task.state)) pending.set(task.binding, task);
       }
     } catch (error) {
       if (v.signal.aborted || error.status === 401) throw error;
       external.replaceChildren(note('暂时无法核对已有接管任务，请重新发现运行器。'), ...list.map(r => card(r, { unchecked: true })));
       return;
     }
-    external.replaceChildren(...list.map(r => card(r, { pending: pending.get(r.id) })));
+    external.replaceChildren(...list.map(r => card(r, { pending: pending.get(r.id), previousSource: lastSource.get(r.id) })));
   }
   function showJobs(list) {
     jobs.replaceChildren(...list.map(jobRow));
@@ -1183,7 +1188,7 @@ async function runners(v) {
     const actions = row();
     if (discovery) {
       const { pending, unchecked } = discovery;
-      const takeover = act('接管', () => deploy(v, null, r), 'primary');
+      const takeover = act('接管', () => deploy(v, null, { ...r, previousSource: discovery.previousSource }), 'primary');
       takeover.disabled = !!(status.blocked || pending || unchecked || !r.id);
       actions.append(takeover);
       if (pending) actions.append(stateBadge(pending.state), button('查看接管任务', () => api.open('tasks', pending.id)));

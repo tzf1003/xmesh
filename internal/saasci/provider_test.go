@@ -12,9 +12,65 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
+
+func TestOfflineSessionRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after time.Duration
+		stop  bool
+		want  error
+	}{
+		{"released", 114 * time.Second, true, nil},
+		{"slow", 4 * time.Minute, true, nil},
+		{"never", 10 * time.Minute, true, errHandoffTimeout},
+		{"unowned", 2 * time.Minute, false, errRunnerUnverified},
+		{"busy", 2 * time.Minute, true, ErrBusy},
+		{"transient", 100 * time.Second, true, nil},
+		{"unavailable", 2 * time.Minute, true, ErrUnavailable},
+		{"denied", 2 * time.Minute, true, ErrNotAllowed},
+		{"cancel", 2 * time.Minute, true, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), saaswire.CommandTimeout("ci.takeover")-5*time.Second)
+				defer cancel()
+				attempts := 0
+				err := waitForOffline(ctx, tc.stop, func(c context.Context) (runnerActivity, error) {
+					attempts++
+					if tc.name == "denied" {
+						return runnerActivity{}, ErrNotAllowed
+					}
+					if tc.name == "unavailable" || tc.name == "transient" && attempts <= 2 {
+						return runnerActivity{}, ErrUnavailable
+					}
+					if tc.name == "cancel" && attempts == 3 {
+						cancel()
+					}
+					status := "online"
+					if time.Since(start) >= tc.after {
+						status = "offline"
+					}
+					return runnerActivity{Status: status, Busy: tc.name == "busy" && attempts == 3}, nil
+				})
+				span := time.Since(start)
+				if !errors.Is(err, tc.want) || attempts > 50 || err == nil && (span < tc.after || span >= tc.after+8*time.Second) ||
+					tc.name == "never" && span != 6*time.Minute || tc.name == "denied" && attempts != 1 || tc.name == "unavailable" && attempts != 4 {
+					t.Fatalf("wait=%v probes=%d err=%v", span, attempts, err)
+				}
+				t.Logf("elapsed=%v probes=%d", span, attempts)
+			})
+		})
+	}
+	if saaswire.CommandTimeout("ci.list") != 85*time.Second || saaswire.CommandTimeout("ci.install") != 85*time.Second {
+		t.Fatal("ordinary RPC deadline changed")
+	}
+}
 
 func TestProviderTicket(t *testing.T) {
 	for _, tc := range []struct{ vendor, host, path, header, auth string }{

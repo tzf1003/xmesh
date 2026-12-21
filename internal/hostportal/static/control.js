@@ -23,7 +23,7 @@ const ciFailures = new Map(Object.entries({
   ci_busy: '运行器忙碌，请等待当前作业结束后刷新状态。',
   ci_runner_unverified: '无法核验原运行器进程。请检查启动方式和账户权限，再重新发现运行器。',
   ci_service_unavailable: '原启动服务不可用，请检查服务配置和设备账户权限。',
-  ci_handoff_timeout: '等待原运行器退出超时，请先核对原进程和托管实例的运行状态。',
+  ci_handoff_timeout: '等待原进程退出或 GitHub 释放会话超时。请核对原监听是否已恢复，再刷新设备状态。',
   ci_takeover_pending: '此运行器已有接管任务，请查看任务记录确认进度。',
 }));
 export function ciFailure(code, action) {
@@ -440,6 +440,7 @@ async function records({ root, kind, id, api, signal, renderTime }) {
       const status = group('record-title', node('span', states.get(item.state) || '结果未知', 'badge'));
       if (states.has(item.state)) status.dataset.state = item.state;
       if (item.error) status.append(node('small', recordFailure(item)));
+      if (tasks && takeover && item.state === 'running') status.append(node('small', '设备正在交接运行器。GitHub 释放原会话可能需要几分钟，请等待回读确认。'));
       const controls = group('actions');
       if (tasks && kinds.has(item.kind)) {
         const cancel = item.state === 'queued';

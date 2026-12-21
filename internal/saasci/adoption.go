@@ -24,6 +24,21 @@ func (i *instance) adoptionReady() bool {
 	return !i.Paused && i.lease != nil && len(i.processes) == 1 && i.processes[0].ready()
 }
 
+// Keep the lease and the mutation fence, but allow inventory reads while
+// waiting for the provider. The callback must not access the fleet map.
+func (f *fleet) waitForProvider(id string, fn func() error) error {
+	f.transferID = id
+	f.transferDone = make(chan struct{})
+	<-f.gate
+	defer func() {
+		f.gate <- struct{}{}
+		close(f.transferDone)
+		f.transferDone = nil
+		f.transferID = ""
+	}()
+	return fn()
+}
+
 // adopt runs under the fleet gate. Each callback may fail after making
 // changes, so compensate according to observed activity, not just exit codes.
 func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external) (code string) {
@@ -86,7 +101,7 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 		}
 	}
 	restore = old.restore
-	if err := f.waitOffline(ctx, in, ext, old.stop != nil); err != nil {
+	if err := f.waitForProvider(ext.ID, func() error { return f.waitOffline(ctx, in, ext, old.stop != nil) }); err != nil {
 		return ciCode(err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -100,7 +115,7 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 	if err := f.launch(i); err != nil {
 		return ciCode(err)
 	}
-	if err := f.awaitAdoption(ctx, in, ext, i.processes[0]); err != nil {
+	if err := f.waitForProvider(ext.ID, func() error { return f.awaitAdoption(ctx, in, ext, i.processes[0]) }); err != nil {
 		return ciCode(err)
 	}
 	if !i.adoptionReady() {
@@ -195,6 +210,7 @@ func (f *fleet) waitForDeparture(i *instance, old handoff) {
 // Worker and local log. Never overwrite a completion received during the GET.
 func (f *fleet) awaitAdoption(ctx context.Context, in request, ext external, p *listener) error {
 	online := false
+	failures := 0
 	for {
 		if p.state() == "failed" || p.exited.Load() {
 			return errState
@@ -205,9 +221,21 @@ func (f *fleet) awaitAdoption(ctx context.Context, in request, ext external, p *
 			before := p.completions
 			p.mu.Unlock()
 			r, err := f.externalActivity(ctx, in, ext)
+			if errors.Is(err, ErrUnavailable) && failures < 3 && ctx.Err() == nil {
+				failures++
+				select {
+				case <-p.done:
+					return errState
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(failures) * time.Second):
+					continue
+				}
+			}
 			if err != nil {
 				return err
 			}
+			failures = 0
 			online = r.Status == "online"
 			if online && r.Busy {
 				p.mu.Lock()

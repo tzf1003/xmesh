@@ -231,6 +231,26 @@ func TestStandaloneHandoffDarwin(t *testing.T) {
 		})
 	}
 }
+func TestManagedRunnerGracefulExit(t *testing.T) {
+	ext, _ := newStandalone(t, false)
+	owner, err := inspectStandalone(t.Context(), ext.dir)
+	if err != nil || owner.interrupt(t.Context(), ext.dir) != nil || owner.waitExit(ext.dir) != nil {
+		t.Fatal("fixture owner")
+	}
+	in := sample("github")
+	in.Mode = "host"
+	p, err := startListener(t.Context(), in, ext.dir, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := awaitFixture(t, ext.dir, owner.listener.pid)
+	p.stop()
+	b, err := os.ReadFile(filepath.Join(ext.dir, "fixture-interrupted"))
+	if err != nil || string(b) != strconv.Itoa(pid) {
+		t.Fatal("managed listener did not receive graceful interrupt")
+	}
+}
+
 func TestStandaloneDifferentMigrationSlot(t *testing.T) {
 	ext, _ := newStandalone(t, false)
 	path := migratedPlist(ext.dir)
