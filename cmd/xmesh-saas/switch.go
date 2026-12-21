@@ -153,8 +153,15 @@ func lockClassic(ctx context.Context, state, name string) (*os.File, error) {
 	return acquireSwitchLock(ctx, path, 300*time.Millisecond)
 }
 
-func rollbackCommand(server string) string {
+func (o options) rollbackCommand() string {
 	executable, err := os.Executable()
+	// The installer runs preflight from a temporary, versioned download.
+	if o.dryRun && strings.HasPrefix(filepath.Base(executable), "xmesh-saas-v") {
+		if runtime.GOOS == "windows" {
+			return `& "$env:LOCALAPPDATA\Programs\xmesh-saas\xmesh-saas.exe" rollback --server '` + o.server + "'"
+		}
+		return `"$HOME/.local/bin/xmesh-saas" rollback --server '` + o.server + "'"
+	}
 	if err != nil || !hostclient.Printable(executable) {
 		executable = "xmesh-saas"
 	}
@@ -163,7 +170,7 @@ func rollbackCommand(server string) string {
 	} else {
 		executable = "'" + strings.ReplaceAll(executable, "'", "'\\''") + "'"
 	}
-	return executable + " rollback --server '" + server + "'"
+	return executable + " rollback --server '" + o.server + "'"
 }
 
 func (o options) cutover(ctx context.Context, root, state string, in *bufio.Reader, out io.Writer, ops switchOps) error {
@@ -214,12 +221,12 @@ func (o options) cutover(ctx context.Context, root, state string, in *bufio.Read
 			}
 		}
 		if err := ops.ready(ctx, o.server, state); err != nil {
-			return fmt.Errorf("%w。请检查后台服务或执行 %s", err, rollbackCommand(o.server))
+			return fmt.Errorf("%w。请检查后台服务或执行 %s", err, o.rollbackCommand())
 		}
 		fmt.Fprintln(out, "已切换到 SaaS，管理连接在线。")
 		return nil
 	case suspending, starting:
-		return fmt.Errorf("检测到上次切换中断，请先执行 %s", rollbackCommand(o.server))
+		return fmt.Errorf("检测到上次切换中断，请先执行 %s", o.rollbackCommand())
 	case restored:
 		o.source = record.Old.Source
 	default:
@@ -352,7 +359,7 @@ func (o options) performSwitch(ctx context.Context, root, state string, in *bufi
 			lock = nil
 		}
 		if err := r.recover(context.WithoutCancel(ctx), state, out, ops); err != nil {
-			result = errors.Join(result, fmt.Errorf("自动恢复未完成，请核对服务后重试 %s。%w", rollbackCommand(o.server), err))
+			result = errors.Join(result, fmt.Errorf("自动恢复未完成，请核对服务后重试 %s。%w", o.rollbackCommand(), err))
 		}
 	}()
 	if err := ops.suspend(r.Old, ctx, func() error { return r.save(state, suspending) }); err != nil {
@@ -392,7 +399,7 @@ func (o options) performSwitch(ctx context.Context, root, state string, in *bufi
 	if err := r.save(state, active); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "SaaS 管理连接在线，已开启登录启动。\n回退命令  %s\n", rollbackCommand(o.server))
+	fmt.Fprintf(out, "SaaS 管理连接在线，已开启登录启动。\n回退命令  %s\n", o.rollbackCommand())
 	return nil
 }
 

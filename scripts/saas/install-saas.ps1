@@ -19,7 +19,7 @@ $publisher = '@@PUBLISHER@@'
 $root = '@@ROOT@@'
 if ($Version -cne '@@VERSION@@' -or $publisher -cnotmatch '^[A-Za-z0-9+/]{68}$') { throw 'Use the pinned installer for this release.' }
 if (!$NoLaunch -and $Server -cnotmatch '^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[1-9][0-9]{0,4})?/?$') { throw 'Supply an HTTPS origin using -Server.' }
-if ($SwitchNode -and ($Migrate -or $Background -or $NoLaunch)) { throw '-SwitchNode manages login startup and requires -Server.' }
+if ($SwitchNode -and ($Migrate -or $Background -or $NoLaunch)) { throw 'Use -SwitchNode with -Server. Omit -Migrate, -Background and -NoLaunch.' }
 if ($Source -and !$SwitchNode -and !$Migrate) { throw '-Source requires -SwitchNode or -Migrate.' }
 if ($NoLaunch -and ($Migrate -or $Background)) { throw '-Migrate and -Background require launching connect.' }
 if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows.' }
@@ -47,7 +47,17 @@ function Get-Asset([string]$FileName, [long]$Limit) {
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt $Limit) { throw 'Invalid offline asset.' }
         Copy-Item -LiteralPath $item.FullName -Destination $dest
     } else {
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 600 -Uri "$root/saas-$Version/$FileName" -OutFile $dest
+        $downloaded = $false
+        if ($SwitchNode) {
+            $portalName = if ($FileName -ceq $name) { "xmesh-saas-$platform.exe" } else { $FileName }
+            try {
+                Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 600 -Uri "$($Server.TrimEnd('/'))/saas/$Version/$portalName" -OutFile $dest
+                $downloaded = $true
+            } catch { Write-Verbose 'Portal unavailable. Trying the release source.' }
+        }
+        if (!$downloaded) {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 600 -Uri "$root/saas-$Version/$FileName" -OutFile $dest
+        }
     }
     if ((Get-Item -LiteralPath $dest).Length -gt $Limit) { throw 'Release asset exceeds size limit.' }
     return $dest

@@ -24,12 +24,12 @@ while [ "$#" -gt 0 ]; do
     --readonly) readonly_mode=true; shift ;;
     --background) background=true; shift ;;
     --no-launch) launch=false; shift ;;
-    --help|-h) echo 'bash install-saas.sh --server https://mesh.example.com [--version v0.1.0-saas.1] [--migrate | --switch] [--source DIR] [--relay] [--readonly] [--background] [--offline DIR] [--no-launch]'; exit 0 ;;
+    --help|-h) echo "bash install-saas.sh --server https://mesh.example.com [--version $version] [--migrate | --switch] [--source DIR] [--relay] [--readonly] [--background] [--offline DIR] [--no-launch]"; exit 0 ;;
     *) fail 'Unknown argument. See --help.' ;;
   esac
 done
 if "$switch_node" && { "$migrate" || "$background" || ! "$launch"; }; then
-  fail '--switch manages login startup and requires --server.'
+  fail 'Use --switch with --server. Omit --migrate, --background and --no-launch.'
 fi
 if [ -n "$source_dir" ] && ! "$switch_node" && ! "$migrate"; then fail '--source requires --switch or --migrate.'; fi
 if "$launch"; then
@@ -55,6 +55,9 @@ fetch() {
   if [ -n "$offline" ]; then
     [ -f "$offline/$1" ] && [ ! -L "$offline/$1" ] || fail 'Offline asset missing or invalid.'
     cat < "$offline/$1" > "$tmp/$1"
+  elif "$switch_node" && curl -qfsS --proto '=https' --connect-timeout 15 --max-time 600 \
+      --max-filesize "$2" "${server%/}/saas/$version/${3:-$1}" -o "$tmp/$1"; then
+    : # The portal serves the same signed release under shorter client names.
   else
     curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 600 \
       --max-filesize "$2" "$root/saas-$version/$1" -o "$tmp/$1"
@@ -87,7 +90,7 @@ PY
   read -r size sha <<< "$fields"
 fi
 [[ "$size" =~ ^[1-9][0-9]{0,8}$ && "$size" -le 536870912 && "$sha" =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid size or SHA-256.'
-fetch "$name" "$size"
+fetch "$name" "$size" "xmesh-saas-$platform"
 [ "$(wc -c < "$tmp/$name")" -eq "$size" ] && [ "$(openssl dgst -sha256 -r "$tmp/$name" | cut -d' ' -f1)" = "$sha" ] || fail 'Client size or SHA-256 mismatch.'
 chmod 700 "$tmp/$name"
 args=(connect --server "$server")

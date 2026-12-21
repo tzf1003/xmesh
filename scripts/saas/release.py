@@ -136,7 +136,7 @@ def unique_fields(pairs):
     return obj
 
 
-def verify(directory, key, version):
+def verify(directory, key, version, *, metadata=None):
     manifest = directory / MANIFEST
     for meta, limit in ((manifest, 65536), (directory / (MANIFEST + '.sig'), 4096)):
         if meta.is_symlink() or not meta.is_file() or not 0 < meta.stat().st_size <= limit:
@@ -145,8 +145,12 @@ def verify(directory, key, version):
         allowed = Path(work) / 'allowed_signers'
         allowed.write_text(f'publisher ssh-ed25519 {key}\n', encoding='ascii')
         data = manifest.read_bytes()
+        signature = Path(work) / 'manifest.sig'
+        signature.write_bytes((directory / (MANIFEST + '.sig')).read_bytes())
         subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', allowed, '-I', 'publisher', '-n', NAMESPACE,
-                        '-s', directory / (MANIFEST + '.sig')], input=data, stdout=subprocess.DEVNULL, check=True)
+                        '-s', signature], input=data, stdout=subprocess.DEVNULL, check=True)
+        if metadata is not None:
+            metadata.update({MANIFEST: data, MANIFEST + '.sig': signature.read_bytes()})
     doc = json.loads(data, object_pairs_hook=unique_fields)
     if (not isinstance(doc, dict) or set(doc) != {'schema_version', 'channel', 'product', 'version', 'tag', 'clients', 'servers', 'installers'} or
             type(doc['schema_version']) is not int or any(not isinstance(doc[k], dict) for k in ('clients', 'servers', 'installers'))):
@@ -221,7 +225,8 @@ def supports_switch(directory):
 
 def export_portal(args, key):
     """Publish one fully verified, read-only hostportal tree in a new directory."""
-    doc = verify(args.input, key, args.version)
+    metadata = {}
+    doc = verify(args.input, key, args.version, metadata=metadata)
     if args.out.exists() or args.out.is_symlink():
         raise ValueError('select a new portal output directory')
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -238,6 +243,14 @@ def export_portal(args, key):
             checksums[target] = entry['sha256']
         index = dict(version=args.version, sha256=checksums)
         if supports_switch(args.input):
+            index['verification'] = {}
+            for name, data in metadata.items():
+                dest = clients / name
+                dest.write_bytes(data)
+                digest = hashlib.sha256(data).hexdigest()
+                if record(dest)['sha256'] != digest:
+                    raise ValueError('copied signature metadata mismatch: ' + name)
+                index['verification'][name] = digest
             index['installers'] = {}
             for name in INSTALLERS:
                 dest = clients / name

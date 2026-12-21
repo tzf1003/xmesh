@@ -122,7 +122,7 @@ export function setupLaunch({ approve, refresh }) {
       const shell = target.value.startsWith('saas-windows-') ? '在 PowerShell 中运行。' : '';
       if (automatic) {
         const installed = downloadable ? '' : '请使用支持 switch 的 xmesh-saas。';
-        $('launch-hint').textContent = shell + installed + '适用于含 Agent 角色的经典版用户服务。先完成旧节点任务，在原机器的独立终端运行。确认后停用旧服务，启动 SaaS 并检查平台连接。失败时自动尝试恢复。原网关和入口会随旧服务停止。';
+        $('launch-hint').textContent = shell + installed + '适用于含 Agent 角色的经典版用户服务。先完成旧任务，用原用户在本机独立终端运行。确认后旧服务及网关、入口会停止。看到「SaaS 管理连接在线」后核对设备。切换失败时自动尝试恢复。';
         return;
       }
       const mode = $('migrate').checked
@@ -217,7 +217,7 @@ export function setupLaunch({ approve, refresh }) {
     const command = rollback();
     try {
       await navigator.clipboard.writeText(command);
-      if (switching() && command === rollback()) $('command-feedback').textContent = '已复制回退命令，请在原机器上运行。';
+      if (switching() && command === rollback()) $('command-feedback').textContent = '已复制回退命令。请先结束 SaaS 任务，再用原用户在原机器上运行。';
     } catch { $('command-feedback').textContent = command; }
   });
   copy.addEventListener('click', async () => {

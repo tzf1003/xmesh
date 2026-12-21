@@ -34,9 +34,10 @@ func TestPortalExport(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	var index struct {
-		Version    string            `json:"version"`
-		SHA256     map[string]string `json:"sha256"`
-		Installers map[string]string `json:"installers"`
+		Version      string            `json:"version"`
+		SHA256       map[string]string `json:"sha256"`
+		Installers   map[string]string `json:"installers"`
+		Verification map[string]string `json:"verification"`
 	}
 	if err := json.Unmarshal(get("/saas/manifest.json"), &index); err != nil || len(index.SHA256) == 0 {
 		t.Fatal("invalid portal manifest", err)
@@ -44,6 +45,11 @@ func TestPortalExport(t *testing.T) {
 	for name, sum := range index.Installers {
 		if fmt.Sprintf("%x", sha256.Sum256(get("/saas/"+index.Version+"/"+name))) != sum {
 			t.Fatalf("installer digest mismatch: %s", name)
+		}
+	}
+	for name, sum := range index.Verification {
+		if fmt.Sprintf("%x", sha256.Sum256(get("/saas/"+index.Version+"/"+name))) != sum {
+			t.Fatalf("signature metadata digest mismatch: %s", name)
 		}
 	}
 	for target, sum := range index.SHA256 {

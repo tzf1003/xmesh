@@ -844,7 +844,7 @@ test('SaaS download defaults follow the current desktop platform and respect mis
 });
 
 test('classic switch uses a verified persistent install and offers the matching rollback', async t => {
-  const version = 'v0.1.0-saas.9';
+  const version = 'v0.1.0-saas.12';
   const installers = { 'install-saas.sh': 'c'.repeat(64), 'install-saas.ps1': 'e'.repeat(64) };
   const { page } = await fixture(t, { saas: { json: { ...release, version, installers } } });
   await page.goto(origin);
@@ -854,6 +854,7 @@ test('classic switch uses a verified persistent install and offers the matching 
   await page.check('#launch-readonly');
   await page.selectOption('#saas-route', 'relay');
   await page.setViewportSize({ width: 1280, height: 940 });
+  assert.match(await page.locator('#launch-hint').textContent(), /原用户.*SaaS 管理连接在线/);
   await capture(page, 'switch-desktop');
   for (const key of saasTargets) {
     await page.selectOption('#client-target', `saas-${key}`);

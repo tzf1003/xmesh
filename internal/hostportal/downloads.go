@@ -56,9 +56,10 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 	}
 	defer f.Close()
 	var manifest struct {
-		Version    string            `json:"version"`
-		SHA256     map[string]string `json:"sha256"`
-		Installers map[string]string `json:"installers,omitempty"`
+		Version      string            `json:"version"`
+		SHA256       map[string]string `json:"sha256"`
+		Installers   map[string]string `json:"installers,omitempty"`
+		Verification map[string]string `json:"verification,omitempty"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !version.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
@@ -77,6 +78,14 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 			return nil, errors.New("invalid SaaS installer manifest")
 		}
 		for name, sum := range manifest.Installers {
+			assets[name] = sum
+		}
+	}
+	if v := manifest.Verification; v != nil {
+		if manifest.Installers == nil || len(v) != 2 || v["saas-manifest.json"] == "" || v["saas-manifest.json.sig"] == "" {
+			return nil, errors.New("invalid SaaS verification files")
+		}
+		for name, sum := range v {
 			assets[name] = sum
 		}
 	}

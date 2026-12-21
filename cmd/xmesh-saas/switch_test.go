@@ -308,6 +308,7 @@ func TestSwitchRejectsForeignStateAndConcurrentCutover(t *testing.T) {
 	}
 }
 
+// conformance: CON-SAAS-04
 func TestSwitchToManagedAgentAndBack(t *testing.T) {
 	for _, bound := range []bool{true, false} {
 		t.Run(fmt.Sprintf("bound-%v", bound), func(t *testing.T) { testManagedSwitch(t, bound) })

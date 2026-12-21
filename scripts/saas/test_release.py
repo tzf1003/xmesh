@@ -129,6 +129,7 @@ class NativeInstall(unittest.TestCase):
                                '-Offline', dist, '-Version', v, '-NoLaunch']
                 else:
                     install = ['bash', dist / 'install-saas.sh', '--offline', dist, '--version', v, '--no-launch']
+                    self.assertIn('--version ' + v + ']', run('bash', dist / 'install-saas.sh', '--help'))
                 if v != VERSION:
                     signature = dist / 'saas-manifest.json.sig'
                     original = signature.read_bytes()
@@ -197,8 +198,52 @@ class NativeInstall(unittest.TestCase):
                 for name in release.INSTALLERS:
                     self.assertEqual(index['installers'][name], release.record(dist / name)['sha256'])
                     self.assertEqual((portal / v / name).read_bytes(), (dist / name).read_bytes())
+                for name in (release.MANIFEST, release.MANIFEST + '.sig'):
+                    self.assertEqual(index['verification'][name], release.record(dist / name)['sha256'])
+                    self.assertEqual((portal / v / name).read_bytes(), (dist / name).read_bytes())
+                if not WINDOWS:
+                    self.check_switch_mirror(root, dist, portal, target, origin, options, env)
                 run('go', 'test', '-count=1', './scripts/saas',
                     env=dict(os.environ, XMESH_SAAS_PORTAL_TEST_DIR=str(portal)))
+
+    def check_switch_mirror(self, root, dist, portal, target, origin, options, env):
+        # Use the actual installer with local copies of both public layouts.
+        curl = root / 'curl'
+        curl.write_text('''#!/bin/bash
+set -eu
+while [ "$#" -gt 3 ]; do shift; done
+printf '%s\\n' "$1" >> "$TRACE"
+case "$1" in
+    "$PORTAL_URL"/*)
+        if [ "$MODE" = fallback ]; then exit 22; fi
+        if [ "$MODE" = corrupt ] && [[ "$1" = *.sig ]]; then echo invalid > "$3"; exit 0; fi
+        cp "$PORTAL_FILES/${1##*/}" "$3" ;;
+    "$RELEASE_URL"/*) cp "$DIST_FILES/${1##*/}" "$3" ;;
+    *) exit 23 ;;
+esac
+''')
+        curl.chmod(0o700)
+        trace = root / 'trace'
+        base = origin + '/saas/' + VERSION
+        fallback = release.GITHUB + '/saas-' + VERSION
+        for mode in ('portal', 'fallback', 'corrupt'):
+            trace.write_text('')
+            test_env = dict(env, PATH=str(root) + os.pathsep + env['PATH'], MODE=mode, TRACE=str(trace),
+                            PORTAL_URL=base, PORTAL_FILES=str(portal / VERSION), RELEASE_URL=fallback, DIST_FILES=str(dist))
+            # The protected profile makes preflight stop before installation.
+            result = subprocess.run(['bash', dist / 'install-saas.sh', *options], env=test_env,
+                                    capture_output=True, timeout=60)
+            self.assertNotEqual(result.returncode, 0)
+            expected = []
+            for entry in (release.MANIFEST, release.MANIFEST + '.sig', 'xmesh-saas-' + target):
+                expected.append(base + '/' + entry)
+                if mode == 'fallback':
+                    expected.append(fallback + '/' + (release.client(VERSION, target) if entry.startswith('xmesh-') else entry))
+                if mode == 'corrupt' and entry.endswith('.sig'):
+                    self.assertIn(b'publisher signature', result.stderr)
+                    break
+            self.assertEqual(trace.read_text().splitlines(), expected)
+            self.assertNotIn(b'SHA-256 mismatch', result.stderr)
 
 
 if __name__ == '__main__':
