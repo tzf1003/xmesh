@@ -30,22 +30,70 @@ type localOwner struct {
 	inode                     uint64
 }
 
-// A standalone rollback starts a detached listener, still our child until
-// the Agent exits. Only that exact child can be handed back on a later retry.
-var restoredListeners sync.Map // localProcess -> struct{}
+// A rollback starts a detached listener. An Agent re-exec keeps its PID
+// and children, but discards Go's cmd.Wait goroutine and this image's map.
+var restoredListeners sync.Map  // localProcess -> struct{}
+var inheritedListeners sync.Map // localProcess -> struct{}
+
+// Snapshot once before this image can start any runners. A child created
+// later cannot qualify through this path, even if it calls setsid. Wait for
+// each inherited listener specifically, including a child which exits before
+// discovery. Reaping a child does not authorize sending it a signal.
+func init() {
+	if os.Getuid() == 0 {
+		return
+	}
+	children, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Getuid())
+	if err != nil {
+		return
+	}
+	for i := range children {
+		k := &children[i]
+		if int(k.Eproc.Ppid) != os.Getpid() || unix.ByteSliceToString(k.Proc.P_comm[:]) != "Runner.Listener" {
+			continue
+		}
+		stamp := localProcess{int(k.Proc.P_pid), int(k.Eproc.Ppid), k.Proc.P_starttime}
+		if stamp.pid <= 1 || stamp.start.Sec <= 0 {
+			continue
+		}
+		child, err := os.FindProcess(stamp.pid)
+		if err != nil {
+			continue
+		}
+		if detachedListener(k, stamp) {
+			inheritedListeners.Store(stamp, struct{}{})
+		}
+		go func() {
+			_, _ = child.Wait()
+			inheritedListeners.Delete(stamp)
+		}()
+	}
+}
+
+func detachedListener(k *unix.KinfoProc, p localProcess) bool {
+	const sessionLeader = 0x02 // EPROC_SLEADER in Darwin sys/sysctl.h
+	return p.parent == os.Getpid() && int(k.Eproc.Ppid) == p.parent && int(k.Proc.P_pid) == p.pid &&
+		k.Proc.P_starttime == p.start && int(k.Eproc.Ucred.Uid) == os.Getuid() && int(k.Eproc.Pcred.P_ruid) == os.Getuid() &&
+		int(k.Eproc.Pgid) == p.pid && k.Eproc.Tdev == -1 && k.Eproc.Flag&sessionLeader != 0 &&
+		unix.ByteSliceToString(k.Proc.P_comm[:]) == "Runner.Listener"
+}
 
 func unmonitored(ctx context.Context, owner localOwner) error {
 	root := owner.wrapper
 	if root.pid == 0 {
 		root = owner.listener
-		if root.parent == os.Getpid() {
-			if _, ok := restoredListeners.Load(root); ok {
-				return nil
-			}
+	}
+	if root.parent == os.Getpid() {
+		_, restored := restoredListeners.Load(root)
+		_, inherited := inheritedListeners.Load(root)
+		if owner.wrapper.pid != 0 || (!restored && !inherited) {
 			return errRunnerUnverified
 		}
-	}
-	if root.parent != 1 {
+		k, err := unix.SysctlKinfoProc("kern.proc.pid", root.pid)
+		if err != nil || !detachedListener(k, root) {
+			return errRunnerUnverified
+		}
+	} else if root.parent != 1 {
 		// Require an interactive shell's separate job-control group. A
 		// script with a damaged helper must never qualify as a direct run.
 		k, err := unix.SysctlKinfoProc("kern.proc.pid", root.parent)
@@ -284,6 +332,13 @@ func inspectStandalone(ctx context.Context, dir string) (localOwner, error) {
 		return out, errRunnerUnverified
 	}
 	out = localOwner{listener: proc, exe: exe, inode: ino}
+	if proc.parent == os.Getpid() {
+		// A rollback always follows a successful claim. Inventory checks
+		// only the existing marker. Actual takeover must acquire the lease.
+		if _, err := ownedFile(filepath.Join(dir, ".xmesh-manager.lock"), false); err != nil {
+			return localOwner{}, errRunnerUnverified
+		}
+	}
 	// The official run.sh chain keeps both scripts open. A detached binary
 	// has no supervisor. Reject any unknown supervisor or another SaaS Agent.
 	if proc.parent != 1 && proc.parent != os.Getpid() {
