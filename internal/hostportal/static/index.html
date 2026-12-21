@@ -208,11 +208,11 @@
             </div>
             <div id="device-settings" hidden>
               <div class="settings-summary">
-                <div><small>系统与架构 · 只读</small><strong id="device-platform"></strong></div>
-                <div><small>授权根目录 · 只读</small><code id="device-root"></code></div>
-                <div><small>平台证书指纹 · 只读</small><code id="device-fingerprint"></code></div>
+                <div><small>系统与架构</small><strong id="device-platform"></strong></div>
+                <div><small>授权根目录</small><code id="device-root"></code></div>
+                <div><small>平台证书指纹</small><code id="device-fingerprint"></code></div>
                 <div><small>启动与恢复</small><strong id="startup-status"></strong></div>
-                <div><small>本机权限上限</small><strong id="device-lock"></strong></div>
+                <div><small>交互式终端</small><strong id="device-terminal"></strong></div>
               </div>
               <div class="actions management-actions">
                 <span id="service-note"></span>
@@ -223,7 +223,7 @@
               <p id="staged-changes" class="differences" hidden></p>
             </div>
             <form id="config-form" method="post" autocomplete="off" novalidate>
-              <div class="section-title"><h3>工作区设置 · 需要重载</h3><span id="agent-revision"></span></div>
+              <div class="section-title"><h3>工作区设置</h3><span id="agent-revision"></span></div>
               <div class="config-editor">
                 <div class="config-fields">
                   <label>工作子目录
@@ -239,12 +239,10 @@
                   <label><input type="radio" name="access" value="readonly"><span>只读<small>查看文件和设备信息</small></span></label>
                   <label><input type="radio" name="access" value="developer"><span>开发<small>读写和管理工作区文件</small></span></label>
                 </fieldset>
-                <details id="access-help" hidden>
-                  <summary><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#shield"/></svg>如何解除本机只读锁？</summary>
-                  <p>先暂停这台设备的 Agent。在本机终端运行以下命令，核对平台和工作区后确认授权。</p>
-                  <div class="actions"><code id="access-command" dir="ltr" tabindex="0"></code><button type="button" id="copy-access">复制命令</button></div>
-                  <p>重新启动 Agent，刷新本页，选择「开发」并应用配置。交互式终端需要单独授权。</p>
-                </details>
+                <div id="access-help" class="note" hidden>
+                  <span>此设备使用旧版权限设置。更新 Agent 后即可在这里切换到「开发」。</span>
+                  <button type="button" class="link" id="access-update">前往更新</button>
+                </div>
               </div>
               <p id="device-changes" class="differences" hidden></p>
               <p id="config-conflict" class="note" hidden>设备配置已更新。请载入最新配置后重新编辑。</p>
@@ -418,7 +416,6 @@
         <label><input type="radio" name="launch-mode" value="migrate" id="migrate">手动迁移</label>
       </div>
       <div id="launch-options" hidden>
-        <label><input type="checkbox" id="launch-readonly">锁定工作区为只读</label>
         <label id="launch-background-option"><input type="checkbox" id="launch-background">后台运行并在登录时启动</label>
         <label id="launch-terminal-option"><input type="checkbox" id="launch-terminal">申请开启交互式终端</label>
       </div>

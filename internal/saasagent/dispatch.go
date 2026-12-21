@@ -26,7 +26,8 @@ func (s *Service) statusSettings(only bool) map[string]any {
 	if !only {
 		status["started_at"] = s.started
 		status["tools"] = s.settings.Tools()
-		status["terminal_allowed"] = s.opt.Terminal && !s.opt.ReadOnly && s.settings.Access == "developer"
+		status["terminal_approved"] = s.opt.Terminal
+		status["terminal_allowed"] = s.opt.Terminal && s.settings.Access == "developer"
 		status["pending_config"] = s.pendingConfig()
 	}
 	return status
@@ -89,7 +90,6 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 		status["connector"] = s.connectorStatus()
 		status["platform"] = runtime.GOOS
 		status["arch"] = runtime.GOARCH
-		status["readonly_lock"] = s.opt.ReadOnly
 		status["workspace"] = s.opt.Workspace
 		status["certificate_fingerprint"] = s.opt.Binding.FP
 		if info, err := saasdaemon.Startup(ctx, s.opt.Binding.Server, s.opt.State, nil); err == nil {

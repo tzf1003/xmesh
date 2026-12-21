@@ -150,11 +150,30 @@ func TestWorkspaceOwnerScopeAndUsage(t *testing.T) {
 	c.call("sys_info", "{}", "login_required")
 }
 
+func setDeveloperAccess(t *testing.T, f *resultFixture, opt saasagent.Options) {
+	t.Helper()
+	for deadline := time.Now().Add(8 * time.Second); ; {
+		if _, err := os.Stat(filepath.Join(opt.State, "runtime.json")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("management channel not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	input := record{"revision": 1, "access": "developer", "directory": ".", "retention_days": 30}
+	cmd := record{"device_id": opt.Binding.DeviceID, "request_id": newTraceID(), "action": "config.apply", "input": input}
+	r := f.post("/v1/agent", string(asRaw(cmd)))
+	if r.Code != 200 {
+		t.Fatal("developer access", r.Code)
+	}
+}
+
 func TestWorkspaceFilesAndTerminal(t *testing.T) {
 	f, opt := startControlAgent(t, []string{"devices:read", "sys:*", "fs:*", "pty:*"}, func(o *saasagent.Options) {
-		o.ReadOnly = false
 		o.Terminal = true
 	})
+	setDeveloperAccess(t, f, opt)
 	c := openWorkspace(t, f, opt, f.owner, "")
 	if !slices.Contains(c.tools, "pty_open") || slices.Contains(c.tools, "pty_transfer") || slices.Contains(c.tools, "pty_list") {
 		t.Fatal(c.tools)
@@ -204,7 +223,6 @@ func TestWorkspaceFilesAndTerminal(t *testing.T) {
 
 func TestWorkspaceManagedGrants(t *testing.T) {
 	f, opt := startControlAgentWithGrants(t, nil, []string{"fs:write:laptop", "pty:*"}, func(o *saasagent.Options) {
-		o.ReadOnly = false
 		o.Terminal = true
 	})
 	ten, err := f.p.getTenant(opt.Binding.TenantID)
@@ -224,6 +242,7 @@ func TestWorkspaceManagedGrants(t *testing.T) {
 	if channel == nil || channel.mux == nil {
 		t.Fatal("SaaS channel unavailable")
 	}
+	setDeveloperAccess(t, f, opt)
 	c := openWorkspace(t, f, opt, f.owner, "")
 	for _, tool := range []string{"fs_write", "pty_open"} {
 		if !slices.Contains(c.tools, tool) || oauth.Allows(f.p.opts.Scopes, opt.Name, tool, "") {
@@ -267,7 +286,8 @@ func TestWorkspaceGrantsRequireMatchingManagedAgent(t *testing.T) {
 }
 
 func TestWorkspaceLocalTerminalOptIn(t *testing.T) {
-	f, opt := startControlAgent(t, []string{"devices:read", "sys:*", "fs:read:*", "pty:*"}, func(o *saasagent.Options) { o.ReadOnly = false })
+	f, opt := startControlAgent(t, []string{"devices:read", "sys:*", "fs:read:*", "pty:*"}, nil)
+	setDeveloperAccess(t, f, opt)
 	c := openWorkspace(t, f, opt, f.owner, "")
 	if slices.Contains(c.tools, "pty_open") || slices.Contains(c.tools, "fs_write") {
 		t.Fatal(c.tools)
@@ -279,9 +299,9 @@ func TestWorkspaceLocalTerminalOptIn(t *testing.T) {
 // the websocket also frees the tab's PTY without depending on another tab.
 func TestWorkspaceCancelAndDisconnect(t *testing.T) {
 	f, opt := startControlAgent(t, []string{"devices:read", "sys:*", "pty:*"}, func(o *saasagent.Options) {
-		o.ReadOnly = false
 		o.Terminal = true
 	})
+	setDeveloperAccess(t, f, opt)
 	c := openWorkspace(t, f, opt, f.owner, "")
 	observer := openWorkspace(t, f, opt, f.owner, "")
 	o := c.call("pty_open", `{"cols":80,"rows":24}`, "")

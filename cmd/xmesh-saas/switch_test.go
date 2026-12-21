@@ -25,6 +25,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/hosted"
 	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/privdir"
+	"github.com/tzf1003/xmesh/internal/saasagent"
 	"github.com/tzf1003/xmesh/internal/saasdaemon"
 	"github.com/tzf1003/xmesh/internal/saasmigrate"
 )
@@ -436,7 +437,7 @@ func testManagedSwitch(t *testing.T, bound bool) {
 			t.Fatal("invitation printed")
 		}
 		grant, err := readConsent(f.state, origin)
-		if err != nil || grant.Device != id.ID || grant.Pin != fp || grant.Workspace != f.work || !grant.ReadOnly || grant.Terminal {
+		if err != nil || grant.Device != id.ID || grant.Pin != fp || grant.Workspace != f.work || grant.ReadOnly || !saasagent.IsReadOnly(f.state, grant.Tenant) || grant.Terminal {
 			t.Fatal("grant mismatch", err)
 		}
 		if release, err := saasmigrate.LockSource(ctx, f.state); err == nil {

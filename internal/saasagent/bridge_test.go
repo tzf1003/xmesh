@@ -42,7 +42,7 @@ func TestBridgeConnector(t *testing.T) {
 	}
 	l := testLogin{in.Token, rand.Text() + rand.Text()}
 	done := make(chan error, 1)
-	opts := saasagent.Options{State: state, Binding: b, Name: "bridge-caller", Version: "v0.1.0-saas.1", Workspace: t.TempDir(), ReadOnly: true, Output: io.Discard, Login: l, Route: hostwire.Route{Kind: "private-direct"}, STUN: in.STUN}
+	opts := saasagent.Options{State: state, Binding: b, Name: "bridge-caller", Version: "v0.1.0-saas.1", Workspace: t.TempDir(), Output: io.Discard, Login: l, Route: hostwire.Route{Kind: "private-direct"}, STUN: in.STUN}
 	go func() { done <- saasagent.Run(ctx, opts) }()
 	defer func() { cancel(); <-done }()
 	var ep struct {

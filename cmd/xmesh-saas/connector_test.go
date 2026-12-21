@@ -43,7 +43,7 @@ func TestStatusRequiresRunningInstance(t *testing.T) {
 func TestApproveRequiresExplicitLocalChange(t *testing.T) {
 	for _, args := range [][]string{
 		{"approve"}, {"approve", "--workspace", "relative"}, {"approve", "--readonly"}, {"connector", "approve"},
-		{"approve", "--terminal", "yes"}, {"connect", "--terminal", "on", "--readonly"},
+		{"approve", "--terminal", "yes"},
 		{"connect", "--terminal", "auto"}, {"connector", "enable", "--terminal", "on"},
 		{"switch", "--terminal", "on"}, {"rollback", "--terminal", "on"},
 	} {
@@ -57,7 +57,7 @@ func TestApproveRequiresExplicitLocalChange(t *testing.T) {
 		t.Setenv(key, home)
 	}
 	var output bytes.Buffer
-	if err := run(t.Context(), []string{"approve", "--server", "https://example.test", "--unlock-readonly"}, bytes.NewBufferString("yes\n"), &output); err == nil || err.Error() != "未找到当前平台的本机授权" {
+	if err := run(t.Context(), []string{"approve", "--server", "https://example.test", "--unlock-readonly"}, bytes.NewBufferString("yes\n"), &output); err != nil || !bytes.Contains(output.Bytes(), []byte("设备配置")) {
 		t.Fatal(err)
 	}
 }

@@ -112,7 +112,7 @@ function advanced(container) {
     details.append(heading, text, grid);
     return grid;
   }
-  const grants = section('允许使用的工具 · 需要重载', '访问模式、本机授权和 OAuth 范围共同决定实际权限。扩大工作区或解除本机只读锁需要在设备上确认。');
+  const grants = section('允许使用的工具 · 需要重载', '实际权限取决于访问模式、已启用的工具和平台授权。更改授权根目录需要在设备上确认。');
   grants.className = 'grants';
   tools.forEach((tool, i) => {
     const label = document.createElement('label'), field = document.createElement('input');

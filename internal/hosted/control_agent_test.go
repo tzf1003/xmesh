@@ -68,7 +68,7 @@ func startControlAgentWithGrants(t *testing.T, scopes, grants []string, configur
 		}
 		return path
 	}
-	opt := saasagent.Options{State: dir(), Workspace: dir(), Name: "laptop", Version: "test", ReadOnly: true, Route: hostwire.Route{Kind: "relay"}, Output: io.Discard}
+	opt := saasagent.Options{State: dir(), Workspace: dir(), Name: "laptop", Version: "test", Route: hostwire.Route{Kind: "relay"}, Output: io.Discard}
 	if configure != nil {
 		configure(&opt)
 	}

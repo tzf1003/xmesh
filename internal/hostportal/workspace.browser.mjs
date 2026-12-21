@@ -121,7 +121,7 @@ async function workspace(t, scopes, flags, grants = '') {
     const home = join(root, 'second');
     await mkdir(join(home, 'work'), { recursive: true });
     await writeFile(join(home, 'work', 'second.md'), 'Readonly device');
-    await enroll(home, ['--readonly']);
+    await enroll(home, []);
   };
   async function restart(mode) {
     const child = primary;
@@ -132,11 +132,30 @@ async function workspace(t, scopes, flags, grants = '') {
     await launch(SAAS_BIN, ['connect', '--server', origin, '--route', 'relay'], /Agent 管理已就绪/);
     primary = children.at(-1);
   }
-  return { page, dir, click, check, screenshot, nav, agent: primary, addReadonly, restart };
+  async function setAccess(access, view = page) {
+    const active = access === 'developer' ? 'readonly' : 'developer';
+    await expect(view.locator('#config-form [value=' + active + ']')).toBeChecked();
+    await expect(view.locator('#access-help')).toBeHidden();
+    const choice = view.locator('#config-form [value=' + access + ']');
+    await choice.check();
+    await view.click('#config-apply');
+    await expect(view.locator('#confirm-text')).toContainText('断开已有工具连接和终端会话');
+    await view.click('#agent-continue');
+    await expect(view.locator('#agent-feedback')).toContainText('已确认生效', { timeout: 10000 });
+    await expect(choice).toBeChecked();
+  }
+  async function startDevelopment() {
+    await page.click('#devices .manage:enabled');
+    await setAccess('developer');
+    await nav('overview');
+    await expect(page.locator('#refresh')).toBeEnabled();
+  }
+  return { page, dir, click, check, screenshot, nav, agent: primary, addReadonly, restart, setAccess, startDevelopment };
 }
 
 test('account workspace calls local tools, manages files and maintains a real interactive PTY', options, async t => {
-  const { page, dir, click, nav, check, screenshot } = await workspace(t, 'devices:read sys:* fs:read:*', ['--terminal', 'on'], 'fs:write:* pty:*');
+  const { page, dir, click, nav, check, screenshot, startDevelopment } = await workspace(t, 'devices:read sys:* fs:read:*', ['--terminal', 'on'], 'fs:write:* pty:*');
+  await startDevelopment();
   await check('overview');
   await page.setViewportSize({ width: 320, height: 680 });
   await click('更多功能');
@@ -361,7 +380,7 @@ test('account workspace calls local tools, manages files and maintains a real in
 });
 
 test('readonly workspace exposes no file mutations and explains terminal consent', options, async t => {
-  const { page, nav, check, agent } = await workspace(t, 'devices:read sys:* fs:read:*', ['--readonly']);
+  const { page, nav, check, agent } = await workspace(t, 'devices:read sys:* fs:read:*', []);
   await nav('terminal');
   await expect(page.locator('.terminal-help')).toContainText('终端需要单独授权');
   await expect(page.locator('.terminal-help')).toContainText('--saas-workspace-grants');
@@ -382,7 +401,8 @@ test('readonly workspace exposes no file mutations and explains terminal consent
 });
 
 test('switching devices separates file state and a locally withdrawn PTY grant stays disabled after restart', options, async t => {
-  const { page, click, nav, addReadonly, restart } = await workspace(t, 'devices:read sys:* fs:* pty:*', ['--terminal', 'on']);
+  const { page, click, nav, addReadonly, restart, startDevelopment } = await workspace(t, 'devices:read sys:* fs:* pty:*', ['--terminal', 'on']);
+  await startDevelopment();
   await addReadonly();
   await expect(page.locator('#devices li.online')).toHaveCount(2);
   await nav('terminal');
@@ -423,4 +443,68 @@ test('switching devices separates file state and a locally withdrawn PTY grant s
   await expect(page.locator('.terminal-help')).toBeVisible();
   await expect(page.locator('.terminal-help')).not.toContainText('--saas-workspace-grants');
   assert.deepEqual(await page.evaluate(() => window.violations), []);
+});
+
+test('files link to the selected device and cloud access survives restart without granting terminal access', options, async t => {
+  const { page, dir, click, nav, restart, setAccess, check } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
+  await nav('files');
+  await expect(page.locator('.file-access')).toHaveText('只读 · 前往设备配置');
+  await check('readonly');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('.file-access');
+  await expect(page.locator('#config-form [value=readonly]')).toBeFocused();
+  await expect(page.locator('#config-form .access-options')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#device-terminal')).toHaveText('本机未授权');
+  await setAccess('developer');
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await nav('files');
+  await click('main.go');
+  await page.fill('.file-content', 'package example\n');
+  await click('保存修改');
+  await expect(page.locator('.editor-dialog')).toHaveCount(0);
+  assert.equal(await readFile(join(dir, 'main.go'), 'utf8'), 'package example\n');
+  await nav('terminal');
+  await expect(page.locator('.terminal-help')).toContainText('终端需要单独授权');
+  await click('设备配置');
+  await setAccess('readonly');
+  await nav('overview');
+  await expect(page.locator('#refresh')).toBeEnabled();
+  await restart();
+  await page.reload();
+  await page.click('#devices .manage:enabled');
+  await expect(page.locator('#config-form [value=readonly]')).toBeChecked();
+  await expect(page.locator('#config-form [value=developer]')).toBeEnabled();
+  await nav('files');
+  await expect(page.locator('.file-access')).toBeVisible();
+  await click('main.go');
+  await expect(page.locator('.file-content')).toHaveJSProperty('readOnly', true);
+  await expect(page.locator('.file-content')).toHaveValue('package example\n');
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
+});
+
+test('switching back to read-only ends another tab’s active terminal and removes its file writes', options, async t => {
+  const { page, click, nav, setAccess, startDevelopment } = await workspace(t, 'devices:read sys:* fs:* pty:*', ['--readonly', '--terminal', 'on']);
+  await startDevelopment();
+  const settings = await page.context().newPage();
+  await settings.goto(new URL('/', page.url()).href);
+  await settings.click('#devices .manage:enabled');
+  await expect(settings.locator('#device-terminal')).toHaveText('本机已授权');
+  await nav('terminal');
+  await click('打开终端');
+  await expect(page.locator('.tty-status')).toHaveText('会话运行中');
+  await setAccess('readonly', settings);
+  await expect(settings.locator('#device-terminal')).toHaveText('已授权 · 切换到开发后可用');
+  await expect(page.locator('.work-state')).toHaveText('已断开', { timeout: 20000 });
+  await expect(page.locator('.tty-status')).toHaveText('连接中断');
+  await click('重新连接');
+  await expect(page.locator('.terminal-help')).toBeVisible();
+  await nav('files');
+  await expect(page.locator('.file-access')).toBeVisible();
+  await expect(page.getByRole('button', { name: '上传', exact: true })).toBeHidden();
+  await setAccess('developer', settings);
+  await expect(page.locator('.work-state')).toHaveText('已断开', { timeout: 20000 });
+  await click('重新连接');
+  await expect(page.getByRole('button', { name: '上传', exact: true })).toBeVisible();
+  await nav('terminal');
+  await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeEnabled();
 });

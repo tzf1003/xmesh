@@ -35,11 +35,11 @@ function portable(origin, target, version, sha, extra, saas) {
 
 // The verified release mirror exposes installers only when both understand
 // the switch option. Each installer verifies the signed client before use.
-function installCommand(origin, version, installers, windows, relay, readOnly, switchNode, background) {
+function installCommand(origin, version, installers, windows, relay, switchNode, background) {
   const file = windows ? 'install-saas.ps1' : 'install-saas.sh';
   const url = `${origin}/saas/${version}/${file}`, sha = installers[file];
-  if (windows) return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("xmesh-"+[Guid]::NewGuid()+".ps1"); try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 '${url}' -OutFile $p; if ((Get-FileHash -Algorithm SHA256 $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p -Server '${origin}' -Version '${version}'${switchNode ? ' -SwitchNode' : ''}${background ? ' -Background' : ''}${relay ? ' -Relay' : ''}${readOnly ? ' -ReadOnly' : ''} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
-  return `(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 120 '${url}' -o "$f"; test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '${sha}'; bash "$f" --server '${origin}' --version '${version}'${switchNode ? ' --switch' : ''}${background ? ' --background' : ''}${relay ? ' --relay' : ''}${readOnly ? ' --readonly' : ''})`;
+  if (windows) return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("xmesh-"+[Guid]::NewGuid()+".ps1"); try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 '${url}' -OutFile $p; if ((Get-FileHash -Algorithm SHA256 $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p -Server '${origin}' -Version '${version}'${switchNode ? ' -SwitchNode' : ''}${background ? ' -Background' : ''}${relay ? ' -Relay' : ''} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
+  return `(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 120 '${url}' -o "$f"; test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '${sha}'; bash "$f" --server '${origin}' --version '${version}'${switchNode ? ' --switch' : ''}${background ? ' --background' : ''}${relay ? ' --relay' : ''})`;
 }
 
 export const saasVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-saas\.(?:0|[1-9]\d*)$/;
@@ -77,17 +77,16 @@ export function setupLaunch({ approve, refresh }) {
       ? String.raw`& (Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe')` : '"$HOME/.local/bin/xmesh-saas"';
     return `${program} rollback --server '${origin}'`;
   };
-  const terminal = () => target.value === 'saas' && !switching() && !$('launch-readonly').checked && $('launch-terminal').checked;
+  const terminal = () => target.value === 'saas' && !switching() && $('launch-terminal').checked;
   const selected = () => {
     const route = $('saas-route').value === 'relay' ? 'relay' : 'private-direct';
     if (canRollback()) {
-      const readOnly = $('launch-readonly').checked;
-      if (target.value === 'saas') return `xmesh-saas switch --server '${origin}' --route ${route}${readOnly ? ' --readonly' : ''}`;
+      if (target.value === 'saas') return `xmesh-saas switch --server '${origin}' --route ${route}`;
       if (!distribution?.installers) return;
-      return installCommand(origin, distribution.version, distribution.installers, windows(), route === 'relay', readOnly, switching(), installing() && background());
+      return installCommand(origin, distribution.version, distribution.installers, windows(), route === 'relay', switching(), installing() && background());
     }
     const extra = isSaaS()
-      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${$('launch-readonly').checked ? ' --readonly' : ''}${terminal() ? ' --terminal on' : ''}${background() ? ' --background' : ''}`
+      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${terminal() ? ' --terminal on' : ''}${background() ? ' --background' : ''}`
       : ($('forget').checked ? ' --forget' : '');
     return commands.get(target.value)?.(extra);
   };
@@ -115,7 +114,7 @@ export function setupLaunch({ approve, refresh }) {
     const installed = target.value === 'saas' && !automatic;
     $('launch-background-option').hidden = !installed && !install;
     $('launch-terminal-option').hidden = !installed;
-    $('launch-terminal').disabled = !installed || $('launch-readonly').checked;
+    $('launch-terminal').disabled = !installed;
     if ($('launch-terminal').disabled) $('launch-terminal').checked = false;
     $('route-option').hidden = !saas && !local;
     $('saas-download').hidden = !downloadable;
@@ -130,26 +129,26 @@ export function setupLaunch({ approve, refresh }) {
     $('command-feedback').textContent = '';
     $('download-mac').hidden = target.value !== 'mac' || !$('download-mac').hasAttribute('href');
     if (local) {
-      $('launch-hint').textContent = '在已安装 xmesh-saas 的设备上运行，按提示完成授权。进入设备管理的「连接器」查看本地 MCP 地址与实际路径。';
+      $('launch-hint').textContent = '在已安装 xmesh-saas 的设备上运行，按提示完成授权。从侧栏打开「连接器」查看本地 MCP 地址与实际路径。';
     } else if (saas) {
       const shell = target.value.startsWith('saas-windows-') ? '在 PowerShell 中运行。' : '';
+      const access = '从 v0.1.0-saas.18 起，新工作区默认只读，可在「设备配置」中切换为「开发」。';
       if (install) {
         const mode = background() ? '新设备登录后自动启动。' : '新设备默认前台运行，按 Ctrl+C 停止。';
-        $('launch-hint').textContent = shell + '用原用户在独立终端运行。检测到经典版 Agent 会先询问是否接管。确认后旧节点及其网关、入口将停止。SaaS 上线后卸载旧服务和独占程序，保留共享程序与回退备份。' + mode;
+        $('launch-hint').textContent = shell + '用原用户在独立终端运行。检测到经典版 Agent 会先询问是否接管。确认后旧节点及其网关、入口将停止。SaaS 上线后卸载旧服务和独占程序，保留共享程序与回退备份。' + mode + access;
         return;
       }
       if (automatic) {
         const installed = downloadable ? '' : '请使用支持 switch 的 xmesh-saas。';
-        $('launch-hint').textContent = shell + installed + '适用于含 Agent 角色的经典版用户服务。先完成旧任务，用原用户在本机独立终端运行。确认后旧服务及网关、入口会停止，原安装保留。看到「SaaS 管理连接在线」后核对设备。切换失败时自动尝试恢复。';
+        $('launch-hint').textContent = shell + installed + '适用于含 Agent 角色的经典版用户服务。先完成旧任务，用原用户在本机独立终端运行。确认后旧服务及网关、入口会停止，原安装保留。看到「SaaS 管理连接在线」后核对设备。切换失败时自动尝试恢复。' + access;
         return;
       }
       const mode = $('migrate').checked
         ? `先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份，后续启动选择「${supportsInstall() ? '临时运行' : '接入设备'}」。`
         : '首次连接默认共享主目录下的 XMesh Share。';
-      const access = $('launch-readonly').checked ? '工作区将锁定为只读。' : '请在本机核对读写权限。';
-      const warning = terminal() ? '需使用支持 --terminal 的 Agent，并由平台开放终端权限。Shell 以当前系统用户身份运行，可以访问工作区外的文件和程序。' : '';
+      const warning = terminal() ? '终端需切换到「开发」，并由平台和设备单独授权。Shell 以当前系统用户身份运行，可以访问工作区外的文件和程序。' : '';
       $('launch-hint').textContent = shell + mode + access + warning + (background()
-        ? '需要 v0.1.0-saas.6 或更新版。登录后自动启动 Agent，MCP 连接器单独授权。'
+        ? '登录后自动启动 Agent，MCP 连接器单独授权。'
         : '按 Ctrl+C 停止。');
     } else $('launch-hint').textContent = target.value === 'mac'
       ? '适用于已安装的新版 xmesh。完成本机设置后，在桌面弹窗中获取配对码。'
@@ -205,7 +204,7 @@ export function setupLaunch({ approve, refresh }) {
     autoSelect = mode !== 'connector';
     target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
-    $('launch-readonly').checked = $('launch-background').checked = $('launch-terminal').checked = false;
+    $('launch-background').checked = $('launch-terminal').checked = false;
     $('saas-route').value = 'private-direct';
     const selectedMode = migrationShortcut && !supportsInstall() ? (distribution?.installers ? 'switch' : 'migrate') : 'connect';
     $('saas-mode').querySelector(`[value=${selectedMode}]`).checked = true;

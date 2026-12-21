@@ -39,7 +39,6 @@ type Options struct {
 	LegacyConnector bool
 
 	State, Workspace, Name, Version string
-	ReadOnly                        bool
 	Terminal                        bool // local consent only, independent of remotely managed settings
 	Binding                         hostwire.Binding
 	Route                           hostwire.Route
@@ -186,7 +185,7 @@ func (s *Service) accept(ctx context.Context, p identity.Principal, tr mcp.Trans
 }
 
 func (s *Service) build(c saaswire.Config) (*config.Config, error) {
-	if !c.Valid() || !filepath.IsLocal(c.Directory) || c.DefaultCWD != "" && !filepath.IsLocal(c.DefaultCWD) || s.opt.ReadOnly && c.Access != "readonly" {
+	if !c.Valid() || !filepath.IsLocal(c.Directory) || c.DefaultCWD != "" && !filepath.IsLocal(c.DefaultCWD) {
 		return nil, errors.New("invalid config")
 	}
 	// A local selection is the grant ceiling. The cloud may only narrow it to
@@ -211,7 +210,7 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 	}
 	hourly, concurrent, duration := (config.Quota{CallsPerHour: c.CallsPerHour, MaxConcurrent: c.MaxConcurrent, MaxCallDuration: c.MaxCallDuration}).Limits()
 	grants := map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}}
-	if s.opt.Terminal && !s.opt.ReadOnly && c.Access == "developer" {
+	if s.opt.Terminal && c.Access == "developer" {
 		grants["tag:console"] = config.Grant{Tools: []string{
 			"pty.open", "pty.read", "pty.write", "pty.resize", "pty.signal", "pty.close",
 		}, Backends: []string{}}
@@ -258,9 +257,6 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 		}
 		c.Revision++
 	}
-	if s.opt.ReadOnly && c.Access != "readonly" {
-		return "readonly_device"
-	}
 	cfg, err := s.build(c)
 	if err != nil {
 		return "invalid_config"
@@ -292,6 +288,9 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 	s.started = time.Now().UTC()
 	s.mu.Unlock()
 	if old != nil {
+		// A live console can have a long-polling pty_read. Wake it before
+		// closing MCP, which waits for outstanding tool calls to drain.
+		old.PTY.Shutdown()
 		old.Close()
 	}
 	if persist {

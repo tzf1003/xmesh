@@ -4,11 +4,13 @@
 
 控制台使用账号会话和同源 POST。Agent 用登记证书连接 `xmesh-agent-v2`，管理请求按 ID 并行调度，支持增量事件及取消。旧 Agent 仍可通过 v1 连接，依赖 v2 的下发任务等待客户端升级。管理操作与工具调用分别授权。每台设备按用户和平台保持一份实例锁。已安装的客户端可使用 `connect --background` 启用官方用户服务，保留连接器的启用偏好。登录时系统凭据存储暂不可用，已授权的连接器会从 2 秒开始退避重试，最长间隔 1 分钟。凭据过期需要重新授权。连接器通过同一进程启停，CLI 与运行实例用当前用户私有目录中的本机双向认证通道通信。控制台确认授权后才建立本机 MCP 监听。状态更新与 15 秒心跳同时工作。
 
-`/v1/agent` 接收 `device_id`、`action`、`input` 及可选的 `request_id`。写入操作应提供唯一的 32 位十六进制请求 ID，并用 `/v1/agent/result` 查询结果。`/v1/devices/{id}/config` 与 `/v1/devices/{id}/connector` 限定设备和操作类型。`service.reload` 重建运行内核，`service.relaunch` 请求排空受管作业并重新启动进程。以重新上线后的启动时间与版本判断结果。自启动开关仅管理可识别的官方服务。扩大本地目录授权或解除只读上限需要设备管理员在本机确认。
+`/v1/agent` 接收 `device_id`、`action`、`input` 及可选的 `request_id`。写入操作应提供唯一的 32 位十六进制请求 ID，并用 `/v1/agent/result` 查询结果。`/v1/devices/{id}/config` 与 `/v1/devices/{id}/connector` 限定设备和操作类型。`service.reload` 重建运行内核，`service.relaunch` 请求排空受管作业并重新启动进程。以重新上线后的启动时间与版本判断结果。自启动开关仅管理可识别的官方服务。更换授权根目录需要设备管理员在本机确认。
+
+新工作区的 `config.access` 为 `readonly`。所属账号可在控制台通过 `config.preview` 和 `config.apply` 切换 `readonly` 与 `developer`。权限变更由运行内核重载生效，重启后读取已保存的版本。从 v0.1.0-saas.18 起，Agent 首次启动时将旧版本机只读限制迁移为只读配置，保留目录和配额，并使冲突的待生效开发配置失效。控制台收到旧版 `readonly_lock: true` 时提示先更新 Agent。
 
 账号工作台通过[独立的设备连接](hosted.md#设备工作台)调用本地工具。平台用已认证的设备中继标记工作台来源，SaaS Agent 只在该入口授予控制台专属权限。文件和系统工具仍由设备配置、禁用列表和本机工作区上限约束。平台默认允许读取，写入由 `fs:write:<别名>` 或覆盖该设备的文件写权限控制。服务端可在 `--saas-workspace-grants` 配置 SaaS 管理通道在线期间的工作台写入和终端上限，OAuth 动态注册范围仍由 `--scopes` 指定。
 
-终端需要平台 `pty:<别名>` 权限、设备「开发」模式及本机单独批准。首次登记和旧版授权记录默认关闭。支持 `connect --terminal on|off` 和暂停 Agent 后的 `approve --terminal on|off`。授权记录绑定服务地址、证书指纹、租户和设备，保存在本机私有状态目录。只读锁优先。本机批准独立于可远程编辑的配置、模板、版本回滚和启动参数。状态字段 `terminal_allowed` 表示当前本机授权与访问模式都允许控制台终端，实际目录还受平台限制。Shell 使用 Agent 当前系统用户权限，文件工具的工作区约束不提供 Shell 隔离。连接器和常规 OAuth 入口继续使用原有工具授权。
+终端需要平台 `pty:<别名>` 权限、设备「开发」模式及本机单独批准。首次登记和旧版授权记录默认关闭。支持 `connect --terminal on|off` 和暂停 Agent 后的 `approve --terminal on|off`。授权记录绑定服务地址、证书指纹、租户和设备，保存在本机私有状态目录。只读模式停用终端。本机批准独立于可远程编辑的配置、模板、版本回滚和启动参数。状态字段 `terminal_approved` 表示本机批准， `terminal_allowed` 表示当前本机授权与访问模式都允许控制台终端，实际目录还受平台限制。Shell 使用 Agent 当前系统用户权限，文件工具的工作区约束不提供 Shell 隔离。连接器和常规 OAuth 入口继续使用原有工具授权。
 
 ## 本机服务切换
 

@@ -10,7 +10,7 @@ const states = new Map(Object.entries({
 const failures = new Map(Object.entries({
   revision_conflict: '版本已更新，请刷新后核对配置。', invalid_config: '配置无效，请核对工作区、权限和保留天数。',
   invalid_request: '请求参数无效，请核对输入。', agent_unavailable: '设备管理通道暂不可用。',
-  readonly_device: '设备策略限制了此操作。', unknown_device: '设备已被移除。',
+  readonly_device: '请更新设备上的 Agent，再切换到开发模式。', unknown_device: '设备已被移除。',
   apply_failed: '应用配置失败，请检查设备上的服务状态。', agent_busy: '设备正在处理其他操作。',
   ci_failed: '运行器执行失败，请核对设备记录。', source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。',
   pi_unavailable: 'Pi 暂不可用，请检查设备上的系统凭据存储和 Pi 运行环境。',
@@ -124,11 +124,11 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     $('overview-page').hidden = false;
     if (location.hash) history.replaceState(null, '', location.pathname);
   }
-  function open(kind, id = '') {
+  function open(kind, id = '', focus) {
     if (nav.hidden) return;
     const hash = `#${kind}${id ? '/' + encodeURIComponent(id) : ''}`;
     if (location.hash !== hash) history.pushState(null, '', hash);
-    route();
+    route(focus);
   }
   function mount(kind, render) {
     if (!['pi', 'ci'].includes(kind) || typeof render !== 'function') throw new TypeError('Studio view');
@@ -153,7 +153,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     devices: () => devices.map(device => ({ ...device })), message: describe });
   window.xmeshStudio = studio;
 
-  function route() {
+  function route(focus) {
     if (nav.hidden) return;
     collapse();
     const [kind, raw] = location.hash.slice(1).split('/');
@@ -198,7 +198,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
         toast('请在设备上线后打开详情。', 'error');
         return open('overview');
       }
-      agent.open(id, device.name || id, short(id), device.online, kind, device, api);
+      agent.open(id, device.name || id, short(id), device.online, kind, device, api, focus);
       return;
     }
     if (scoped) agent.suspend(id, api);

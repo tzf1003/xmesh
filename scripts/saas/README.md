@@ -1,13 +1,13 @@
 # XMesh SaaS 发行与部署
 
-`xmesh-saas` 是独立的 Agent 客户端，包含 connector。下文以发行版本 `v0.1.0-saas.17` 为例，Git 标签用 `saas-v0.1.0-saas.17`。每次更改附件都要增加独立版本号。以下命令从仓库根目录运行，`rtk` 是开发机的命令前缀，普通终端可省略。`release.py` 需要 Python 3.11+ 和支持 `ssh-keygen -Y` 的 OpenSSH。
+`xmesh-saas` 是独立的 Agent 客户端，包含 connector。下文以发行版本 `v0.1.0-saas.18` 为例，Git 标签用 `saas-v0.1.0-saas.18`。每次更改附件都要增加独立版本号。以下命令从仓库根目录运行，`rtk` 是开发机的命令前缀，普通终端可省略。`release.py` 需要 Python 3.11+ 和支持 `ssh-keygen -Y` 的 OpenSSH。
 
 ## 给控制台生成一条命令安装
 
 运营方先将完整发行附件置于 `$DIST`，从已审核的配置中取得 `$TRUSTED_PUB`。将 `--server` 替换为平台对外的 HTTPS 源。脚本会验证清单签名和全部附件，然后分别输出一行 Bash/Zsh 和一行 PowerShell。向用户展示对应的一行即可。
 
 ```sh
-version='v0.1.0-saas.17'
+version='v0.1.0-saas.18'
 rtk python3 scripts/saas/release.py commands --public-key "$TRUSTED_PUB" --version "$version" --input "$DIST" --server https://mesh.example.com
 ```
 
@@ -17,7 +17,7 @@ rtk python3 scripts/saas/release.py commands --public-key "$TRUSTED_PUB" --versi
 - 自建发行源需为 `commands`、`build` 和 `package` 指定相同的 `--root https://downloads.example.com/releases`。默认根目录为 `https://github.com/tzf1003/xmesh/releases/download`。
 - 首次安装的信任来自已审核的控制台或企业设备管理系统。单行命令固定版本、HTTPS 地址和对应脚本的 SHA-256，脚本内置批准的 Ed25519 公钥。Unix 安装器先验签，再核验对应架构的客户端。Windows 安装器用脚本内固定的 SHA-256 核验对应架构的程序，由核验后的程序在安装前验签原始清单并校验名称、大小和摘要。普通安装由验签后的临时客户端运行 `install` 完成预检，接管确认后才写入安装目录。新设备安装后由持久客户端执行 `connect`。终端输入留给配对确认。只在受信任入口分发命令，避免将下载站上的摘要直接作为信任依据。
 - macOS 需 Bash、curl、OpenSSL、OpenSSH 和支持 `plutil -extract` 的系统。Linux 需 Bash、curl、OpenSSL、OpenSSH 和 Python 3。Windows 需 PowerShell 5.1+ 和允许执行已审核脚本的组织策略。Pi 工作进程需要本机 Node.js ≥ 22.19，见 [Pi 运行说明](../../packages/saas-pi/README.md)。
-- 安装路径为 `$HOME/.local/bin/xmesh-saas` 和 `%LOCALAPPDATA%\Programs\xmesh-saas\xmesh-saas.exe`。脚本直接使用完整路径启动。按需将对应目录加入用户 PATH。接管时原配置与回退备份留在本机私有目录。脚本可追加 `--readonly` 或 `-ReadOnly` 锁定只读，`--no-launch` 或 `-NoLaunch` 仅安装。
+- 安装路径为 `$HOME/.local/bin/xmesh-saas` 和 `%LOCALAPPDATA%\Programs\xmesh-saas\xmesh-saas.exe`。脚本直接使用完整路径启动。按需将对应目录加入用户 PATH。接管时原配置与回退备份留在本机私有目录。新工作区默认只读，所属账号可在控制台切换访问权限。兼容参数 `--readonly` 或 `-ReadOnly` 可在启动时恢复只读。`--no-launch` 或 `-NoLaunch` 仅安装。
 - 通过 `commands --background` 生成带登录自启的安装命令，或向安装器传入 `--background` 或 `-Background`。首次配对后 Agent 使用当前用户的登录服务常驻，MCP 授权由设备管理员单独确认。前台模式和免安装命令适合临时会话。
 
 ### 离线附件安装
@@ -30,7 +30,7 @@ rtk bash "$DIST/install-saas.sh" --offline "$DIST" --version "$version" --server
 ```
 
 ```powershell
-& "$DIST\install-saas.ps1" -Offline $DIST -Version 'v0.1.0-saas.17' -Server 'https://mesh.example.com'
+& "$DIST\install-saas.ps1" -Offline $DIST -Version 'v0.1.0-saas.18' -Server 'https://mesh.example.com'
 ```
 
 ## 用本地构建文件发版
@@ -51,7 +51,7 @@ rtk ssh-keygen -lf "$SIGN_KEY.pub" -E sha256
 使用 `go.mod` 对应的 Go 版本和 Node.js ≥ 22.19。`$WORK` 为本次发行的专用空目录。下面的命令生成全平台附件。单机联调只选本机 `--target`，并在 `package` 上追加 `--partial`。Linux 目标同时生成同版本服务端。需要签署已有构建文件时，从 `package` 开始，核对原始文件名及编译参数与 `build` 一致。
 
 ```sh
-version='v0.1.0-saas.17'
+version='v0.1.0-saas.18'
 DIST="$WORK/saas-$version"
 rtk npm ci --prefix packages/saas-pi
 rtk npm run build --prefix packages/saas-pi
@@ -76,12 +76,12 @@ rtk python3 scripts/saas/release.py verify --version "$version" --public-key "$T
 
 ### 安装和更新源
 
-完整目录为 `<root>/saas-v0.1.0-saas.17/`。`saas-manifest.json` 为 UTF-8 原文，`saas-manifest.json.sig` 是 OpenSSH SSHSIG 签名，命名空间 `xmesh-saas-update`，签名算法 Ed25519，消息预哈希 SHA-512。保留原始字节与换行。清单包含 `schema_version=1`、`product=xmesh-saas`、`channel=saas`、`version`、`tag` 和下表三个映射。每个值含 `name`、字节数 `size` 和小写十六进制 `sha256`。
+完整目录为 `<root>/saas-v0.1.0-saas.18/`。`saas-manifest.json` 为 UTF-8 原文，`saas-manifest.json.sig` 是 OpenSSH SSHSIG 签名，命名空间 `xmesh-saas-update`，签名算法 Ed25519，消息预哈希 SHA-512。保留原始字节与换行。清单包含 `schema_version=1`、`product=xmesh-saas`、`channel=saas`、`version`、`tag` 和下表三个映射。每个值含 `name`、字节数 `size` 和小写十六进制 `sha256`。
 
 | 字段 | 键 | 同目录附件 |
 |---|---|---|
-| `clients` | `darwin`、`linux`、`windows` 分别搭配 `-amd64` 或 `-arm64` | `xmesh-saas-v0.1.0-saas.17-<target>`，Windows 加 `.exe` |
-| `servers` | `linux-amd64`、`linux-arm64` | `xmesh-server-v0.1.0-saas.17-<target>.tar.gz`，包含同名目录下的 `xmesh-server` |
+| `clients` | `darwin`、`linux`、`windows` 分别搭配 `-amd64` 或 `-arm64` | `xmesh-saas-v0.1.0-saas.18-<target>`，Windows 加 `.exe` |
+| `servers` | `linux-amd64`、`linux-arm64` | `xmesh-server-v0.1.0-saas.18-<target>.tar.gz`，包含同名目录下的 `xmesh-server` |
 | `installers` | `install-saas.sh`、`install-saas.ps1` | 与键同名，控制台使用验签后各自的 `sha256` |
 
 GitHub 自动发现按数字比较 SaaS 预发布版本，忽略草稿，最多扫描 10 页，每页 100 项。遇到 GitHub 列表接口限流时，客户端读取同一仓库的公开发布订阅，按 SaaS 标签选择候选版本。订阅只提供版本号，清单与附件仍从固定发行地址下载，并按内置公钥验签。订阅只包含近期版本，必要时使用 `--version` 指定已发布版本。
@@ -96,7 +96,7 @@ rtk python3 scripts/saas/release.py export-portal --version "$version" --public-
 rtk env XMESH_SAAS_PORTAL_TEST_DIR="$XMESH_SAAS_DIR" go test -count=1 ./scripts/saas
 ```
 
-`--out` 指向新目录，完成验签、全部附件校验和复制复核后一次性生成。从 v0.1.0-saas.16 开始，先将服务端升级到支持 `takeover` 字段的版本，再挂载新目录，也可同时切换服务端和目录。旧版服务端会拒绝含该字段的下载清单，回退时请一并恢复原目录。将该目录只读挂载给 `xmesh-server --saas-client-dir <目录>`，切换版本后重启服务。对外提供 `/saas/manifest.json`，形如 `{"version":"v0.1.0-saas.17","sha256":{"darwin-arm64":"<64位小写十六进制>"}}`。文件路径为 `/saas/v0.1.0-saas.17/xmesh-saas-<target>[.exe]`。若两份安装器都支持自动切换，导出目录还包含同版本的安装器，清单的 `installers` 记录 `install-saas.sh` 和 `install-saas.ps1` 的 SHA-256。控制台核对摘要后在当前用户目录持久安装。同目录下的 `saas-manifest.json` 及 `.sig` 是签名清单原文与独立签名，摘要在 `verification` 中。安装器支持接管时，导出清单还会标记 `takeover: true`，控制台将「安装 SaaS」作为默认选项。安装脚本优先从平台的同版本目录下载清单、签名与客户端。下载失败时尝试内置发行源，验签或摘要校验失败时终止安装。旧下载目录继续提供临时运行和手动迁移。
+`--out` 指向新目录，完成验签、全部附件校验和复制复核后一次性生成。从 v0.1.0-saas.16 开始，先将服务端升级到支持 `takeover` 字段的版本，再挂载新目录，也可同时切换服务端和目录。旧版服务端会拒绝含该字段的下载清单，回退时请一并恢复原目录。将该目录只读挂载给 `xmesh-server --saas-client-dir <目录>`，切换版本后重启服务。对外提供 `/saas/manifest.json`，形如 `{"version":"v0.1.0-saas.18","sha256":{"darwin-arm64":"<64位小写十六进制>"}}`。文件路径为 `/saas/v0.1.0-saas.18/xmesh-saas-<target>[.exe]`。若两份安装器都支持自动切换，导出目录还包含同版本的安装器，清单的 `installers` 记录 `install-saas.sh` 和 `install-saas.ps1` 的 SHA-256。控制台核对摘要后在当前用户目录持久安装。同目录下的 `saas-manifest.json` 及 `.sig` 是签名清单原文与独立签名，摘要在 `verification` 中。安装器支持接管时，导出清单还会标记 `takeover: true`，控制台将「安装 SaaS」作为默认选项。安装脚本优先从平台的同版本目录下载清单、签名与客户端。下载失败时尝试内置发行源，验签或摘要校验失败时终止安装。旧下载目录继续提供临时运行和手动迁移。
 
 ## 自建服务端与 Compose
 
@@ -123,7 +123,7 @@ rtk curl -qfsS https://mesh.example.com/healthz
 
 ```sh
 rtk xmesh-saas update --check
-rtk xmesh-saas update --version v0.1.0-saas.17
+rtk xmesh-saas update --version v0.1.0-saas.18
 rtk xmesh-saas update --offline "$DIST"
 rtk xmesh-saas update --base-url https://downloads.example.com/releases
 ```

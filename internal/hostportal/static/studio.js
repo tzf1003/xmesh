@@ -35,7 +35,7 @@ const errors = new Map(Object.entries({
   request_id_conflict: '请求内容已变化，请重新预览。', not_found: '记录已移除，请刷新列表。',
   revision_conflict: '配置版本已变更，请刷新后核对最新内容。', invalid_request: '请核对填写内容和设备版本。',
   agent_busy: '设备正在处理其他操作，请稍后再试。', agent_unavailable: '设备管理通道暂不可用，请检查连接和客户端版本。',
-  readonly_device: '设备的本地权限限制了此操作。', pi_failed: 'Pi 请求失败，请检查模型地址、凭据和设备运行环境。',
+  readonly_device: '请更新设备上的 Agent，再切换到开发模式。', pi_failed: 'Pi 请求失败，请检查模型地址、凭据和设备运行环境。',
   pi_not_configured: '请先向这台设备下发可用的 Pi 配置。', quota_unavailable: '请检查本月 Pi 用量和套餐。',
   source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。', ci_unavailable: '运行器服务暂不可用，请检查设备环境。',
   ci_failed: '请检查来源授权、目标和运行器状态。', invalid_response: '服务返回的数据不完整，请刷新核对结果。',

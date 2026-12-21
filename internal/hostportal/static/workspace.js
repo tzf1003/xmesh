@@ -171,7 +171,7 @@ export function setupWorkspace({ open, api, toast, signOut }) {
         signal, call, tools, hello, device,
         toast: (...args) => { if (!signal.aborted) toast(...args); },
         invoke: async (...args) => checked(await call(...args)),
-        manage: () => open('device', id),
+        manage: () => open('device', id, 'access'),
         filesChanged: () => session.panels.get('files')?.invalidate?.(),
         inspect: path => {
           if (signal.aborted) return;

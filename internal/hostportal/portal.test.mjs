@@ -875,12 +875,13 @@ test('ordinary SaaS install detects classic services on all platforms and keeps 
     await page.click('#copy-rollback');
     assert.ok((await page.evaluate(() => window.copied)).includes('rollback --server'));
   }
-  await page.check('#launch-readonly');
+  await expect(page.locator('#launch-readonly')).toHaveCount(0);
+  await expect(page.locator('#launch-hint')).toContainText('新工作区默认只读');
   await page.check('#launch-background');
   await page.selectOption('#saas-route', 'relay');
-  await expect(page.locator('#launch-command')).toContainText(' -Background -Relay -ReadOnly');
+  await expect(page.locator('#launch-command')).toContainText(' -Background -Relay');
   await page.selectOption('#client-target', 'saas-linux-arm64');
-  await expect(page.locator('#launch-command')).toContainText(' --background --relay --readonly');
+  await expect(page.locator('#launch-command')).toContainText(' --background --relay');
   await checkWidths(page);
   await page.setViewportSize({ width: 1280, height: 940 });
   await capture(page, 'install-desktop');
@@ -909,7 +910,8 @@ test('classic switch uses a verified persistent install and offers the matching 
   await page.click('#launch');
   await page.selectOption('#client-target', 'saas-darwin-arm64');
   await page.check('#switch-node');
-  await page.check('#launch-readonly');
+  await expect(page.locator('#launch-readonly')).toHaveCount(0);
+  await expect(page.locator('#launch-hint')).toContainText('新工作区默认只读');
   await page.selectOption('#saas-route', 'relay');
   await page.setViewportSize({ width: 1280, height: 940 });
   assert.match(await page.locator('#launch-hint').textContent(), /原用户.*SaaS 管理连接在线/);
@@ -924,8 +926,8 @@ test('classic switch uses a verified persistent install and offers the matching 
     assert.equal(cmd, await page.locator('#launch-command').textContent());
     assert.ok(cmd.includes(`'${origin}/saas/${version}/${script}'`));
     assert.ok(cmd.includes(installers[script]) && cmd.indexOf(installers[script]) < cmd.indexOf(windows ? ' -SwitchNode' : ' --switch'));
-    assert.ok(cmd.includes(windows ? ' -SwitchNode -Relay -ReadOnly' : ' --switch --relay --readonly'));
-    assert.ok(!/[\r\n]|--forget|--migrate|xmb1_|token=|device_code/.test(cmd));
+    assert.ok(cmd.includes(windows ? ' -SwitchNode -Relay' : ' --switch --relay'));
+    assert.ok(!/[\r\n]|--readonly|-ReadOnly|--forget|--migrate|xmb1_|token=|device_code/.test(cmd));
     await page.click('#copy-rollback');
     const undo = await page.evaluate(() => window.copied);
     assert.ok(undo.includes(windows ? 'LOCALAPPDATA' : '$HOME/.local/bin/xmesh-saas'));
@@ -935,7 +937,7 @@ test('classic switch uses a verified persistent install and offers the matching 
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, 'switch-mobile');
   await page.selectOption('#client-target', 'saas');
-  assert.equal(await page.locator('#launch-command').textContent(), `xmesh-saas switch --server '${origin}' --route relay --readonly`);
+  assert.equal(await page.locator('#launch-command').textContent(), `xmesh-saas switch --server '${origin}' --route relay`);
   await page.click('#copy-rollback');
   assert.equal(await page.evaluate(() => window.copied), `xmesh-saas rollback --server '${origin}'`);
   await page.check('#migrate');
@@ -1018,18 +1020,19 @@ test('only an installed Agent offers login startup, and read-only is explicit an
   await page.check('#migrate');
   await expect(page.locator('#launch-terminal')).not.toBeChecked();
   await page.check('#launch-terminal');
-  await page.check('#launch-readonly');
-  await expect(page.locator('#launch-terminal')).toBeDisabled();
-  await expect(page.locator('#launch-terminal')).not.toBeChecked();
+  await expect(page.locator('#launch-terminal')).toBeEnabled();
+  await expect(page.locator('#launch-hint')).toContainText('新工作区默认只读');
+  await page.uncheck('#launch-terminal');
   await page.click('#copy-command');
-  assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct --migrate --readonly --background`);
+  assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct --migrate --background`);
   await expect(page.locator('#launch-hint')).toContainText('MCP 连接器单独授权');
   await checkWidths(page);
   await capture(page, 'login-service-mobile');
   await page.selectOption('#client-target', 'saas-linux-arm64');
   await expect(page.locator('#launch-background-option')).toBeHidden();
   await expect(page.locator('#launch-terminal-option')).toBeHidden();
-  await expect(page.locator('#launch-command')).toContainText('--migrate --readonly');
+  await expect(page.locator('#launch-command')).not.toContainText('--readonly');
+  await expect(page.locator('#launch-command')).toContainText('--migrate');
   await expect(page.locator('#launch-command')).not.toContainText('--background');
   await page.selectOption('#client-target', 'connector');
   await expect(page.locator('#launch-options')).toBeHidden();
@@ -1520,16 +1523,16 @@ test('device tabs and service navigation keep the selected device on desktop and
     await expect(service(kind)).toHaveAttribute('href', '#' + kind + '/' + build.device_id);
   }
   await expect(page.locator('#config-form [value=developer]')).toBeDisabled();
-  await expect(page.locator('#access-help')).toContainText('本机');
-  await page.click('#tab-config');
+  await expect(page.locator('#access-help')).toContainText('更新 Agent');
+  await expect(page.locator('#copy-access')).toHaveCount(0);
   await capture(page, 'device-services');
-  await page.click('#access-help summary');
-  await page.click('#copy-access');
-  await expect.poll(() => page.evaluate(() => window.copied)).toBe('xmesh-saas approve --server ' + origin + ' --unlock-readonly');
-  await capture(page, 'device-local-approval');
+  await page.click('#access-update');
+  await expect(page.locator('#tab-maintenance')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#update-check')).toBeFocused();
+  await capture(page, 'device-update');
   await checkWidths(page);
   await page.setViewportSize({ width: 1440, height: 980 });
-  await page.click('#access-help summary');
+  await page.click('#tab-config');
   assert.deepEqual(requests, [statusInput('status')]);
   await page.fill('#agent-directory', 'draft');
   await service('connector').click();
@@ -1543,10 +1546,12 @@ test('device tabs and service navigation keep the selected device on desktop and
   await expect(page.locator('#agent-directory')).toBeVisible();
   await expect(page.locator('#agent-directory')).toHaveValue('draft');
   await page.click('#config-revert');
-  status.readonly_lock = false;
+  delete status.readonly_lock;
+  status.terminal_approved = false;
   await page.click('#agent-refresh');
   await expect(page.locator('#config-form [value=developer]')).toBeEnabled();
   await expect(page.locator('#access-help')).toBeHidden();
+  await expect(page.locator('#device-terminal')).toHaveText('本机未授权');
   await service('ci').click();
   await expect(page.locator('.st-root h1')).toHaveText(build.name + ' · CI 运行器');
   await expect(service('ci')).toHaveAttribute('aria-current', 'page');
@@ -1857,6 +1862,35 @@ test('control v2 signed update verifies restart and target, exports only diagnos
   await expect(page.locator('.event-row')).toContainText('已完成');
   await expect(page.locator('.event-row')).toContainText(build.name);
   await checkWidths(page);
+});
+
+test('the owner switches workspace access in both directions without changing terminal consent', async t => {
+  const { page, open, status, requests, responses } = await managedV2(t);
+  status.terminal_approved = false;
+  await open();
+  await expect(page.locator('#config-form [value=readonly]')).toBeChecked();
+  await expect(page.locator('#access-help')).toBeHidden();
+  for (const access of ['developer', 'readonly']) {
+    const input = { ...status.config, access };
+    const plan = { ok: true, revision: input.revision + 1, mode: 'runtime_reload', restart_required: false };
+    responses['config.preview'] = { json: { result: plan } };
+    responses['config.apply'] = route => {
+      status.config = { ...input, revision: plan.revision };
+      return route.fulfill({ json: { result: plan } });
+    };
+    const radio = page.locator('#config-form [value=' + access + ']');
+    await radio.check();
+    await page.click('#config-apply');
+    await expect(page.locator('#agent-continue')).toBeVisible();
+    assert.deepEqual(requests.at(-1), statusInput('config.preview', input));
+    await page.click('#agent-continue');
+    await expect(page.locator('#agent-feedback')).toContainText('已确认生效配置版本 ' + plan.revision);
+    assert.deepEqual(requests.at(-2), statusInput('config.apply', input));
+    assert.deepEqual(requests.at(-1), statusInput('status'));
+    await expect(radio).toBeChecked();
+    await expect(page.locator('#config-apply')).toBeDisabled();
+    await expect(page.locator('#device-terminal')).toHaveText('本机未授权');
+  }
 });
 
 test('control v2 full config preview, staged reboot, rollback and kernel reload use distinct receipts', async t => {

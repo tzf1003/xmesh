@@ -242,7 +242,7 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 			if err != nil {
 				return err
 			}
-			if err := o.checkGrant(grant); err != nil {
+			if err := o.checkGrant(state, grant); err != nil {
 				return err
 			}
 		}
@@ -304,7 +304,6 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 			}
 			prior = previous
 			work = previous.Workspace
-			o.readOnly = o.readOnly || previous.ReadOnly
 		}
 	}
 	useDefault := work == ""
@@ -342,7 +341,7 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 	}
 	// Pairing can take minutes. Keep serving until the operator has approved
 	// the exact grant. A changed grant aborts the switch before redemption.
-	o.approved = &switchApproval{grant: consent{Server: o.server, Workspace: work, ReadOnly: o.readOnly, Pin: b.FP, Tenant: b.TenantID, Device: b.DeviceID}}
+	o.approved = &switchApproval{grant: consent{Server: o.server, Workspace: work, Pin: b.FP, Tenant: b.TenantID, Device: b.DeviceID}}
 	if b.DeviceID == "" {
 		link, email, err := ops.pair(ctx, o.server, out)
 		if err != nil {
@@ -357,7 +356,7 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 	} else {
 		fmt.Fprintln(out, "已登记的租户", b.TenantID)
 	}
-	o.approved.grant.Terminal = !o.readOnly && b.DeviceID != "" && prior.Terminal && prior.Device == b.DeviceID && prior.Tenant == b.TenantID && prior.Pin == b.FP
+	o.approved.grant.Terminal = !prior.ReadOnly && b.DeviceID != "" && prior.Terminal && prior.Device == b.DeviceID && prior.Tenant == b.TenantID && prior.Pin == b.FP
 	describeGrant(out, o.approved.grant)
 	prompt := "请先完成旧节点任务。确认上述授权并切换？"
 	if removal != nil {

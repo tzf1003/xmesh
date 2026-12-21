@@ -271,6 +271,7 @@ func exercise(t *testing.T, mode string) {
 		raw, _ := os.ReadFile(filepath.Join(opts[0].State, "connector.json"))
 		return json.Unmarshal(raw, &ep) == nil
 	})
+	f.request("/v1/agent", map[string]any{"device_id": opts[1].Binding.DeviceID, "action": "config.apply", "request_id": "8123456789abcdef0123456789abcdef", "input": map[string]any{"revision": 1, "directory": ".", "retention_days": 30, "access": "developer"}}, 200)
 	if !strings.HasPrefix(ep.URL, "http://127.0.0.1:") || strings.Contains(ep.URL, ":17689/") {
 		t.Fatal("unexpected MCP binding")
 	}
@@ -433,7 +434,7 @@ func exercise(t *testing.T, mode string) {
 		t.Fatal("cloud read")
 	}
 	id := opts[1].Binding.DeviceID
-	change := map[string]any{"device_id": id, "action": "config.apply", "request_id": requestID, "input": map[string]any{"revision": 1, "directory": ".", "retention_days": 10, "access": "readonly"}}
+	change := map[string]any{"device_id": id, "action": "config.apply", "request_id": requestID, "input": map[string]any{"revision": 2, "directory": ".", "retention_days": 10, "access": "readonly"}}
 	f.request("/v1/agent", change, 200)
 	f.request("/v1/agent", change, 200)
 	write["request_id"] = "1123456789abcdef0123456789abcdef"

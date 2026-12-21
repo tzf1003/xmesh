@@ -67,9 +67,6 @@ func (s *Service) configChange(c saaswire.Config) (ConfigPlan, string) {
 	if c.Revision != old.Revision {
 		return ConfigPlan{}, "revision_conflict"
 	}
-	if s.opt.ReadOnly && c.Access != "readonly" {
-		return ConfigPlan{}, "readonly_device"
-	}
 	if !c.Valid() {
 		return ConfigPlan{}, "invalid_config"
 	}
@@ -161,7 +158,7 @@ func (s *Service) publishSettings(old, next saaswire.Config) error {
 }
 
 // A staged or rollback snapshot is valid only for the same binding and
-// locally approved workspace. The read-only lock is rechecked at use time.
+// locally approved workspace. Access is stored in the versioned configuration.
 type settingsBinding struct {
 	PeerID    string `json:"peer_id"`
 	DeviceID  string `json:"device_id"`
@@ -235,15 +232,12 @@ func (s *Service) stageConfig(c saaswire.Config, attempt string) string {
 func (s *Service) committedSettings() (saaswire.Config, error) {
 	var c saaswire.Config
 	if err := readConfig(s.configPath(), &c); os.IsNotExist(err) {
-		c = saaswire.Config{Revision: 1, Directory: ".", Access: "developer", RetentionDays: 30}
+		c = saaswire.Config{Revision: 1, Directory: ".", Access: "readonly", RetentionDays: 30}
 	} else if err != nil {
 		return c, err
 	}
 	if !c.Valid() {
 		return c, errSettings
-	}
-	if s.opt.ReadOnly {
-		c.Access = "readonly"
 	}
 	return c, nil
 }

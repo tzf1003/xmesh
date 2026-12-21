@@ -33,9 +33,10 @@ func TestTerminalLocalApproval(t *testing.T) {
 			t.Fatal("local receipt does not match the approved change", err)
 		}
 	}
+	prior := grant
 	approve := func(mode string, ok bool) error {
 		t.Helper()
-		return ApproveLocalSettings(o, "", false, mode, func(prompt string) bool {
+		return ApproveLocalSettings(o, prior, "", mode, func(prompt string) bool {
 			if mode == "on" && !strings.Contains(prompt, TerminalNotice) {
 				t.Fatal("missing shell privilege notice")
 			}
@@ -54,20 +55,24 @@ func TestTerminalLocalApproval(t *testing.T) {
 	if approve("on", true) == nil {
 		t.Fatal("approval accepted a stale receipt")
 	}
-	o.Terminal = true
+	prior = grant
 	if err := approve("off", true); err != nil {
 		t.Fatal(err)
 	}
 	grant.Terminal = false
 	check()
-	o.Terminal, o.ReadOnly, grant.ReadOnly = false, true, true
+	grant.ReadOnly = true
 	if err := WritePrivate(path, grant); err != nil {
 		t.Fatal(err)
 	}
-	if approve("on", true) == nil {
-		t.Fatal("terminal enabled with read-only lock")
+	if err := ApproveLocalSettings(o, grant, "", "on", func(string) bool { return true }); err != nil {
+		t.Fatal(err)
 	}
+	grant.Terminal, grant.ReadOnly = true, false
 	check()
+	if !IsReadOnly(o.State, grant.Tenant) {
+		t.Fatal("terminal consent changed workspace access")
+	}
 }
 
 func TestTerminalRequiresConsoleTransportAndDeveloperAccess(t *testing.T) {
@@ -110,6 +115,15 @@ func TestTerminalRequiresConsoleTransportAndDeveloperAccess(t *testing.T) {
 				t.Fatalf("unexpected %s for private=%v, want %v", name, private, want)
 			}
 		}
+	}
+	check(saaswire.WorkspaceClient, false, false)
+	if status := s.statusSettings(false); status["terminal_approved"] != true || status["terminal_allowed"] != false {
+		t.Fatal("terminal must wait for developer mode")
+	}
+	dev := s.settings
+	dev.Access = "developer"
+	if _, code := s.applyConfig(dev); code != "" {
+		t.Fatal(code)
 	}
 	check("ordinary-client", false, false)
 	check(saaswire.WorkspaceClient, true, false)

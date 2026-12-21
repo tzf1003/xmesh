@@ -22,7 +22,7 @@ type LocalConsent struct {
 	Device    string `json:"device"`
 	Pin       string `json:"pin"`
 	Workspace string `json:"workspace"`
-	ReadOnly  bool   `json:"readonly"`
+	ReadOnly  bool   `json:"readonly,omitempty"` // legacy receipts only, consumed once before startup
 	Terminal  bool   `json:"terminal,omitempty"`
 }
 
@@ -31,24 +31,22 @@ const TerminalNotice = "控制台交互式终端将以当前系统用户身份�
 // ApproveLocalSettings is a CLI-only operation. The caller holds the same
 // state lock as connect, resumes the binding and supplies the previous grant.
 // The confirmation applies to this exact change and is never saved for reuse.
-func ApproveLocalSettings(opt Options, workspace string, unlock bool, terminal string, confirm func(string) bool) error {
+func ApproveLocalSettings(opt Options, old LocalConsent, workspace, terminal string, confirm func(string) bool) error {
 	b := opt.Binding
-	if confirm == nil || !hostwire.ValidTenant(b.TenantID) || !hostwire.ValidOrigin(b.Server) || b.DeviceID == "" || b.FP == "" || !filepath.IsAbs(opt.State) || !filepath.IsAbs(opt.Workspace) {
+	if confirm == nil || !hostwire.ValidTenant(b.TenantID) || !hostwire.ValidOrigin(b.Server) || b.DeviceID == "" || b.FP == "" || !filepath.IsAbs(opt.State) || !filepath.IsAbs(old.Workspace) ||
+		old.Server != b.Server || old.Tenant != b.TenantID || old.Device != b.DeviceID || old.Pin != b.FP {
 		return errors.New("请先核对本机绑定与授权")
 	}
-	old := LocalConsent{Server: b.Server, Tenant: b.TenantID, Device: b.DeviceID, Pin: b.FP, Workspace: opt.Workspace, ReadOnly: opt.ReadOnly, Terminal: opt.Terminal}
 	next := old
+	if old.ReadOnly {
+		next.Terminal = false
+	}
 	if workspace != "" {
 		next.Workspace = workspace
 	}
-	if unlock {
-		next.ReadOnly = false
-	}
+	next.ReadOnly = false
 	switch terminal {
 	case "on":
-		if next.ReadOnly {
-			return errors.New("本机已锁定只读，请先核对工作区授权")
-		}
 		next.Terminal = true
 	case "off":
 		next.Terminal = false
@@ -59,7 +57,7 @@ func ApproveLocalSettings(opt Options, workspace string, unlock bool, terminal s
 	if next == old {
 		return errors.New("本机授权没有变化")
 	}
-	opt.Workspace, opt.ReadOnly, opt.Terminal = next.Workspace, next.ReadOnly, next.Terminal
+	opt.Workspace, opt.Terminal = next.Workspace, next.Terminal
 	if opt.Name == "" {
 		opt.Name = "xmesh-saas"
 	}
@@ -94,9 +92,9 @@ func ApproveLocalSettings(opt Options, workspace string, unlock bool, terminal s
 	if err != nil {
 		return err
 	}
-	mode := "保留本机只读锁"
-	if !next.ReadOnly {
-		mode = "允许平台在此工作区内授予读写权限"
+	mode := "所属账号可在控制台切换工作区的只读和开发权限"
+	if old.Workspace != next.Workspace || old.ReadOnly {
+		mode += "，本次从只读开始"
 	}
 	if next.Terminal {
 		mode += "。" + strings.TrimSuffix(TerminalNotice, "。")
@@ -114,7 +112,58 @@ func ApproveLocalSettings(opt Options, workspace string, unlock bool, terminal s
 	if !os.SameFile(dir, current) || before.Revision != after.Revision || len(changedFields(before, after)) != 0 {
 		return errors.New("设备配置或工作区已变化，请重新确认")
 	}
+	if old.ReadOnly || old.Workspace != next.Workspace {
+		if err := InitializeReadOnly(opt.State, next.Tenant); err != nil {
+			return err
+		}
+	}
 	return WritePrivate(receipt, next)
+}
+
+// InitializeReadOnly is called with the platform instance lock held. Commit
+// the effective mode before replacing a legacy receipt: an interrupted upgrade
+// must never restore a masked developer configuration or a staged write grant.
+func InitializeReadOnly(state, tenant string) error {
+	if !hostwire.ValidTenant(tenant) || privdir.Verify(state) != nil {
+		return errSettings
+	}
+	root := filepath.Join(state, tenant)
+	if st, err := os.Lstat(root); err == nil && !st.IsDir() || err != nil && !os.IsNotExist(err) {
+		return errSettings
+	}
+	if err := privdir.Ensure(root); err != nil {
+		return err
+	}
+	s := &Service{root: root}
+	c, err := s.committedSettings()
+	if err != nil {
+		return err
+	}
+	pending, err := s.readPending()
+	if err != nil && !os.IsNotExist(err) && !errors.Is(err, errSettings) {
+		return err
+	}
+	// Advancing the revision invalidates old previews, pending changes and
+	// undo slots. The startup path discards any stale pending file.
+	if c.Access != "readonly" || err == nil && pending.BaseRevision == c.Revision && pending.Config.Access == "developer" {
+		if c.Revision+1 >= 1<<53 {
+			return errSettings
+		}
+		c.Revision++
+		c.Access = "readonly"
+	}
+	return WritePrivate(s.configPath(), c)
+}
+
+// A running connector cannot apply startup options. Check an explicit
+// --readonly request against the saved mode instead of the consent receipt.
+func IsReadOnly(state, tenant string) bool {
+	if !hostwire.ValidTenant(tenant) || privdir.Verify(state) != nil {
+		return false
+	}
+	s := &Service{root: filepath.Join(state, tenant)}
+	var c saaswire.Config
+	return privdir.Verify(s.root) == nil && readConfig(s.configPath(), &c) == nil && c.Valid() && c.Access == "readonly"
 }
 
 func approvedDirectory(path, state string) (os.FileInfo, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/audit"
 	"github.com/tzf1003/xmesh/internal/identity"
 	"github.com/tzf1003/xmesh/internal/mcpmux"
+	"github.com/tzf1003/xmesh/internal/privdir"
 	"github.com/tzf1003/xmesh/internal/saaslink"
 	"github.com/tzf1003/xmesh/internal/saaspi"
 	"github.com/tzf1003/xmesh/internal/saaswire"
@@ -66,7 +67,7 @@ func TestSettingsApplyAndRollback(t *testing.T) {
 	o := settingsFixture(t)
 	s := bootSettings(t, o)
 	original, first := s.settings, s.current
-	c := saaswire.Config{Revision: 1, Directory: "project", DefaultCWD: "src", Access: "readonly", RetentionDays: 7, DisabledTools: []string{"fs.download", "fs.grep"}, MaxFileSize: "5MiB", CallsPerHour: 25, MaxConcurrent: 2, MaxCallDuration: "5s", SignalTimeoutMS: 3500, DirectTimeoutMS: 1000, RelayTimeoutMS: 5000, StallTimeoutMS: 15000, MaxRTTMS: 350, MaxJitterMS: 100, MaxLossPct: 5, BackoffMS: 2500, MaxBackoffMS: 5000}
+	c := saaswire.Config{Revision: 1, Directory: "project", DefaultCWD: "src", Access: "developer", RetentionDays: 7, DisabledTools: []string{"fs.download", "fs.grep"}, MaxFileSize: "5MiB", CallsPerHour: 25, MaxConcurrent: 2, MaxCallDuration: "5s", SignalTimeoutMS: 3500, DirectTimeoutMS: 1000, RelayTimeoutMS: 5000, StallTimeoutMS: 15000, MaxRTTMS: 350, MaxJitterMS: 100, MaxLossPct: 5, BackoffMS: 2500, MaxBackoffMS: 5000}
 	cfg, err := s.build(c)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +77,7 @@ func TestSettingsApplyAndRollback(t *testing.T) {
 		t.Fatal(a.CWDPolicy, a.DefaultCWD)
 	}
 	grant := a.Authz["tag:ingress"]
-	if !slices.Equal(grant.Tools, c.Tools()) || slices.Contains(grant.Tools, "fs.download") || slices.Contains(grant.Tools, "fs.write") || len(grant.Backends) != 0 || !slices.Equal(a.DisabledTools, c.DisabledTools) {
+	if !slices.Equal(grant.Tools, c.Tools()) || slices.Contains(grant.Tools, "fs.download") || !slices.Contains(grant.Tools, "fs.write") || len(grant.Backends) != 0 || !slices.Equal(a.DisabledTools, c.DisabledTools) {
 		t.Fatal(grant, a.DisabledTools)
 	}
 	h, n, d := a.Quota.Limits()
@@ -126,16 +127,136 @@ func TestSettingsApplyAndRollback(t *testing.T) {
 	}
 }
 
+func TestCloudAccessStartsReadOnlyAndPersistsEachChoice(t *testing.T) {
+	o := settingsFixture(t)
+	s := bootSettings(t, o)
+	if s.settings.Access != "readonly" || slices.Contains(s.settings.Tools(), "fs.write") {
+		t.Fatal("expected read-only on first boot", s.settings)
+	}
+	for _, access := range []string{"developer", "readonly", "developer"} {
+		next := s.settings
+		next.Access = access
+		plan, code := s.planConfig(next)
+		if code != "" || plan.Mode != "runtime_reload" || plan.RestartRequired || !slices.Equal(plan.Changed, []string{"access"}) {
+			t.Fatal(access, code, plan)
+		}
+		if _, code = s.applyConfig(next); code != "" {
+			t.Fatal(code)
+		}
+		if s.settings.Access != access || slices.Contains(s.settings.Tools(), "fs.write") != (access == "developer") {
+			t.Fatal("runtime mode", s.settings)
+		}
+		if s.statusSettings(false)["terminal_allowed"] != false {
+			t.Fatal("workspace mode enabled PTY")
+		}
+		s = bootSettings(t, o)
+		if s.settings.Access != access || s.settings.Revision != plan.Revision {
+			t.Fatal("mode after restart", s.settings)
+		}
+	}
+}
+
+func TestInitializeReadOnlyMigratesExistingReceiptsOnce(t *testing.T) {
+	for _, mode := range []string{"fresh", "already-readonly", "masked-developer", "staged-developer"} {
+		t.Run(mode, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "platform")
+			if err := privdir.Ensure(state); err != nil {
+				t.Fatal(err)
+			}
+			tenant := "t-" + fmt.Sprintf("%032x", 18)
+			o := settingsFixture(t)
+			o.State = filepath.Join(state, tenant)
+			o.Binding.TenantID = tenant
+			if err := privdir.Ensure(o.State); err != nil {
+				t.Fatal(err)
+			}
+			before := &Service{root: o.State, opt: o}
+			c := saaswire.Config{Revision: 4, Directory: "project", DefaultCWD: "src", Access: "readonly", RetentionDays: 11, DisabledTools: []string{"fs.delete"}}
+			if mode == "masked-developer" {
+				c.Access = "developer"
+			}
+			if mode != "fresh" {
+				if err := WritePrivate(before.configPath(), c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "staged-developer" {
+				before.settings = c
+				staged := c
+				staged.Access = "developer"
+				staged.DisableUDP = true
+				staged.Revision++
+				if code := before.stageConfig(staged, fmt.Sprintf("%032x", 1)); code != "" {
+					t.Fatal(code)
+				}
+			}
+			for range 2 {
+				if err := InitializeReadOnly(state, tenant); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !IsReadOnly(state, tenant) {
+				t.Fatal("mode not persisted")
+			}
+			s := bootSettings(t, o)
+			wantRev := uint64(4)
+			if mode == "fresh" {
+				wantRev = 1
+			} else if mode != "already-readonly" {
+				wantRev++
+			}
+			if s.settings.Access != "readonly" || s.settings.Revision != wantRev || s.pendingConfig() != nil || s.settings.DisableUDP {
+				t.Fatal(s.settings)
+			}
+			if mode != "fresh" && (s.settings.Directory != "project" || s.settings.DefaultCWD != "src" || s.settings.RetentionDays != 11 || !slices.Equal(s.settings.DisabledTools, c.DisabledTools)) {
+				t.Fatal("custom settings changed")
+			}
+			next := s.settings
+			next.Access = "developer"
+			if _, code := s.applyConfig(next); code != "" {
+				t.Fatal(code)
+			}
+			if IsReadOnly(state, tenant) || bootSettings(t, o).settings.Access != "developer" {
+				t.Fatal("cloud change lost on restart")
+			}
+		})
+	}
+}
+
+func TestInitializeReadOnlyRejectsInvalidState(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "platform")
+	if err := privdir.Ensure(state); err != nil {
+		t.Fatal(err)
+	}
+	tenant := "t-" + fmt.Sprintf("%032x", 19)
+	if InitializeReadOnly(state, "../invalid") == nil {
+		t.Fatal("invalid tenant")
+	}
+	root := filepath.Join(state, tenant)
+	if err := privdir.Ensure(root); err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(root, "agent.json")
+	if err := os.WriteFile(filename, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if InitializeReadOnly(state, tenant) == nil || IsReadOnly(state, tenant) {
+		t.Fatal("invalid settings replaced")
+	}
+	if raw, err := os.ReadFile(filename); err != nil || string(raw) != "{" {
+		t.Fatal("corrupt state changed")
+	}
+}
+
 func TestSettingsLocalCeiling(t *testing.T) {
 	o := settingsFixture(t)
-	o.ReadOnly = true
 	s := bootSettings(t, o)
 	if s.settings.Access != "readonly" {
 		t.Fatal(s.settings)
 	}
 	c := s.settings
 	c.Access = "developer"
-	if _, code := s.applyConfig(c); code != "readonly_device" {
+	if _, code := s.applyConfig(c); code != "" {
 		t.Fatal(code)
 	}
 	if err := os.WriteFile(filepath.Join(o.Workspace, "file"), nil, 0600); err != nil {
@@ -350,7 +471,7 @@ func TestSettingsRestartPlan(t *testing.T) {
 }
 
 func TestSettingsRevalidateOnStartup(t *testing.T) {
-	for _, name := range []string{"device", "peer", "server", "workspace", "readonly", "symlink", "invalid_pending"} {
+	for _, name := range []string{"device", "peer", "server", "workspace", "symlink", "invalid_pending"} {
 		t.Run(name, func(t *testing.T) {
 			o := settingsFixture(t)
 			s := bootSettings(t, o)
@@ -375,8 +496,6 @@ func TestSettingsRevalidateOnStartup(t *testing.T) {
 				o.Binding.Server = "https://new.example.org"
 			case "workspace":
 				o.Workspace = settingsFixture(t).Workspace
-			case "readonly":
-				o.ReadOnly = true
 			case "symlink":
 				src := filepath.Join(o.Workspace, "project", "src")
 				if err := os.Remove(src); err != nil {
@@ -398,10 +517,6 @@ func TestSettingsRevalidateOnStartup(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch name {
-			case "readonly":
-				if _, code := reboot.rollbackConfig(2); code != "readonly_device" || reboot.settings.Access != "readonly" {
-					t.Fatal(code)
-				}
 			case "device", "peer", "server", "workspace":
 				if _, code := reboot.rollbackConfig(2); code != "revision_conflict" {
 					t.Fatal(code)
@@ -467,6 +582,7 @@ func TestSettingsRuntimePermissions(t *testing.T) {
 	}
 	c := s.settings
 	c.Directory, c.DefaultCWD = "project", "src"
+	c.Access = "developer"
 	if _, code := s.applyConfig(c); code != "" {
 		t.Fatal(code)
 	}
@@ -593,7 +709,7 @@ func TestSettingsDispatch(t *testing.T) {
 		return out
 	}
 	c := s.settings
-	c.Access = "readonly"
+	c.Access = "developer"
 	plan := send(command(1, "config.preview", c)).(ConfigPlan)
 	if plan.Mode != "runtime_reload" || plan.Revision != 2 || s.settings.Revision != 1 {
 		t.Fatal(plan)
@@ -626,7 +742,7 @@ func TestSettingsDispatch(t *testing.T) {
 		t.Fatal(cancel)
 	}
 	undo := send(command(8, "config.rollback", saaswire.Revision{Value: 2})).(ConfigPlan)
-	if undo.Revision != 3 || s.settings.Access != "developer" || undo.RestartRequired {
+	if undo.Revision != 3 || s.settings.Access != "readonly" || undo.RestartRequired {
 		t.Fatal(undo)
 	}
 }

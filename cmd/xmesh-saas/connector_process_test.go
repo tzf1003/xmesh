@@ -200,7 +200,7 @@ func TestConnectorProcessRelaunch(t *testing.T) {
 			}
 		}
 		c, err := readConsent(state, origin)
-		if err != nil || c.Device != b.DeviceID || c.Tenant != b.TenantID || c.Pin != fp || c.Workspace != work || !c.ReadOnly {
+		if err != nil || c.Device != b.DeviceID || c.Tenant != b.TenantID || c.Pin != fp || c.Workspace != work || c.ReadOnly || !saasagent.IsReadOnly(state, c.Tenant) {
 			t.Fatal("grant changed")
 		}
 		guard, stop := context.WithTimeout(ctx, 300*time.Millisecond)
@@ -258,11 +258,11 @@ func TestConnectorProcessRelaunch(t *testing.T) {
 	var status struct {
 		Result struct {
 			Workspace, Route string
-			ReadOnly         bool `json:"readonly_lock"`
+			Config           struct{ Access string }
 			Connector        saasagent.ConnectorStatus
 		}
 	}
-	if json.Unmarshal(manage("status"), &status) != nil || !status.Result.ReadOnly || status.Result.Workspace != work || status.Result.Route != "relay" || status.Result.Connector.State != "ready" {
+	if json.Unmarshal(manage("status"), &status) != nil || status.Result.Config.Access != "readonly" || status.Result.Workspace != work || status.Result.Route != "relay" || status.Result.Connector.State != "ready" {
 		t.Fatal("cloud status after CLI enable")
 	}
 	for _, action := range []string{"status", "diagnose", "disable"} {
@@ -291,6 +291,15 @@ func TestConnectorProcessRelaunch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("foreground agent did not stop")
 	}
+	// Upgrade a pre-cloud receipt with no local prompt or write permission.
+	oldGrant, err := readConsent(state, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldGrant.ReadOnly = true
+	if err := saasagent.WritePrivate(filepath.Join(state, "consent.json"), oldGrant); err != nil {
+		t.Fatal(err)
+	}
 	openConnectorConsent = func(context.Context, string, string, string) error {
 		t.Fatal("background service requested MCP access")
 		return errStopped
@@ -318,7 +327,7 @@ func TestConnectorProcessRelaunch(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &background) != nil || background.Connector.State != "disabled" || background.Connector.Running {
 		t.Fatal("background service changed the MCP preference")
 	}
-	if c, err := readConsent(state, origin); err != nil || !c.ReadOnly || c.Device != b.DeviceID || c.Workspace != work {
+	if c, err := readConsent(state, origin); err != nil || c.ReadOnly || !saasagent.IsReadOnly(state, c.Tenant) || c.Device != b.DeviceID || c.Workspace != work {
 		t.Fatal("background service changed the grant")
 	}
 	t.Log("background agent retained the identity, read-only workspace and disabled MCP state")

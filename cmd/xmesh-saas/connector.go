@@ -61,9 +61,9 @@ func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 func (t localTransport) CloseIdleConnections() { t.tr.CloseIdleConnections() }
 
-func (o options) checkGrant(c consent) error {
-	if o.readOnly && !c.ReadOnly {
-		return errors.New("请先通过 connect --readonly 确认只读权限")
+func (o options) checkGrant(state string, c consent) error {
+	if o.readOnly && !c.ReadOnly && !saasagent.IsReadOnly(state, c.Tenant) {
+		return errors.New("请先在控制台的「设备配置」中切换为只读")
 	}
 	if o.workspace != "" {
 		path, err := filepath.Abs(o.workspace)

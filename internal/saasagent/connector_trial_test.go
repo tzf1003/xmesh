@@ -102,7 +102,7 @@ func newTrialAgent(t *testing.T) *trialAgent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.opt = saasagent.Options{State: state, Workspace: work, Binding: b, Name: "desktop", Version: "test", ReadOnly: true, Route: hostwire.Route{Kind: "relay"}, Output: io.Discard}
+	a.opt = saasagent.Options{State: state, Workspace: work, Binding: b, Name: "desktop", Version: "test", Route: hostwire.Route{Kind: "relay"}, Output: io.Discard}
 	a.dir = filepath.Join(state, b.TenantID)
 	if err := os.MkdirAll(a.dir, 0700); err != nil {
 		t.Fatal(err)

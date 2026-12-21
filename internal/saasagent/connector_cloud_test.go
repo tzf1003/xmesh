@@ -77,7 +77,7 @@ func TestConnectorCloudConsent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opts = append(opts, saasagent.Options{State: state, Workspace: work, Binding: b, Name: name, Version: "test", ReadOnly: true, Route: hostwire.Route{Kind: "relay"}, Output: io.Discard})
+		opts = append(opts, saasagent.Options{State: state, Workspace: work, Binding: b, Name: name, Version: "test", Route: hostwire.Route{Kind: "relay"}, Output: io.Discard})
 	}
 	// Use the test CA for the public discovery, registration and token endpoints.
 	old := http.DefaultTransport

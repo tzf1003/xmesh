@@ -42,7 +42,7 @@ const errors = new Map(Object.entries({
   revision_conflict: '配置版本冲突。请刷新状态，核对最新配置后重新编辑。',
   invalid_config: '设备拒绝了配置，请检查工作区内的子目录是否存在、权限和保留天数是否有效。',
   apply_failed: '设备应用配置失败，请检查本机服务状态后刷新。',
-  readonly_device: '设备本地策略限制了此操作，请在设备上检查权限。',
+  readonly_device: '请在「日志与更新」中更新 Agent，再切换到开发模式。',
   audit_unavailable: '设备审计服务不可用，请检查本机审计目录和磁盘空间。',
   ci_unavailable: '设备上的 GitHub Actions 服务不可用，请检查运行器配置。',
   ci_failed: '运行器操作失败，请检查仓库名称、设备上的 GitHub 授权和运行器状态。',
@@ -254,9 +254,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     const trace = string(info.trace_id) && /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(info.trace_id);
     notice('connector-trace', trace ? `Trace ID · ${info.trace_id}` : '');
   }
-  $('access-command').textContent = `xmesh-saas approve --server ${location.origin} --unlock-readonly`;
   for (const [id, source, label] of [
-    ['copy-access', 'access-command', '本机授权命令'],
     ['copy-connector-config', 'connector-url', 'MCP 配置，请在已安装 xmesh-saas 的连接器设备上使用'],
     ['copy-connector-url', 'connector-url', '本地 MCP 地址'],
     ['copy-connector', 'connector-command', '启用命令'],
@@ -267,10 +265,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       try {
         const content = id === 'copy-connector-config' ? JSON.stringify({ mcpServers: { xmesh: { command: 'xmesh-saas', args: ['connector', 'stdio', '--server', location.origin] } } }, null, 2) : value;
         await navigator.clipboard.writeText(content);
-        if (session === current) {
-          if (id === 'copy-access') session.view.toast(`已复制${label}`);
-          else feedback(`已复制${label}`);
-        }
+        if (session === current) feedback(`已复制${label}`);
       } catch {
         if (session === current) feedback('', '复制失败，请选中文本手动复制。');
       }
@@ -324,14 +319,14 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('service-startup').disabled = blocked || dirty || !current.status.startup?.supported;
     $('service-relaunch').disabled = blocked || dirty || current.ciBusy || !!current.restart;
     const developer = $('config-form').querySelector('[value=developer]');
-    const locked = !!current.status.readonly_lock;
-    developer.disabled = blocked || locked;
-    $('access-help').hidden = !locked;
-    if (locked) developer.setAttribute('aria-describedby', 'access-help');
-    else {
-      developer.removeAttribute('aria-describedby');
-      $('access-help').open = false;
-    }
+    // Only older Agents report a local ceiling. Updating keeps their
+    // effective mode read-only until the owner explicitly applies a change.
+    const legacy = current.status.readonly_lock === true;
+    developer.disabled = blocked || legacy;
+    $('access-help').hidden = !legacy;
+    $('access-update').disabled = blocked;
+    if (legacy) developer.setAttribute('aria-describedby', 'access-help');
+    else developer.removeAttribute('aria-describedby');
     $('config-revert').disabled = blocked || (!dirty && !conflict);
     $('config-apply').disabled = blocked || staged || conflict || !dirty;
   }
@@ -414,8 +409,9 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('startup-status').textContent = startup?.supported
       ? `登录自启${startup.enabled ? '已开启' : '已关闭'} · ${startup.recovery ? '异常自动恢复' : '手动恢复'}`
       : startup ? '由外部启动项管理' : '状态未知';
-    $('device-lock').textContent = status.readonly_lock ? '只读锁 · 需要本机确认' :
-      status.terminal_allowed ? '本机已允许交互式终端' : status.terminal_allowed === false ? '本机终端权限未生效' : '以设备授权为准';
+    $('device-terminal').textContent = status.terminal_allowed ? '本机已授权' :
+      status.terminal_approved ? '已授权 · 切换到开发后可用' :
+      status.terminal_approved === false ? '本机未授权' : status.terminal_allowed === false ? '未启用' : '请更新 Agent';
     const staged = status.pending_config;
     $('device-rollback').textContent = staged ? '撤销待重启配置' : '回滚配置';
     notice('staged-changes', staged ? `待重启版本 ${staged.revision} · 当前生效版本 ${status.config.revision}\n${differences(status.config, staged).join('\n')}` : '');
@@ -560,7 +556,13 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       return feedback('', '设备返回的变更计划不完整，请刷新状态后重试。');
     }
     feedback();
-    const effect = stage ? '暂存后需单独重启进程才能生效。' : '应用时将重载内核。';
+    let effect = stage ? '暂存后需单独重启进程才能生效。' : '应用时将重载内核。';
+    if (session.status.config.access !== input.access) {
+      effect += '生效时将断开已有工具连接和终端会话。';
+      if (input.access === 'developer' && session.status.terminal_approved) {
+        effect += '本机已授权终端，平台允许时可使用。';
+      }
+    }
     confirmAction(`${stage ? '暂存' : '应用'}配置版本 ${result.revision}？`,
       [effect, ...differences(session.status.config, input)].join('\n'), stage ? '确认暂存' : '确认应用', 'config.apply', input);
   }
@@ -741,6 +743,10 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   });
   $('device-audit').addEventListener('click', () => current.view.open('audit', current.id));
   $('diagnostic-export').addEventListener('click', () => diagnostic(current.status));
+  $('access-update').addEventListener('click', () => {
+    selectTab($('tab-maintenance'));
+    $('update-check').focus();
+  });
   $('update-check').addEventListener('click', () => run('update.check'));
   $('update-apply').addEventListener('click', () => confirmAction('安装最新签名版本？',
     `${$('agent-name').textContent} · 当前 ${current.status.version}，检查到 ${current.release.latest}。设备将重新验签、安装最新发布版本并重启。`,
@@ -839,7 +845,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-started').textContent = '';
     $('agent-started').removeAttribute('datetime');
     $('agent-started').removeAttribute('title');
-    for (const id of ['profile-id', 'profile-revision', 'log-retention', 'active-tools', 'update-current', 'update-latest', 'update-note', 'update-signature', 'device-changes', 'device-platform', 'device-root', 'device-lock', 'staged-changes', 'service-note']) $(id).textContent = '';
+    for (const id of ['profile-id', 'profile-revision', 'log-retention', 'active-tools', 'update-current', 'update-latest', 'update-note', 'update-signature', 'device-changes', 'device-platform', 'device-root', 'device-terminal', 'staged-changes', 'service-note']) $(id).textContent = '';
     clearInterval(currentPoll);
     for (const details of $('config-form').querySelectorAll('details')) details.open = false;
     $('access-help').hidden = true;
@@ -865,7 +871,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       current.view = view;
       panel.hidden = true;
     },
-    open(id, name, shortID, online, section, device, view) {
+    open(id, name, shortID, online, section, device, view, focus) {
       if (current?.id === id) {
         const refresh = panel.hidden || $('agent-body').hidden;
         panel.hidden = false;
@@ -884,7 +890,13 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       showSection(section);
       panel.hidden = false;
       if (online) {
-        void run();
+        void run().then(() => {
+          if (focus !== 'access' || current?.view !== view || panel.hidden || $('agent-config').hidden || pending.has(id)) return;
+          const access = $('config-form').querySelector('[name=access]:checked:enabled');
+          if (!access || !access.getClientRects().length) return;
+          access.focus({ preventScroll: true });
+          access.closest('fieldset').scrollIntoView({ block: 'center' });
+        });
         currentPoll = setInterval(() => {
           if (!document.hidden && !panel.hidden && current.section === 'connector' && !confirmation.open && !$('connector-controls').hidden &&
               !current.busy && !pending.has(current.id)) void run();
