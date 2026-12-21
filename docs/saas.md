@@ -34,7 +34,7 @@
 
 确认后可以关闭网页。「下发任务」会保留每台设备的进度和结果。请先结束正在使用的工作台会话，让终端、文件操作和 CI 作业正常结束。平台先更新一台，核对运行版本后最多同时更新两台。安装会短暂重启 Agent，保留绑定、目录、只读或开发模式和终端授权。
 
-失败会暂停同批排队设备。在「下发任务」查看原因，修复后点「重试」，成功后继续本批次。也可以取消仍在排队的设备。连接中断时平台会回读实际版本，未能确认时请先查看设备状态。
+失败会暂停同批排队设备。在「下发任务」查看原因，修复后点「重试」，成功后继续本批次。也可以取消仍在排队的设备。连接中断时平台会回读实际版本，未能确认时请先查看设备状态。若管理通道先恢复，设备总览会显示「工作台连接中」，此时可以打开「管理」。工具连接恢复后，调用测试、文件管理和终端入口自动启用。
 
 从 `v0.1.0-saas.19` 发起的后续更新可显示实际下载百分比。新版启动后 90 秒内未能稳定连接，设备会用已校验的本地备份恢复上一个版本。旧版管理通道 v2 设备先通过原发行源验证版本，本次升级显示阶段进度并使用原安装器的文件校验和失败恢复能力。
 
@@ -52,7 +52,7 @@ rtk xmesh-saas approve --server https://xs2api.com --terminal on
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.19) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.20) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com

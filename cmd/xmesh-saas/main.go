@@ -32,7 +32,7 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.19"
+var version = "v0.1.0-saas.20"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas install --offline 已验签的发行目录 [--server https://xs2api.com] [--source 原状态目录] [--background] [--readonly] [--route private-direct|relay]

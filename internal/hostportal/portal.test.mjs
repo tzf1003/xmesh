@@ -2121,3 +2121,57 @@ test('Agent updates single and selected jobs persist and display verified rollba
   await expect(page.locator('#update-confirm')).toBeHidden();
   assert.deepEqual(commands[2].devices, [build.device_id]);
 });
+
+test('Agent updates keep management usable while the tool connection catches up', async t => {
+  const { page, commands, data } = await updatePage(t);
+  const row = page.locator('#devices > li').first();
+  await row.locator('.update-action').click();
+  await page.click('#update-submit');
+  await expect(page.locator('#update-confirm')).toBeHidden();
+  data.devices[0].online = false;
+  data.devices[0].report.version = data.agent_release;
+  Object.assign(data.agent_updates[0], { state: 'succeeded', phase: 'completed' });
+  await expect(row.locator('.update-phase')).toHaveText('更新成功');
+  await expect(row.locator('.status')).toHaveText('工作台连接中');
+  await expect(row.locator('.manage')).toBeEnabled();
+  await expect(row.locator('[data-work="files"]')).toBeDisabled();
+  await page.locator('#devices > li').nth(1).locator('.update-select').check();
+  data.devices[0].online = true;
+  await expect(row.locator('.status')).toHaveText('在线', { timeout: 8000 });
+  await expect(row.locator('[data-work="files"]')).toBeEnabled();
+  await expect(page.locator('#updates-batch')).toHaveText('更新所选（1）');
+  assert.equal(commands.length, 1);
+});
+
+test('Agent updates refresh a late heartbeat without losing a pending update confirmation', async t => {
+  const { page, data, commands } = await updatePage(t);
+  const first = page.locator('#devices > li').first();
+  const second = page.locator('#devices > li').nth(1);
+  const report = data.devices[0].report;
+  data.devices[0].last_agent_version = report.version;
+  delete data.devices[0].report;
+  await page.reload();
+  await expect(first.locator('.update-action')).toBeHidden();
+  await expect(page.locator('#update-summary')).toContainText('1 台等待上报');
+  await second.locator('.update-action').click();
+  data.devices[0].report = report;
+  await page.waitForTimeout(2100);
+  await expect(page.locator('#update-confirm')).toBeVisible();
+  await page.click('#update-cancel');
+  await expect(first.locator('.update-action')).toHaveText('立即更新', { timeout: 8000 });
+  assert.equal(commands.length, 0);
+});
+
+test('an authenticated Agent can open device settings before its workspace connects', async t => {
+  const { page, routes, status, requests } = await managed(t);
+  routes.overview.json.devices = [{ ...build, online: false, report: {
+    reported_at: build.last_seen, version: status.version, protocol: 'xmesh-agent-v2',
+  } }];
+  await page.click('#refresh');
+  const row = page.locator('#devices > li');
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('[data-work="tools"]')).toBeDisabled();
+  await row.locator('.manage').click();
+  await expect(page.locator('#agent-version')).toHaveText(status.version);
+  assert.deepEqual(requests, [statusInput('status')]);
+});

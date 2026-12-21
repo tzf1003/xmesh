@@ -2,6 +2,9 @@ import { editor, validConfig, differences } from './config.js';
 import { setupWorkspace, workModes } from './workspace.js';
 import { updateLabel, updateFailure } from './updates.js';
 
+// The authenticated management channel can reconnect before the tool link.
+export const canManage = device => !!(device?.online || device?.report?.reported_at);
+
 export const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 const $ = id => document.getElementById(id);
 const kinds = new Map([['template', '配置模板'], ['pi', 'Pi 模型'], ['ci', 'CI 运行器'], ['update', 'Agent 更新']]);
@@ -161,7 +164,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     let id = '';
     try { id = decodeURIComponent(raw || ''); } catch { /* Invalid fragment. */ }
     const device = id && devices.find(d => d.device_id === id);
-    const scoped = device?.online && (kind === 'device' || services.has(kind));
+    const scoped = kind === 'device' ? canManage(device) : device?.online && services.has(kind);
     const detail = kind === 'device' || (kind === 'connector' && id) || (scoped && agent.needsPanel(id, kind));
     const selected = kind === 'device' ? 'overview' : kind;
     if (kind && !links.some(link => link.dataset.kind === selected)) return open('overview');
@@ -195,11 +198,11 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     if (overview && workModes.has(previous)) onReturn?.(signal);
     if (overview || work) return;
     if (detail) {
-      if (!device || (!device.online && !agent.hasPending(id))) {
+      if (!device || (!canManage(device) && !agent.hasPending(id))) {
         toast('请在设备上线后打开详情。', 'error');
         return open('overview');
       }
-      agent.open(id, device.name || id, short(id), device.online, kind, device, api, focus);
+      agent.open(id, device.name || id, short(id), canManage(device), kind, device, api, focus);
       return;
     }
     if (scoped) agent.suspend(id, api);

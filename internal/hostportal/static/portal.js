@@ -1,7 +1,7 @@
 import { reportLine } from './device.js';
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
-import { setupControl, requestID } from './control.js';
+import { canManage, setupControl, requestID } from './control.js';
 import { setupUpdates } from './updates.js';
 import { setupAgent } from './agent.js';
 
@@ -310,15 +310,15 @@ function deviceRow(device) {
   const id = device.device_id;
   code.title = id;
   code.textContent = id.length > 26 ? `${id.slice(0, 13)}…${id.slice(-8)}` : id;
-  row.querySelector('.status').textContent = device.online ? '在线' : '离线';
+  row.querySelector('.status').textContent = device.online ? '在线' : canManage(device) ? '工作台离线' : '离线';
   const times = row.querySelectorAll('time');
   renderTime(times[0], device.last_seen);
   renderTime(times[1], device.bound_at);
   row.querySelector('.device-report').replaceWith(reportLine(device, renderTime));
   const manage = row.querySelector('.manage');
   function updateControl() {
-    const lookup = !device.online && agent.hasPending(id);
-    manage.disabled = !device.online && !lookup;
+    const lookup = !canManage(device) && agent.hasPending(id);
+    manage.disabled = !canManage(device) && !lookup;
     manage.querySelector('span').textContent = lookup ? '查询结果' : '管理';
     manage.setAttribute('aria-label', lookup ? `查询 ${name} 的操作结果` : `管理 ${name}`);
     manage.title = manage.disabled ? '设备上线后可管理' : '';
@@ -333,7 +333,7 @@ function deviceRow(device) {
   }
   manage.addEventListener('click', () => {
     if (busy || manage.disabled) return;
-    if (!device.online) $('agent').addEventListener('close', updateControl, { once: true });
+    if (!canManage(device)) $('agent').addEventListener('close', updateControl, { once: true });
     control.open('device', id);
   });
   const button = row.querySelector('.revoke');

@@ -36,7 +36,8 @@ function newer(a, b) {
 
 export function setupUpdates({ api, notice, toast, message, requestID, tasks, check, busy, signOut }) {
   const dialog = $('update-confirm'), submit = $('update-submit'), offline = $('include-offline');
-  const selected = new Set(), rows = new Map();
+  const selected = new Set(), rows = new Map(), reconnecting = new Map();
+  let connectionTimer;
   let jobs = new Map(), version, plan, timer, generation = 0, sending = false, detailSession;
   const online = d => !!d.report?.reported_at;
   const installed = d => valid(d.report?.version) ? d.report.version : valid(d.last_agent_version) ? d.last_agent_version : '';
@@ -44,12 +45,14 @@ export function setupUpdates({ api, notice, toast, message, requestID, tasks, ch
     const job = jobs.get(d.device_id);
     return job?.state === 'failed' && job.name === version && job.can_retry !== false && installed(d) !== version;
   };
-  const eligible = d => !active(jobs.get(d.device_id)) && !retryable(d) && (newer(version, installed(d)) || (!installed(d) && !online(d) && !d.online));
+  const eligible = d => (!d.online || online(d)) && !active(jobs.get(d.device_id)) && !retryable(d) && (newer(version, installed(d)) || (!installed(d) && !online(d) && !d.online));
   const entries = () => Array.from(rows.values(), e => e.device);
   const candidates = () => entries().filter(eligible);
 
-  function reset() {
+  function reset(rendering = false) {
     generation++;
+    clearTimeout(connectionTimer);
+    if (!rendering) reconnecting.clear();
     clearTimeout(timer);
     plan = detailSession = version = null;
     sending = false;
@@ -95,7 +98,7 @@ export function setupUpdates({ api, notice, toast, message, requestID, tasks, ch
     box.classList.toggle('picked', pick.checked);
     box.dataset.state = failed ? 'failed' : running ? job.state : can ? 'ready' : 'current';
     box.querySelector('.update-installed').textContent = current ? (online(d) ? 'Agent ' : '上次上报 ') + current : '尚未上报版本';
-    line.textContent = running || failed ? updateLabel(job) : !online(d) ? can ? '上线后检查' : '离线'
+    line.textContent = running || failed ? updateLabel(job) : !online(d) ? d.online ? '等待上报' : can ? '上线后检查' : '离线'
       : current === version ? (job?.phase === 'completed' && job.name === current ? '更新成功' : '已是最新')
         : can ? '可更新' : '高于发布版本';
     const feedback = failed ? updateFailure(job.error) || '查看任务记录了解详情。'
@@ -138,12 +141,40 @@ export function setupUpdates({ api, notice, toast, message, requestID, tasks, ch
   function render(data, displayed) {
     if (!valid(data.agent_release) || !data.devices.length) return reset();
     const picks = [...selected];
-    reset();
+    reset(true);
     version = data.agent_release;
     data.devices.forEach((device, i) => attach(device, displayed[i].row));
     for (const id of picks) if (rows.has(id)) selected.add(id);
     $('updates').hidden = false;
     setJobs(data.agent_updates || []);
+    followConnections();
+  }
+
+  // A successful install confirms the management channel. The tool link can
+  // still be reconnecting, and its status only arrives in the overview.
+  function followConnections() {
+    const now = performance.now();
+    let pending = false;
+    for (const id of reconnecting.keys()) if (!rows.has(id)) reconnecting.delete(id);
+    for (const [id, { device, box }] of rows) {
+      const waiting = online(device) !== device.online && (online(device) || installed(device) || jobs.has(id));
+      if (!waiting) { reconnecting.delete(id); continue; }
+      if (!reconnecting.has(id)) reconnecting.set(id, now + 45000);
+      if (reconnecting.get(id) <= now) continue;
+      pending = true;
+      if (!device.online) box.closest('li').querySelector('.status').textContent = '工作台连接中';
+    }
+    if (!pending) return;
+    const run = generation;
+    function refreshConnection() {
+      if (run !== generation) return;
+      if (document.hidden || $('overview-page').hidden || sending || busy() || document.querySelector('dialog[open]')) {
+        connectionTimer = setTimeout(refreshConnection, 2000);
+        return;
+      }
+      check();
+    }
+    connectionTimer = setTimeout(refreshConnection, 1500);
   }
 
   function setJobs(items) {
