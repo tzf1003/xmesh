@@ -949,7 +949,20 @@ test('only an installed Agent offers login startup, and read-only is explicit an
   await page.selectOption('#client-target', 'saas');
   await page.check('#migrate');
   await page.check('#launch-background');
+  await expect(page.locator('#launch-terminal')).not.toBeChecked();
+  await page.check('#launch-terminal');
+  await expect(page.locator('#launch-command')).toContainText('--terminal on --background');
+  await expect(page.locator('#launch-hint')).toContainText('工作区外');
+  await page.check('#switch-node');
+  await expect(page.locator('#launch-terminal-option')).toBeHidden();
+  await expect(page.locator('#launch-terminal')).not.toBeChecked();
+  await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas switch --server '${origin}' --route private-direct`);
+  await page.check('#migrate');
+  await expect(page.locator('#launch-terminal')).not.toBeChecked();
+  await page.check('#launch-terminal');
   await page.check('#launch-readonly');
+  await expect(page.locator('#launch-terminal')).toBeDisabled();
+  await expect(page.locator('#launch-terminal')).not.toBeChecked();
   await page.click('#copy-command');
   assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct --migrate --readonly --background`);
   await expect(page.locator('#launch-hint')).toContainText('MCP 连接器单独授权');
@@ -957,6 +970,7 @@ test('only an installed Agent offers login startup, and read-only is explicit an
   await capture(page, 'login-service-mobile');
   await page.selectOption('#client-target', 'saas-linux-arm64');
   await expect(page.locator('#launch-background-option')).toBeHidden();
+  await expect(page.locator('#launch-terminal-option')).toBeHidden();
   await expect(page.locator('#launch-command')).toContainText('--migrate --readonly');
   await expect(page.locator('#launch-command')).not.toContainText('--background');
   await page.selectOption('#client-target', 'connector');
@@ -1623,4 +1637,44 @@ test('managed startup toggles next login and refreshes the read-only certificate
   await page.click('#service-startup');
   await page.click('#agent-continue');
   await expect(page.locator('#service-startup')).toHaveText('关闭登录自启');
+});
+
+test('device filters combine searchable metadata with online state and compact navigation', async t => {
+  const devices = [{ ...studio, metadata: { group: '设计', tags: ['Mobile'] } }, build, laptop];
+  const { page } = await fixture(t, { overview: { json: { ...overview, devices } } });
+  await page.goto(origin);
+  const rows = page.locator('#devices li:visible');
+  await expect(rows).toHaveCount(devices.length);
+  await page.fill('#device-search', 'mobile');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('h3')).toHaveText(studio.name);
+  await page.selectOption('#device-status', 'offline');
+  await expect(page.locator('#device-unmatched')).toBeVisible();
+  await page.fill('#device-search', '');
+  await expect(rows.locator('h3')).toHaveText(laptop.name);
+  await expect(rows.locator('[data-work=tools]')).toBeDisabled();
+  await page.selectOption('#device-status', 'online');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('[data-work=files]')).toBeEnabled();
+  await checkWidths(page);
+  await page.click('#nav-more');
+  await expect(page.getByRole('link', { name: '操作审计' })).toBeVisible();
+  await page.click('#nav-services [data-kind=connector]');
+  await expect(page.locator('#nav-more')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#control-page')).toBeVisible();
+  await page.click('#console-nav [data-kind=overview]');
+  await expect(rows).toHaveCount(2);
+});
+
+test('new accounts can go directly from any workspace section to local setup', async t => {
+  const { page } = await fixture(t, { overview: { json: { ...overview, devices: [] } } });
+  await page.goto(origin + '/#files');
+  for (const section of ['files', 'tools', 'terminal']) {
+    await page.click('#console-nav [data-kind="' + section + '"]');
+    await expect(page.locator('#workspace-page h3')).toHaveText('先连接一台设备');
+    await checkWidths(page);
+  }
+  await page.locator('#workspace-page').getByRole('button', { name: '命令启动' }).click();
+  await expect(page.locator('#connect')).toBeVisible();
+  await expect(page.locator('#launch-command')).toContainText('xmesh-saas connect');
 });

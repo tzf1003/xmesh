@@ -56,7 +56,7 @@ async function setup(t, route, overrides = {}) {
     if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'" },
       body: shell });
     if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot });
-    if (/^\/portal\/(?:studio|portal|control|config|agent|mark|mesh|icons)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
+    if (/^\/portal\/(?:studio|portal|control|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
       body: await readFile(new URL(`./static/${pathname.slice(8)}`, import.meta.url)),
       contentType: pathname.endsWith('svg') ? 'image/svg+xml' : pathname.endsWith('js') ? 'text/javascript' : 'text/css' });
     if (!['/v1/control', '/v1/agent', '/v1/pi/chat'].includes(pathname) || req.method() !== 'POST') {
@@ -506,7 +506,9 @@ test('CI audit and source history resolve takeover identity without replacing th
   await page.locator('.record-filters input').fill('external-42');
   await expect(rows).toHaveCount(1);
   await mobile();
+  await click('更多功能');
   await page.locator('[data-kind="ci"]').click();
+  await expect(page.locator('#nav-services')).toBeHidden();
   await click('关联任务');
   await expect(page.locator('.st-root')).toContainText('mac-builder');
   await expect(page.locator('.st-root')).toContainText('已完成');

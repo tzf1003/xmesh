@@ -4,6 +4,8 @@
 
 ## SaaS Agent 与反向代理
 
+[设备工作台](saas.md#在控制台操作设备)使用 `GET /v1/workspace` 的 WebSocket Upgrade，子协议为 `xmesh-workspace-v1`。反代应传递原始 Host、Origin、Cookie、Upgrade 和子协议，支持二进制文件的 Base64 文本分块与长连接，关闭此路径的缓存与请求体记录。设备侧 HTTPS 长轮询只替代设备链路，浏览器工作台仍需 WSS。
+
 [SaaS 客户端](saas.md)使用独立签名通道。按[发行手册](../scripts/saas/README.md)导出已验签的六平台客户端，给服务添加 `--saas-client-dir /saas` 只读挂载。`--client-dir` 可同时为经典客户端提供下载。确保反向代理保留 Host、WebSocket Upgrade 和子协议，对 `/v1/device-poll` 的普通 HTTPS POST 禁用缓存与响应缓冲，读超时应覆盖长轮询。启用 `--device-websocket` 同时提供两条设备通道。浏览器端可在 Cloudflare 边缘使用 HTTP/3，回源使用经过证书验证的 HTTPS。
 
 默认平台的自动模式会后台尝试 `stun.xs2api.com:3478`。公网 STUN 需要独立的 DNS 直连记录和 UDP 服务，建议部署在独立主机。自建平台通过 `--stun 主机:端口` 显式指定。见 [STUN 运维](../internal/saasstun/README.md)和[私有连接契约](contracts/saas-private.md)。STUN 不可达时仍能使用局域网候选和中继。
@@ -70,6 +72,8 @@ rtk ./xmesh-server --listen :443 --issuer https://mesh.example.com \
 - 本版使用单进程、单主机、本地事务文件。请将整个状态目录置于支持文件锁与原子重命名的本地卷。定期停机备份整个目录和 TLS 密钥，恢复时同时保留服务域名、密钥和最新撤销状态。严禁多实例共写或回滚到已撤销授权仍有效的旧快照。
 
 ## 授权和数据范围
+
+账号工作台也受 `--scopes` 限制，默认可测试系统和只读文件工具。按需加入 `fs:write:<设备别名>` 或 `pty:<设备别名>`，前者开放工作区写入，后者允许使用本机单独批准的终端。调整上限也影响 OAuth 客户端可申请的权限，请按部署范围选择。SaaS Agent 向控制台单独授权终端，经典节点需检查各自的入口策略。终端具有设备系统用户权限。
 
 `--scopes` 指定 OAuth 动态注册上限，默认为 `devices:read sys:* fs:read:*`。客户端和用户可缩减授权。设备端独立执行 `agent.authz`、`agent.cwd_policy` 及 `agent.policy`。`tag:*` 同样匹配 `tag:ingress`，请审核所有匹配的规则。平台有能力查看转发中的参数和结果，务必只信任自己认可的运营方。设备侧可从以下只读授权起步，合并到节点已有配置并移除冲突的宽泛授权。
 

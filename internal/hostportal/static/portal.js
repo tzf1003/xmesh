@@ -134,13 +134,16 @@ function setSignup(enabled) {
 function resetOverview({ keepData = false } = {}) {
   clearTimeout(pairingPoll);
   control.reset();
-  for (const button of $('devices').querySelectorAll('.manage')) button.disabled = true;
+  for (const button of $('devices').querySelectorAll('.manage, [data-work]')) button.disabled = true;
   $('binding').close();
   $('connect').close();
   clearBinding();
   for (const id of ['add', 'first-device', 'renew', 'launch', 'connector-open', 'approve-code', 'checkout', 'portal']) $(id).disabled = true;
   if (keepData) return;
   selectedID = null;
+  $('device-search').value = $('device-status').value = '';
+  displayedDevices = [];
+  document.title = 'xmesh · 云控制台';
   knownDevices.clear();
   $('revoke').close();
   $('oauth').close();
@@ -240,6 +243,7 @@ $('credentials').addEventListener('submit', event => {
   });
 });
 $('logout').addEventListener('click', event => perform(event.currentTarget, 'console-error', async () => {
+  if (!control.canLeave()) return;
   await api('logout', {});
   signOut();
 }));
@@ -258,12 +262,37 @@ function renderTime(element, raw) {
 const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut,
   saveTemplate: config => control.fromDevice(config), tenant: () => account?.tenant_id,
   metadataSaved(device) {
-    const row = [...$('devices').children].find(row => row.querySelector('code').title === device.device_id);
-    row?.replaceWith(deviceRow(device));
+    const index = displayedDevices.findIndex(entry => entry.row.querySelector('code').title === device.device_id);
+    if (index < 0) return;
+    const updated = displayEntry(device);
+    displayedDevices[index].row.replaceWith(updated.row);
+    displayedDevices[index] = updated;
+    filterDevices();
   },
   openStudio: (kind, id) => control.open(kind, id),
 });
-const control = setupControl({ api, agent, message, toast, signOut, renderTime, reportLine });
+const control = setupControl({ api, agent, message, toast, signOut, renderTime, reportLine,
+  onReturn: signal => perform($('refresh'), 'console-error', () => refresh(signal)) });
+
+let displayedDevices = [];
+function displayEntry(device) {
+  return {
+    row: deviceRow(device), online: device.online,
+    text: [device.name, device.device_id, device.metadata?.alias, device.metadata?.group, device.metadata?.tags].join(' ').toLocaleLowerCase(),
+  };
+}
+function filterDevices() {
+  const term = $('device-search').value.trim().toLocaleLowerCase();
+  const state = $('device-status').value;
+  let shown = 0;
+  for (const { row, text, online } of displayedDevices) {
+    row.hidden = !text.includes(term) || !!state && (state === 'online') !== online;
+    if (!row.hidden) shown++;
+  }
+  $('device-unmatched').hidden = shown > 0 || !displayedDevices.length;
+}
+$('device-search').addEventListener('input', filterDevices);
+$('device-status').addEventListener('change', filterDevices);
 
 function deviceRow(device) {
   const row = $('device-row').content.firstElementChild.cloneNode(true);
@@ -288,6 +317,13 @@ function deviceRow(device) {
     manage.title = manage.disabled ? '设备上线后可管理' : '';
   }
   updateControl();
+  for (const entry of row.querySelectorAll('[data-work]')) {
+    entry.disabled = !device.online;
+    entry.title = device.online ? `${name} · ${entry.textContent}` : '设备上线后可使用';
+    entry.addEventListener('click', () => {
+      if (!busy && device.online) control.open(entry.dataset.work, id);
+    });
+  }
   manage.addEventListener('click', () => {
     if (busy || manage.disabled) return;
     if (!device.online) $('agent').addEventListener('close', updateControl, { once: true });
@@ -354,9 +390,12 @@ function render(data) {
   const unlimited = usage.plan === 'unlimited';
   for (const device of devices) if (device.metadata?.name) device.name = device.metadata.name;
   knownDevices = new Set(devices.map(d => d.device_id));
-  const rows = devices.map(deviceRow);
+  displayedDevices = devices.map(displayEntry);
   const online = devices.filter(d => d.online).length;
-  $('devices').replaceChildren(...rows);
+  $('devices').replaceChildren(...displayedDevices.map(entry => entry.row));
+  $('device-filter').hidden = devices.length < 2;
+  if ($('device-filter').hidden) $('device-search').value = $('device-status').value = '';
+  filterDevices();
   $('empty').hidden = devices.length > 0;
   $('device-stats').textContent = `${online} 台在线 · 共 ${devices.length} 台`;
   $('plan').textContent = usage.plan;
@@ -388,16 +427,18 @@ function render(data) {
   return devices;
 }
 
-async function refresh() {
+async function refresh(signal) {
   $('refresh').disabled = true;
   $('refresh').setAttribute('aria-busy', 'true');
   notice('console-error');
   if ($('overview').hidden) notice('updated', '正在读取设备状态…');
   let data;
   try {
-    data = await api('overview');
+    data = await api('overview', undefined, { signal });
+    if (signal?.aborted) return;
     return render(data);
   } catch (error) {
+    if (signal?.aborted) return;
     if (error.status === 401) return signOut('登录已过期，请重新登录。');
     // A failed fetch can leave the previous figures visible, never its permissions.
     resetOverview({ keepData: !data });

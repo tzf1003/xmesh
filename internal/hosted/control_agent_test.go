@@ -23,6 +23,10 @@ import (
 // Use the real Agent command cache, local settings and Pi catalog. All network
 // endpoints, state and credentials belong to this test.
 func newControlAgent(t *testing.T) (*resultFixture, saasagent.Options) {
+	return startControlAgent(t, nil, nil)
+}
+
+func startControlAgent(t *testing.T, scopes []string, configure func(*saasagent.Options), expectedExit ...error) (*resultFixture, saasagent.Options) {
 	t.Helper()
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
@@ -33,7 +37,7 @@ func newControlAgent(t *testing.T) (*resultFixture, saasagent.Options) {
 	cert := registryKey(t).TLSCertificate()
 	srv := httptest.NewUnstartedServer(nil)
 	t.Cleanup(srv.Close)
-	p, err := Open(t.Context(), Options{Dir: t.TempDir(), Issuer: "https://" + srv.Listener.Addr().String(), Fingerprint: hostwire.Fingerprint(cert.Leaf)})
+	p, err := Open(t.Context(), Options{Dir: t.TempDir(), Issuer: "https://" + srv.Listener.Addr().String(), Fingerprint: hostwire.Fingerprint(cert.Leaf), Scopes: scopes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +64,9 @@ func newControlAgent(t *testing.T) (*resultFixture, saasagent.Options) {
 		return path
 	}
 	opt := saasagent.Options{State: dir(), Workspace: dir(), Name: "laptop", Version: "test", ReadOnly: true, Route: hostwire.Route{Kind: "relay"}, Output: io.Discard}
+	if configure != nil {
+		configure(&opt)
+	}
 	opt.Binding, err = hostclient.Bind(t.Context(), opt.State, link, opt.Name)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +76,7 @@ func newControlAgent(t *testing.T) (*resultFixture, saasagent.Options) {
 	t.Cleanup(func() {
 		select {
 		case err := <-done:
-			if err != nil && err != t.Context().Err() {
+			if err != nil && err != t.Context().Err() && !slices.Contains(expectedExit, err) {
 				t.Errorf("Agent exited: %v", err)
 			}
 		case <-time.After(5 * time.Second):

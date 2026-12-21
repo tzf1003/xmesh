@@ -41,7 +41,12 @@ func TestStatusRequiresRunningInstance(t *testing.T) {
 }
 
 func TestApproveRequiresExplicitLocalChange(t *testing.T) {
-	for _, args := range [][]string{{"approve"}, {"approve", "--workspace", "relative"}, {"approve", "--readonly"}, {"connector", "approve"}} {
+	for _, args := range [][]string{
+		{"approve"}, {"approve", "--workspace", "relative"}, {"approve", "--readonly"}, {"connector", "approve"},
+		{"approve", "--terminal", "yes"}, {"connect", "--terminal", "on", "--readonly"},
+		{"connect", "--terminal", "auto"}, {"connector", "enable", "--terminal", "on"},
+		{"switch", "--terminal", "on"}, {"rollback", "--terminal", "on"},
+	} {
 		var output bytes.Buffer
 		if err := run(t.Context(), args, bytes.NewBufferString("yes\n"), &output); err == nil || output.Len() != 0 {
 			t.Fatalf("invalid options accepted: %q", args)

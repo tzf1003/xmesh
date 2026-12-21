@@ -14,26 +14,29 @@ import (
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
-// Keep the existing CLI consent.json schema. Local authorization is never part
-// of a cloud snapshot, rollback record or startup command line.
-type localConsent struct {
+// LocalConsent records the grant tied to a verified device binding. It stays
+// on the device, separate from cloud snapshots and startup arguments.
+type LocalConsent struct {
 	Server    string `json:"server"`
 	Tenant    string `json:"tenant"`
 	Device    string `json:"device"`
 	Pin       string `json:"pin"`
 	Workspace string `json:"workspace"`
 	ReadOnly  bool   `json:"readonly"`
+	Terminal  bool   `json:"terminal,omitempty"`
 }
+
+const TerminalNotice = "控制台交互式终端将以当前系统用户身份运行 Shell，可访问该用户在工作区外的文件和程序。"
 
 // ApproveLocalSettings is a CLI-only operation. The caller holds the same
 // state lock as connect, resumes the binding and supplies the previous grant.
 // The confirmation applies to this exact change and is never saved for reuse.
-func ApproveLocalSettings(opt Options, workspace string, unlock bool, confirm func(string) bool) error {
+func ApproveLocalSettings(opt Options, workspace string, unlock bool, terminal string, confirm func(string) bool) error {
 	b := opt.Binding
 	if confirm == nil || !hostwire.ValidTenant(b.TenantID) || !hostwire.ValidOrigin(b.Server) || b.DeviceID == "" || b.FP == "" || !filepath.IsAbs(opt.State) || !filepath.IsAbs(opt.Workspace) {
 		return errors.New("请先核对本机绑定与授权")
 	}
-	old := localConsent{Server: b.Server, Tenant: b.TenantID, Device: b.DeviceID, Pin: b.FP, Workspace: opt.Workspace, ReadOnly: opt.ReadOnly}
+	old := LocalConsent{Server: b.Server, Tenant: b.TenantID, Device: b.DeviceID, Pin: b.FP, Workspace: opt.Workspace, ReadOnly: opt.ReadOnly, Terminal: opt.Terminal}
 	next := old
 	if workspace != "" {
 		next.Workspace = workspace
@@ -41,17 +44,29 @@ func ApproveLocalSettings(opt Options, workspace string, unlock bool, confirm fu
 	if unlock {
 		next.ReadOnly = false
 	}
+	switch terminal {
+	case "on":
+		if next.ReadOnly {
+			return errors.New("本机已锁定只读，请先核对工作区授权")
+		}
+		next.Terminal = true
+	case "off":
+		next.Terminal = false
+	case "":
+	default:
+		return errors.New("终端选项应为 on 或 off")
+	}
 	if next == old {
 		return errors.New("本机授权没有变化")
 	}
-	opt.Workspace, opt.ReadOnly = next.Workspace, next.ReadOnly
+	opt.Workspace, opt.ReadOnly, opt.Terminal = next.Workspace, next.ReadOnly, next.Terminal
 	if opt.Name == "" {
 		opt.Name = "xmesh-saas"
 	}
 	s := &Service{opt: opt, root: filepath.Join(opt.State, b.TenantID)}
 	receipt := filepath.Join(opt.State, "consent.json")
 	check := func() (saaswire.Config, os.FileInfo, error) {
-		var actual localConsent
+		var actual LocalConsent
 		var c saaswire.Config
 		if privdir.Verify(opt.State) != nil || readConfig(receipt, &actual) != nil || actual != old {
 			return c, nil, errors.New("本机授权已变化，请重新确认")
@@ -82,6 +97,11 @@ func ApproveLocalSettings(opt Options, workspace string, unlock bool, confirm fu
 	mode := "保留本机只读锁"
 	if !next.ReadOnly {
 		mode = "允许平台在此工作区内授予读写权限"
+	}
+	if next.Terminal {
+		mode += "。" + strings.TrimSuffix(TerminalNotice, "。")
+	} else if old.Terminal {
+		mode += "，关闭控制台交互式终端"
 	}
 	prompt := fmt.Sprintf("平台 %s，租户 %s，设备 %q，证书指纹 %q\n工作区 %q → %q，%s。确认更改本机授权并在下次启动时生效？", b.Server, b.TenantID, b.DeviceID, b.FP, old.Workspace, next.Workspace, mode)
 	if !confirm(prompt) {

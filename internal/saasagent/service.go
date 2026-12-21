@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type Options struct {
 
 	State, Workspace, Name, Version string
 	ReadOnly                        bool
+	Terminal                        bool // local consent only, independent of remotely managed settings
 	Binding                         hostwire.Binding
 	Route                           hostwire.Route
 	Output                          io.Writer
@@ -174,6 +176,11 @@ func (s *Service) accept(ctx context.Context, p identity.Principal, tr mcp.Trans
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if p.OAuthClient == saaswire.WorkspaceClient {
+		// Only this authenticated platform transport can add the console grant.
+		// Private connectors and third-party MCP clients keep the ingress grant.
+		p.Tags = []string{"tag:ingress", "tag:console"}
+	}
 	_, err := s.current.ConnectDevice(ctx, p, tr)
 	return err
 }
@@ -203,11 +210,22 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 		return nil, errors.New("invalid directory")
 	}
 	hourly, concurrent, duration := (config.Quota{CallsPerHour: c.CallsPerHour, MaxConcurrent: c.MaxConcurrent, MaxCallDuration: c.MaxCallDuration}).Limits()
+	grants := map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}}
+	if s.opt.Terminal && !s.opt.ReadOnly && c.Access == "developer" {
+		grants["tag:console"] = config.Grant{Tools: []string{
+			"pty.open", "pty.read", "pty.write", "pty.resize", "pty.signal", "pty.close",
+		}, Backends: []string{}}
+	}
 	settings := map[string]any{
 		"default_cwd": resolved, "cwd_policy": cwd.Policy{Allow: []string{real}, Deny: []string{state}},
-		"authz": map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}},
+		"authz": grants,
 		"quota": config.Quota{CallsPerHour: hourly, MaxConcurrent: concurrent, MaxCallDuration: duration.String()},
 		"exec":  map[string]string{"default_timeout": min(duration, 2*time.Minute).String()},
+	}
+	if _, ok := grants["tag:console"]; ok {
+		// A console PTY cannot be transferred or reattached. After its MCP
+		// session ends, reap it on the next sweep even if close lost its reply.
+		settings["pty"] = map[string]string{"orphan_grace": "1s"}
 	}
 	if len(c.DisabledTools) != 0 {
 		settings["disabled_tools"] = c.DisabledTools
@@ -252,6 +270,11 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 		return "apply_failed"
 	}
 	next.SetAudit(s.log)
+	// Login services can start without a locale. Keep Unicode keyboard input
+	// intact in those shells without changing the Agent's own environment.
+	if s.opt.Terminal && runtime.GOOS != "windows" && os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" && os.Getenv("LANG") == "" {
+		next.PTY.SetFallbackCType("C.UTF-8")
+	}
 	next.SetNetwork("server_relay", identity.Principal{Node: s.opt.Binding.Peer.DeviceID, Tags: []string{"tag:ingress"}})
 	if persist {
 		if err := s.publishSettings(s.settings, c); err != nil {

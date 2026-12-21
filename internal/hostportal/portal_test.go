@@ -16,6 +16,9 @@ func TestPortal(t *testing.T) {
 		"/portal/portal.js": "text/javascript", "/portal/bind.js": "text/javascript", "/portal/launch.js": "text/javascript",
 		"/portal/control.js": "text/javascript", "/portal/device.js": "text/javascript", "/portal/config.js": "text/javascript", "/portal/control.css": "text/css",
 		"/portal/studio.js": "text/javascript", "/portal/studio.css": "text/css",
+		"/portal/workspace.js": "text/javascript", "/portal/kit.js": "text/javascript", "/portal/workspace.css": "text/css",
+		"/portal/tools.js": "text/javascript", "/portal/files.js": "text/javascript", "/portal/terminal.js": "text/javascript",
+		"/portal/xterm.js": "text/javascript", "/portal/xterm.css": "text/css", "/portal/fit.js": "text/javascript",
 		"/portal/agent.js": "text/javascript", "/portal/agent.css": "text/css",
 		"/portal/mark.svg": "image/svg+xml", "/portal/mesh.svg": "image/svg+xml", "/portal/icons.svg": "image/svg+xml",
 	} {
@@ -58,6 +61,22 @@ func TestPortal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTerminalStyleNonce(t *testing.T) {
+	h := Handler()
+	var previous string
+	for range 2 {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		policy := w.Header().Get("Content-Security-Policy")
+		m := regexp.MustCompile(`style-src-elem 'self' 'nonce-([^']+)'`).FindStringSubmatch(policy)
+		if len(m) != 2 || m[1] == previous || !strings.Contains(w.Body.String(), `name="xmesh-style-nonce" content="`+m[1]+`"`) ||
+			strings.Contains(policy, "unsafe-inline") || strings.Contains(w.Body.String(), "__STYLE_NONCE__") {
+			t.Fatal("expected a distinct style nonce bound to the document")
+		}
+		previous = m[1]
 	}
 }
 

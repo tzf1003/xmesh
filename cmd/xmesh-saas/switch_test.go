@@ -418,7 +418,7 @@ func testManagedSwitch(t *testing.T, bound bool) {
 			t.Fatal("invitation printed")
 		}
 		grant, err := readConsent(f.state, origin)
-		if err != nil || grant.Device != id.ID || grant.Pin != fp || grant.Workspace != f.work || !grant.ReadOnly {
+		if err != nil || grant.Device != id.ID || grant.Pin != fp || grant.Workspace != f.work || !grant.ReadOnly || grant.Terminal {
 			t.Fatal("grant mismatch", err)
 		}
 		if release, err := saasmigrate.LockSource(ctx, f.state); err == nil {
@@ -426,8 +426,8 @@ func testManagedSwitch(t *testing.T, bound bool) {
 			t.Fatal("legacy identity available to another process")
 		}
 		reply := post("/v1/agent", map[string]any{"device_id": id.ID, "action": "status", "input": struct{}{}})
-		if reply["result"] == nil {
-			t.Fatal("missing remote Agent result")
+		if status, ok := reply["result"].(map[string]any); !ok || status["terminal_allowed"] != false {
+			t.Fatal("expected a read-only Agent with terminal disabled")
 		}
 		if _, err = f.run(ctx, "y\n", "rollback"); err != nil || f.oldLock == nil {
 			t.Fatal("restore", i, err)

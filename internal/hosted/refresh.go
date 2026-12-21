@@ -32,11 +32,7 @@ func (v *view) close() {
 }
 
 func (v *view) connect(ctx context.Context, d deviceView, up *mcp.ServerSession) (downstream, error) {
-	tr, err := v.tenant.links.Open(ctx, d.ID, v.token.ClientID)
-	if err != nil {
-		return downstream{}, err
-	}
-	b, err := mcpmux.Connect(ctx, tr, mcpmux.Options{Reverse: func() *mcp.ServerSession { return up }, Changed: func() {
+	return v.tenant.openPeer(ctx, d, v.token.ClientID, mcpmux.Options{Reverse: func() *mcp.ServerSession { return up }, Changed: func() {
 		v.mu.Lock()
 		if job := v.jobs[d.ID]; job != nil {
 			job.dirty = true
@@ -46,6 +42,14 @@ func (v *view) connect(ctx context.Context, d deviceView, up *mcp.ServerSession)
 		v.mu.Unlock()
 		v.refresh(v.tenant.ctx, up)
 	}})
+}
+
+func (t *tenant) openPeer(ctx context.Context, d deviceView, client string, opts mcpmux.Options) (downstream, error) {
+	tr, err := t.links.Open(ctx, d.ID, client)
+	if err != nil {
+		return downstream{}, err
+	}
+	b, err := mcpmux.Connect(ctx, tr, opts)
 	if err != nil {
 		_ = tr.Session.Close()
 		return downstream{}, err

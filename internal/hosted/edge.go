@@ -83,30 +83,9 @@ func (t *tenant) newView(tok oauth.Token) *mcp.Server {
 					v.refresh(ctx, upstream)
 				}
 				if method == "tools/call" {
-					if e := t.billing.Admit(t.id); e != nil {
-						return result(map[string]string{"error": "quota_unavailable"}, true), nil
-					}
-					start := time.Now()
-					ev := &UsageEvent{TenantContext: TenantContext{TenantID: t.id, TraceID: newTraceID()}, ToolGroup: "gateway"}
-					reply, e := next(context.WithValue(ctx, usageKey{}, ev), method, r)
-					ev.Failed = e != nil
-					if reply, ok := reply.(*mcp.CallToolResult); ok && reply != nil {
-						if reply.Meta == nil {
-							reply.Meta = mcp.Meta{}
-						}
-						reply.Meta["xmesh/trace_id"] = ev.TraceID
-						ev.Failed = ev.Failed || reply.IsError
-					}
-					size := int64(len(r.(*mcp.CallToolRequest).Params.Arguments))
-					encoded, _ := json.Marshal(reply)
-					ev.RxBytes, ev.TxBytes, ev.Duration = size, int64(len(encoded)), time.Since(start)
-					if t.usage != nil {
-						t.usage(*ev)
-					}
-					if err := t.billing.Record(t.id, ev.RxBytes, ev.TxBytes); err != nil {
-						slog.Warn("usage write failed")
-					}
-					return reply, e
+					return t.metered(ctx, r.(*mcp.CallToolRequest).Params.Arguments, func(ctx context.Context) (mcp.Result, error) {
+						return next(ctx, method, r)
+					})
 				}
 			}
 			return next(ctx, method, r)
@@ -114,46 +93,78 @@ func (t *tenant) newView(tok oauth.Token) *mcp.Server {
 	})
 	return v.server
 }
+
+// The console and OAuth MCP surface share the same quota, trace and usage events.
+func (t *tenant) metered(ctx context.Context, args json.RawMessage, call func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
+	if e := t.billing.Admit(t.id); e != nil {
+		return result(map[string]string{"error": "quota_unavailable"}, true), nil
+	}
+	start := time.Now()
+	ev := &UsageEvent{TenantContext: TenantContext{TenantID: t.id, TraceID: newTraceID()}, ToolGroup: "gateway"}
+	reply, e := call(context.WithValue(ctx, usageKey{}, ev))
+	ev.Failed = e != nil
+	if reply, ok := reply.(*mcp.CallToolResult); ok && reply != nil {
+		if reply.Meta == nil {
+			reply.Meta = mcp.Meta{}
+		}
+		reply.Meta["xmesh/trace_id"] = ev.TraceID
+		ev.Failed = ev.Failed || reply.IsError
+	}
+	encoded, _ := json.Marshal(reply)
+	ev.RxBytes, ev.TxBytes, ev.Duration = int64(len(args)), int64(len(encoded)), time.Since(start)
+	if t.usage != nil {
+		t.usage(*ev)
+	}
+	if err := t.billing.Record(t.id, ev.RxBytes, ev.TxBytes); err != nil {
+		slog.Warn("usage write failed")
+	}
+	return reply, e
+}
+
 func result(x any, bad bool) *mcp.CallToolResult {
 	b, _ := json.Marshal(x)
 	return &mcp.CallToolResult{IsError: bad, StructuredContent: x, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 func (v *view) forward(d deviceView, peer downstream, tool, backend string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		denied := func() (*mcp.CallToolResult, error) {
-			return result(map[string]string{"error": "policy_denied"}, true), nil
-		}
-		t := v.tenant
-		grant, ok := t.trust.Find(d.ID)
-		if !ok || grant.Generation != d.Generation || !t.reg.active(t.id, d.ID) || peer.session.Closed() {
-			return denied()
-		}
-		args := map[string]json.RawMessage{}
-		if len(req.Params.Arguments) > 0 && json.Unmarshal(req.Params.Arguments, &args) != nil {
-			return denied()
-		}
-		target := backend
-		if strings.HasPrefix(tool, "backend_") || strings.HasPrefix(tool, "backend.") {
-			if target == "" {
-				_ = json.Unmarshal(args["name"], &target)
-			}
-		}
-		if !allowed(v.token.Scopes, d.Name, tool, backend) || (backend == "" && !oauth.Allows(v.token.Scopes, d.Name, tool, target)) || !oauth.AllowsArguments(v.token.Scopes, d.Name, tool, args) {
-			return denied()
-		}
-		ev := ctx.Value(usageKey{}).(*UsageEvent)
-		ev.DeviceID, ev.ToolGroup = d.ID, toolGroup(tool, backend)
-		if !t.admit(ctx, ev.TenantContext, "call") || !t.inPlan(d.ID) {
-			return denied()
-		}
-		ctx = mcpmux.WithTraceID(ctx, ev.TraceID)
-		out, e := peer.bridge.Call(ctx, tool, args, mcpmux.Progress{Original: req.Params.GetProgressToken(), Send: req.Session.NotifyProgress})
-		if e != nil {
-			if errors.Is(e, context.Canceled) {
-				return nil, context.Canceled
-			}
-			return result(map[string]string{"error": "device_unavailable"}, true), nil
-		}
-		return out, nil
+		return v.tenant.dispatch(ctx, v.token.Scopes, d, peer, tool, backend, req.Params.Arguments,
+			mcpmux.Progress{Original: req.Params.GetProgressToken(), Send: req.Session.NotifyProgress})
 	}
+}
+
+func (t *tenant) dispatch(ctx context.Context, scopes []string, d deviceView, peer downstream, tool, backend string, raw json.RawMessage, progress mcpmux.Progress) (*mcp.CallToolResult, error) {
+	denied := func() (*mcp.CallToolResult, error) {
+		return result(map[string]string{"error": "policy_denied"}, true), nil
+	}
+	grant, ok := t.trust.Find(d.ID)
+	if !ok || grant.Generation != d.Generation || peer.generation != d.Generation || !t.reg.active(t.id, d.ID) || peer.session.Closed() {
+		return denied()
+	}
+	args := map[string]json.RawMessage{}
+	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
+		return denied()
+	}
+	target := backend
+	if strings.HasPrefix(tool, "backend_") || strings.HasPrefix(tool, "backend.") {
+		if target == "" {
+			_ = json.Unmarshal(args["name"], &target)
+		}
+	}
+	if !allowed(scopes, d.Name, tool, backend) || (backend == "" && !oauth.Allows(scopes, d.Name, tool, target)) || !oauth.AllowsArguments(scopes, d.Name, tool, args) {
+		return denied()
+	}
+	ev := ctx.Value(usageKey{}).(*UsageEvent)
+	ev.DeviceID, ev.ToolGroup = d.ID, toolGroup(tool, backend)
+	if !t.admit(ctx, ev.TenantContext, "call") || !t.inPlan(d.ID) {
+		return denied()
+	}
+	ctx = mcpmux.WithTraceID(ctx, ev.TraceID)
+	out, e := peer.bridge.Call(ctx, tool, args, progress)
+	if e != nil {
+		if errors.Is(e, context.Canceled) {
+			return nil, context.Canceled
+		}
+		return result(map[string]string{"error": "device_unavailable"}, true), nil
+	}
+	return out, nil
 }

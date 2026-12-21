@@ -48,17 +48,18 @@ type Session struct {
 	changed                                                chan struct{}
 }
 type Manager struct {
-	mu       sync.Mutex // Protects sessions, owners, quota reservations and config.
-	sessions map[string]*Session
-	byCaller map[string]int
-	cfg      config.PTY
-	callers  *identity.Registry
-	guard    *delegateguard.Guard
-	stop     chan struct{}
-	done     chan struct{}
-	once     sync.Once
-	closing  bool
-	epoch    string
+	mu            sync.Mutex // Protects sessions, owners, quota reservations and config.
+	sessions      map[string]*Session
+	byCaller      map[string]int
+	cfg           config.PTY
+	callers       *identity.Registry
+	guard         *delegateguard.Guard
+	fallbackCType string
+	stop          chan struct{}
+	done          chan struct{}
+	once          sync.Once
+	closing       bool
+	epoch         string
 }
 type Args struct {
 	SessionID string            `json:"session_id"`
@@ -83,6 +84,14 @@ func New(cfg config.PTY, callers *identity.Registry) *Manager {
 	return m
 }
 func (m *Manager) Configure(cfg config.PTY) { m.mu.Lock(); m.cfg = cfg; m.mu.Unlock() }
+
+// SetFallbackCType lets a headless host without a login locale opt into a
+// character set for its shells. Explicit locale choices always take priority.
+func (m *Manager) SetFallbackCType(locale string) {
+	m.mu.Lock()
+	m.fallbackCType = locale
+	m.mu.Unlock()
+}
 
 // SetDelegateGuard installs the delegation process-tree guard used to track
 // PTY sessions opened on behalf of a delegated caller.
@@ -258,13 +267,20 @@ func (m *Manager) open(c identity.Caller, r *cwd.Resolver, p *policy.Engine, a A
 	if e != nil {
 		return nil, e
 	}
+	m.mu.Lock()
+	cfg := m.cfg
+	ctype := m.fallbackCType
+	m.mu.Unlock()
+	if ctype != "" && a.Env["LC_CTYPE"] == "" && a.Env["LC_ALL"] == "" && a.Env["LANG"] == "" {
+		if a.Env == nil {
+			a.Env = make(map[string]string)
+		}
+		a.Env["LC_CTYPE"] = ctype
+	}
 	env, e := p.Environment(a.Env)
 	if e != nil {
 		return nil, e
 	}
-	m.mu.Lock()
-	cfg := m.cfg
-	m.mu.Unlock()
 	shell := a.Shell
 	if shell == "" {
 		shell = cfg.DefaultShell

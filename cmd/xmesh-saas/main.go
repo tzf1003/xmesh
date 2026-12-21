@@ -36,12 +36,12 @@ var version = "v0.1.0-saas.12"
 const usage = `XMesh SaaS · Agent
   xmesh-saas switch [--server https://xs2api.com] [--source 原状态目录] [--readonly] [--route private-direct|relay] [--dry-run]
   xmesh-saas rollback [--server https://xs2api.com] [--dry-run]
-  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--background]
+  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--terminal on|off] [--background]
   xmesh-saas connect --server https://平台域名 --migrate [--source 原状态目录]
   xmesh-saas connector enable [--server https://xs2api.com] [--workspace 目录] [--migrate]
   xmesh-saas connector status|disable|reauthorize|diagnose|stdio [--server https://xs2api.com]
   xmesh-saas status
-  xmesh-saas approve [--server https://xs2api.com] [--workspace 绝对目录] [--unlock-readonly]
+  xmesh-saas approve [--server https://xs2api.com] [--workspace 绝对目录] [--unlock-readonly] [--terminal on|off]
   xmesh-saas disconnect --server https://平台域名
   xmesh-saas update
   xmesh-saas version
@@ -50,6 +50,7 @@ const usage = `XMesh SaaS · Agent
 --route private-direct|relay          自动连接或仅云端中继
 --stun 主机:端口                       指定 UDP 地址发现服务
 --readonly                            锁定工作区为只读
+--terminal on|off                     本机授权或关闭控制台终端，初始关闭。开启后 Shell 具有当前用户权限
 --background                          在当前用户登录时启动 Agent，保留现有 MCP 授权选择
 --bind-stdin                          从标准输入读取平台绑定链接，随后确认
 switch                                切换含 Agent 角色的经典版用户服务，失败时尝试恢复旧服务
@@ -73,6 +74,7 @@ type options struct {
 	server, workspace, source, stun string
 	migrate, readOnly, stdin        bool
 	background, dryRun              bool
+	terminal                        string
 	route                           hostwire.Route
 }
 
@@ -134,6 +136,9 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		flags.StringVar(&o.stun, "stun", "", "")
 	}
 	var unlock bool
+	if o.command == "approve" || o.command == "connect" {
+		flags.StringVar(&o.terminal, "terminal", "", "")
+	}
 	if o.command == "approve" {
 		flags.StringVar(&o.workspace, "workspace", "", "")
 		flags.BoolVar(&unlock, "unlock-readonly", false, "")
@@ -154,8 +159,11 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 			return errors.New("请指定有效的连接方式")
 		}
 	}
-	if o.command == "approve" && ((o.workspace == "" && !unlock) || (o.workspace != "" && !filepath.IsAbs(o.workspace))) {
-		return errors.New("请指定工作区绝对路径或 --unlock-readonly")
+	if o.terminal != "" && o.terminal != "on" && o.terminal != "off" || o.terminal == "on" && o.readOnly {
+		return errors.New("请指定 --terminal on 或 off，只读模式下终端关闭")
+	}
+	if o.command == "approve" && ((o.workspace == "" && !unlock && o.terminal == "") || (o.workspace != "" && !filepath.IsAbs(o.workspace))) {
+		return errors.New("请指定工作区绝对路径、--terminal on|off 或 --unlock-readonly")
 	}
 	root, err := os.UserConfigDir()
 	if err != nil || !filepath.IsAbs(root) || !o.dryRun && os.MkdirAll(root, 0700) != nil {
@@ -307,9 +315,9 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		if err != nil || b.Server != o.server || b.FP != prev.Pin || b.TenantID != prev.Tenant || b.DeviceID != prev.Device {
 			return errors.New("请先核对本机绑定与授权")
 		}
-		err = saasagent.ApproveLocalSettings(saasagent.Options{Binding: b, State: state, Workspace: prev.Workspace, ReadOnly: prev.ReadOnly, Name: "xmesh-saas"}, o.workspace, unlock, func(prompt string) bool { return confirm(ctx, reader, out, prompt) })
+		err = saasagent.ApproveLocalSettings(saasagent.Options{Binding: b, State: state, Workspace: prev.Workspace, ReadOnly: prev.ReadOnly, Terminal: prev.Terminal, Name: "xmesh-saas"}, o.workspace, unlock, o.terminal, func(prompt string) bool { return confirm(ctx, reader, out, prompt) })
 		if err == nil {
-			fmt.Fprintln(out, "已保存本机授权。下次启动请使用新工作区，并检查启动项中的只读选项。")
+			fmt.Fprintln(out, "本机授权已保存，下次启动 Agent 时生效。")
 		}
 		return err
 	}
@@ -371,14 +379,7 @@ func ensurePrivate(dir string) error {
 
 // Only the local terminal sets the workspace ceiling and the read-only lock.
 // No credential is stored in this separate consent receipt.
-type consent struct {
-	Server    string `json:"server"`
-	Tenant    string `json:"tenant"`
-	Device    string `json:"device"`
-	Pin       string `json:"pin"`
-	Workspace string `json:"workspace"`
-	ReadOnly  bool   `json:"readonly"`
-}
+type consent = saasagent.LocalConsent
 
 func workspace(raw, root string) (string, error) {
 	bad := errors.New("请选择真实、独立的工作目录，避开用户主目录、磁盘根目录及应用状态目录")
@@ -520,12 +521,20 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 		o.readOnly = true
 	}
 	next := consent{Server: o.server, Workspace: work, ReadOnly: o.readOnly, Pin: pin, Tenant: b.TenantID, Device: b.DeviceID}
+	if o.terminal == "on" && o.readOnly {
+		return errors.New("本机已锁定只读，请先核对工作区授权")
+	}
+	sameBinding := b.DeviceID != "" && prev.Device == b.DeviceID && prev.Tenant == b.TenantID && prev.Pin == pin
+	next.Terminal = !o.readOnly && (o.terminal == "on" || o.terminal == "" && sameBinding && prev.Terminal)
 	if o.approved != nil && next != o.approved.grant {
 		return errors.New("本机绑定或工作区授权已变化，请重新确认")
 	}
 	if next != prev || b.DeviceID == "" {
 		if o.approved == nil {
 			describeGrant(out, next)
+			if prev.Terminal && !next.Terminal {
+				fmt.Fprintln(out, "本次授权将关闭控制台交互式终端。")
+			}
 			if !confirm(ctx, in, out, "确认此平台及工作区授权？") {
 				return errors.New("已取消连接")
 			}
@@ -561,7 +570,7 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	if o.command == "enable" || o.background {
 		return nil
 	}
-	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Route: o.route, Output: out})
+	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, ReadOnly: o.readOnly, Terminal: next.Terminal, Route: o.route, Output: out})
 }
 
 func describeGrant(out io.Writer, grant consent) {
@@ -569,7 +578,10 @@ func describeGrant(out io.Writer, grant consent) {
 	if grant.ReadOnly {
 		mode = "只读"
 	}
-	fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、配置 CI 来源并允许已授权工作流以选定执行账户运行。本机模式可使用当前用户权限。OAuth 授权的客户端可在工作区内%s文件和查看系统信息。\n", grant.Pin, mode)
+	fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n授权所属账号管理 Agent 配置和重启、配置 Pi 模型及对话、配置 CI 来源并允许已授权工作流以选定执行账户运行。本机模式可使用当前用户权限。账号控制台和 OAuth 授权的客户端可调用本地工具，在工作区内%s文件和查看系统信息。\n", grant.Pin, mode)
+	if grant.Terminal {
+		fmt.Fprintln(out, saasagent.TerminalNotice)
+	}
 }
 
 func confirm(ctx context.Context, in *bufio.Reader, out io.Writer, text string) bool {

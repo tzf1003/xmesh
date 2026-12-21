@@ -57,7 +57,7 @@ func run() error {
 	keyFile := flag.String("key", "", "TLS private key PEM")
 	local := flag.Bool("local", false, "create a local development certificate on a loopback listener")
 	surface := flag.String("surface", "full", "MCP tool list: full, unified or compact")
-	scopes := flag.String("scopes", "devices:read sys:* fs:read:*", "space-separated upper bound for OAuth scopes")
+	scopes := flag.String("scopes", "devices:read sys:* fs:read:*", "space-separated upper bound for OAuth and console workspace scopes")
 	flag.Parse()
 	if *stunOnly {
 		if *stun == "" || flag.NArg() != 0 || flag.NFlag() != 2 {

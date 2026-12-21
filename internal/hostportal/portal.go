@@ -2,6 +2,8 @@
 package hostportal
 
 import (
+	"bytes"
+	"crypto/rand"
 	"embed"
 	"net/http"
 )
@@ -27,16 +29,18 @@ func Handler() http.Handler {
 		switch r.URL.Path {
 		case "/":
 			file = "static/index.html"
-			h.Set("Content-Security-Policy", policy+"connect-src 'self'")
 		case "/bind":
 			file = "static/bind.html"
 		case "/portal/portal.js", "/portal/bind.js", "/portal/launch.js", "/portal/agent.js",
-			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js":
+			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js",
+			"/portal/workspace.js", "/portal/kit.js", "/portal/tools.js", "/portal/files.js",
+			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js":
 			// Windows can override extension types via its registry. Serve the
 			// same module MIME type with nosniff on every host.
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
 			fallthrough
 		case "/portal/portal.css", "/portal/agent.css", "/portal/control.css", "/portal/studio.css",
+			"/portal/workspace.css", "/portal/xterm.css",
 			"/portal/mark.svg", "/portal/mesh.svg", "/portal/icons.svg":
 			file = "static/" + r.URL.Path[len("/portal/"):]
 		default:
@@ -46,6 +50,17 @@ func Handler() http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			h.Set("Allow", "GET, HEAD")
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if file == "static/index.html" {
+			// xterm generates styles for the cell grid and colors at runtime.
+			nonce := rand.Text()
+			h.Set("Content-Security-Policy", policy+"connect-src 'self'; style-src-elem 'self' 'nonce-"+nonce+"'")
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			if r.Method == http.MethodGet {
+				body, _ := assets.ReadFile(file)
+				_, _ = w.Write(bytes.Replace(body, []byte("__STYLE_NONCE__"), []byte(nonce), 1))
+			}
 			return
 		}
 		http.ServeFileFS(w, r, assets, file)

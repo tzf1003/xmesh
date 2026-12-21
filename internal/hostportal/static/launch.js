@@ -74,6 +74,7 @@ export function setupLaunch({ approve, refresh }) {
       ? String.raw`& (Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe')` : '"$HOME/.local/bin/xmesh-saas"';
     return `${program} rollback --server '${origin}'`;
   };
+  const terminal = () => target.value === 'saas' && !switching() && !$('launch-readonly').checked && $('launch-terminal').checked;
   const selected = () => {
     const route = $('saas-route').value === 'relay' ? 'relay' : 'private-direct';
     if (switching()) {
@@ -83,7 +84,7 @@ export function setupLaunch({ approve, refresh }) {
       return installAndSwitch(origin, distribution.version, distribution.installers, windows(), route === 'relay', readOnly);
     }
     const extra = isSaaS()
-      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${$('launch-readonly').checked ? ' --readonly' : ''}${background() ? ' --background' : ''}`
+      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${$('launch-readonly').checked ? ' --readonly' : ''}${terminal() ? ' --terminal on' : ''}${background() ? ' --background' : ''}`
       : ($('forget').checked ? ' --forget' : '');
     return commands.get(target.value)?.(extra);
   };
@@ -103,7 +104,11 @@ export function setupLaunch({ approve, refresh }) {
     $('pairing').hidden = local;
     $('saas-mode').hidden = !saas;
     $('launch-options').hidden = !saas;
-    $('launch-background-option').hidden = target.value !== 'saas' || automatic;
+    const installed = target.value === 'saas' && !automatic;
+    $('launch-background-option').hidden = !installed;
+    $('launch-terminal-option').hidden = !installed;
+    $('launch-terminal').disabled = !installed || $('launch-readonly').checked;
+    if ($('launch-terminal').disabled) $('launch-terminal').checked = false;
     $('route-option').hidden = !saas && !local;
     $('saas-download').hidden = !downloadable;
     if (downloadable) $('saas-download').textContent = automatic
@@ -129,7 +134,8 @@ export function setupLaunch({ approve, refresh }) {
         ? '先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份，后续启动选择「接入设备」。'
         : '首次连接默认共享主目录下的 XMesh Share。';
       const access = $('launch-readonly').checked ? '工作区将锁定为只读。' : '请在本机核对读写权限。';
-      $('launch-hint').textContent = shell + mode + access + (background()
+      const warning = terminal() ? '需使用支持 --terminal 的 Agent，并由平台开放终端权限。Shell 以当前系统用户身份运行，可以访问工作区外的文件和程序。' : '';
+      $('launch-hint').textContent = shell + mode + access + warning + (background()
         ? '需要 v0.1.0-saas.6 或更新版。登录后自动启动 Agent，MCP 连接器单独授权。'
         : '按 Ctrl+C 停止。');
     } else $('launch-hint').textContent = target.value === 'mac'
@@ -186,7 +192,7 @@ export function setupLaunch({ approve, refresh }) {
     autoSelect = mode !== 'connector';
     target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
-    $('launch-readonly').checked = $('launch-background').checked = false;
+    $('launch-readonly').checked = $('launch-background').checked = $('launch-terminal').checked = false;
     $('saas-route').value = 'private-direct';
     const selectedMode = migrationShortcut ? (distribution?.installers ? 'switch' : 'migrate') : 'connect';
     $('saas-mode').querySelector(`[value=${selectedMode}]`).checked = true;

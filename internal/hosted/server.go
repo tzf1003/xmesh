@@ -82,6 +82,7 @@ type tenant struct {
 	auth       *oauth.Server
 	leases     map[string]*lease
 	seen       sync.Map
+	workspaces chan struct{}
 }
 
 // Browser TLS and device mTLS share one port. A device advertises a marker
@@ -157,6 +158,7 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /v1/overview", p.manage)
+	mux.HandleFunc("GET /v1/workspace", p.workspace)
 	mux.HandleFunc("POST /v1/bootstrap", p.manage)
 	mux.HandleFunc("POST /v1/connect/start", p.connectDevice)
 	mux.HandleFunc("POST /v1/connect/poll", p.connectDevice)
@@ -277,6 +279,7 @@ func (p *Platform) getTenant(id string) (*tenant, error) {
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	t.ctx, t.cancel = ctx, cancel
+	t.workspaces = make(chan struct{}, 16)
 	directory := device.NewDirectory(ctx, trust, key.ID)
 	t.directory = directory
 	if e = directory.SetProvider(device.ServerRelay, 1, true); e != nil {

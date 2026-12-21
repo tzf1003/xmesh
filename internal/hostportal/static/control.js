@@ -1,4 +1,5 @@
 import { editor, validConfig, differences } from './config.js';
+import { setupWorkspace, workModes } from './workspace.js';
 
 export const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 const $ = id => document.getElementById(id);
@@ -12,6 +13,8 @@ const failures = new Map(Object.entries({
   readonly_device: '设备策略限制了此操作。', unknown_device: '设备已被移除。',
   apply_failed: '应用配置失败，请检查设备上的服务状态。', agent_busy: '设备正在处理其他操作。',
   ci_failed: '运行器执行失败，请核对设备记录。', source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。',
+  pi_unavailable: 'Pi 暂不可用，请检查设备上的系统凭据存储和 Pi 运行环境。',
+  pi_failed: 'Pi 操作失败，请核对设备上的模型配置、凭据和网络连接。',
   config_rolled_back: '试运行失败，设备已恢复原配置。请检查连接器端口、工作目录和网络后重试。',
   verification_failed: '暂时无法核对生效状态，平台将继续回读设备。',
   result_unknown: '请在设备上核对执行结果。', superseded: '已由新任务替代。',
@@ -79,11 +82,25 @@ function identity(name, id) {
   return group('record-title', node('strong', name), code);
 }
 
-export function setupControl({ api, agent, toast, signOut, renderTime, message, reportLine }) {
+export function setupControl({ api, agent, toast, signOut, renderTime, message, reportLine, onReturn }) {
   const nav = $('console-nav'), page = $('control-page');
+  const more = $('nav-more');
+  const collapse = () => more.setAttribute('aria-expanded', 'false');
+  more.addEventListener('click', () => more.setAttribute('aria-expanded', String(more.getAttribute('aria-expanded') !== 'true')));
+  document.addEventListener('click', e => { if (!more.contains(e.target)) collapse(); });
+  document.addEventListener('focusin', e => { if (!nav.contains(e.target)) collapse(); });
+  nav.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && more.getAttribute('aria-expanded') === 'true') {
+      collapse();
+      more.focus();
+    }
+  });
+  const workspace = setupWorkspace({ open, api, toast, signOut });
   const renderers = new Map();
   let devices = [], active, seed;
   function reset() {
+    collapse();
+    workspace.reset();
     active?.controller.abort();
     active = seed = undefined;
     devices = [];
@@ -125,6 +142,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
 
   function route() {
     if (nav.hidden) return;
+    collapse();
     const [kind, raw] = location.hash.slice(1).split('/');
     let id = '';
     try { id = decodeURIComponent(raw || ''); } catch { /* Invalid fragment. */ }
@@ -132,8 +150,14 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     const selected = kind === 'device' ? 'overview' : kind;
     const links = [...nav.querySelectorAll('a')];
     if (kind && !links.some(link => link.dataset.kind === selected)) return open('overview');
+    const work = workModes.has(kind);
+    const previous = active?.kind;
+    if (!workspace.navigate(kind, id, devices)) return;
     for (const link of links) {
-      if (link.dataset.kind === (selected || 'overview')) link.setAttribute('aria-current', 'page');
+      if (link.dataset.kind === (selected || 'overview')) {
+        link.setAttribute('aria-current', 'page');
+        if (nav.scrollWidth > nav.clientWidth) link.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
       else link.removeAttribute('aria-current');
     }
     active?.controller.abort();
@@ -149,9 +173,11 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     const overview = !kind || kind === 'overview';
     $('overview-page').hidden = !overview;
     page.replaceChildren(root);
-    page.hidden = overview || detail;
+    page.hidden = overview || detail || work;
+    document.title = `${detail ? '设备详情' : nav.querySelector('[aria-current]')?.textContent || '云控制台'} · xmesh`;
     window.scrollTo(0, 0);
-    if (overview) return;
+    if (overview && workModes.has(previous)) onReturn?.(signal);
+    if (overview || work) return;
     if (detail) {
       const device = devices.find(d => d.device_id === id);
       if (!device || (!device.online && !agent.hasPending(id))) {
@@ -173,9 +199,9 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
   $('agent').querySelector('.close').addEventListener('click', () => open(active?.kind === 'connector' ? 'connector' : 'overview'));
   window.addEventListener('hashchange', route);
   window.addEventListener('pageshow', event => { if (event.persisted) route(); });
-  window.addEventListener('pagehide', () => active?.controller.abort());
+  window.addEventListener('pagehide', () => { active?.controller.abort(); workspace.reset(); });
   return {
-    open, reset,
+    open, reset, canLeave: workspace.canLeave,
     fromDevice(config) { seed = config; open('template', 'new'); },
     update(items) {
       devices = items;

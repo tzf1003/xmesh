@@ -379,7 +379,8 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('startup-status').textContent = startup?.supported
       ? `登录自启${startup.enabled ? '已开启' : '已关闭'} · ${startup.recovery ? '异常自动恢复' : '手动恢复'}`
       : startup ? '由外部启动项管理' : '状态未知';
-    $('device-lock').textContent = status.readonly_lock ? '只读锁 · 需要本机确认' : '以设备授权为准';
+    $('device-lock').textContent = status.readonly_lock ? '只读锁 · 需要本机确认' :
+      status.terminal_allowed ? '本机已允许交互式终端' : status.terminal_allowed === false ? '本机终端权限未生效' : '以设备授权为准';
     const staged = status.pending_config;
     $('device-rollback').textContent = staged ? '撤销待重启配置' : '回滚配置';
     notice('staged-changes', staged ? `待重启版本 ${staged.revision} · 当前生效版本 ${status.config.revision}\n${differences(status.config, staged).join('\n')}` : '');

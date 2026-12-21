@@ -37,6 +37,7 @@
 | `GET /v1/me` | 会话 | 200 `{tenant_id,email}` |
 | `POST /v1/logout` | `{}` | 200 `{"ok":true}`，清除当前会话 |
 | `GET /v1/overview` | 会话 | 200 [概览](schemas/examples/hosted-overview.json)，含 `mcp_url`、设备及用量 |
+| `GET /v1/workspace` | 账号会话、同源 Origin、`xmesh-workspace-v1` | 101，建立[设备工作台](#设备工作台)的 WSS 连接 |
 | `POST /v1/connect/start` | 目标设备，`{}`，无 Origin | 201 `{code,device_code,expires_at,interval}` |
 | `POST /v1/connect/approve` | 同源登录会话，`{code}` | 200 `{"ok":true}`，配对码过期、已使用或无效为 409 |
 | `POST /v1/connect/poll` | 目标设备，`{device_code}`，无 Origin | 等待 202 `{"pending":true}`，通过 200 `{url,email}`，失效 410 |
@@ -50,6 +51,15 @@
 邮箱去除首尾空白并转小写，最多 254 字节。密码须为有效 UTF-8，至少 8 个字符、最多 1024 字节，禁止全空白。平台保存独立盐的 Argon2id 校验值。每个账号创建一个 `t-` 加 32 位小写十六进制的租户 ID，协议接受 `^t-[a-f0-9]{12,64}$`。会话 Cookie 使用 `Secure`、`HttpOnly`、`SameSite=Lax`、`Path=/`，绝对有效期 7 天，每租户最多 16 个会话，服务端保存令牌摘要。控制台会话、OAuth Bearer 和设备证书各有独立用途。
 
 注册按来源 IP 每小时 5 次，登录每分钟 30 次，超限返回 `429 rate_limited` 与 `Retry-After`。同一邮箱的失败预算为 15 分钟 5 次，与 OAuth 账号验证共享。无效凭据返回 `401 invalid_credentials`，邮箱重复返回 `409 email_in_use`，错误注册码返回 `403 invalid_signup_code`。管理操作无会话返回 `401 login_required`，Origin 错误返回 `403 invalid_origin`。跨租户或未知设备的撤销返回 `404 unknown_device`。
+
+### 设备工作台
+
+浏览器使用同源账号 Cookie，握手要求唯一、与平台源完全一致的 `Origin`，路径不带查询参数。每个租户最多 16 条工作台连接。一条连接绑定一台设备、一个下游调用方和至多一个终端。工具目录来自该设备的 MCP 会话，与 `--surface` 的外部展示形式相互独立。
+
+1. 浏览器在 12 秒内发送首个 JSON 文本帧 `{"device_id":"…"}`，上限 1 KiB。平台根据会话租户、登记、在线状态、`devices:read` 和套餐选择设备。返回 `device_id`、`alias`、`tools`、外部工具名数组 `external`、`terminal_scope` 和 `write_scope`。工具项包含名称、说明及输入 Schema。权限提示反映平台上限，操作是否可用以实际目录为准。
+2. 调用帧如 `{"id":1,"tool":"fs_list","arguments":{"path":"."}}`，上限 2 MiB。每个连接的正整数 ID 严格递增且小于 2⁵³，参数必须是对象。最多并发 6 个请求，单次上限 90 秒，响应按 ID 匹配。成功帧含 `id` 和 MCP `result`，工具错误保留 `isError`。协议错误含 `error` 和可选的 `id`。`{"cancel":1}` 取消等待中的请求，已执行的副作用由用户核实。
+3. 平台使用服务端 `--scopes`、真实设备别名和后端过滤目录。调用与租户 MCP 复用授权、准入、用量、追踪和设备审计路径。请求和回包复核账号、设备登记与信任代际。空闲时也会检查授权。目录变化和链路丢失会使旧连接失效，连续 15 分钟没有入站请求时关闭连接。浏览器重连不重放命令或写入。
+4. PTY 仅允许在当前连接打开、读写、调整大小、发信号和关闭。打开仅接收尺寸和可选起始目录。后续请求必须携带该连接创建的会话 ID。断开时尝试关闭会话。Agent 对孤立会话另有清理机制。授权边界见[设备管理契约](saas-control.md#登记与权限)。
 
 ### 工具目录与调用
 
