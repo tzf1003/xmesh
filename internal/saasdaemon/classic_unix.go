@@ -85,7 +85,7 @@ func (s service) classicInfo(ctx context.Context) (Classic, error) {
 				if def.RunAtLoad {
 					return c, errTransition
 				}
-			case "spawn scheduled", "spawned", "starting", "terminating", "exiting", "waiting for fork", "throttled":
+			case "spawn scheduled", "spawned", "starting", "terminating", "SIGTERMed", "exiting", "waiting for fork", "throttled":
 				return c, errTransition
 			default:
 				return c, errClassicState

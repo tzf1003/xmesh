@@ -80,6 +80,7 @@ func TestClassicUserServiceOwnershipAndRollback(t *testing.T) {
 			var calls []string
 			enabled, running, loaded := true, true, true
 			foreign := false
+			darwinState := ""
 			s.run = func(ctx context.Context, program, input string, args ...string) (string, error) {
 				if program == "/usr/bin/plutil" {
 					return input, nil
@@ -95,6 +96,9 @@ func TestClassicUserServiceOwnershipAndRollback(t *testing.T) {
 					state := "running"
 					if !running {
 						state = "not running"
+					}
+					if darwinState != "" {
+						state = darwinState
 					}
 					return fmt.Sprintf("path = %s\nprogram = /test app/xmesh\nstate = %s", path, state), nil
 				}
@@ -150,6 +154,18 @@ WantedBy=default.target
 			original, err := s.classicInfo(t.Context())
 			if err != nil || original.Source != cfg || !original.Running || !original.Enabled {
 				t.Fatal(err, original)
+			}
+			if platform == "darwin" {
+				// During bootout, launchd can still list the job while it handles SIGTERM.
+				darwinState = "SIGTERMed"
+				if _, err := s.classicInfo(t.Context()); !errors.Is(err, errTransition) {
+					t.Fatal("expected to wait for launchd to finish bootout", err)
+				}
+				darwinState = "unrecognized"
+				if _, err := s.classicInfo(t.Context()); !errors.Is(err, errClassicState) {
+					t.Fatal("unknown service state", err)
+				}
+				darwinState = ""
 			}
 			foreign = true
 			if _, err = s.classicInfo(t.Context()); !errors.Is(err, errClassicChanged) {
