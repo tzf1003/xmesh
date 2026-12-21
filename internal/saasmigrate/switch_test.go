@@ -14,20 +14,23 @@ func TestSwitchPreviewAndRepeatedActivation(t *testing.T) {
 	f := setup(t)
 	classicConfig(t, f)
 	bound(t, f.classic)
+	// Windows enforces byte-range locks on reads, even for the owner.
+	// Compare the entire tree on either side of the locked preview.
+	put(t, f.classic, "device-runtime.lock", nil)
+	before := contents(t, f.classic)
 	lock, err := filelock.Acquire(t.Context(), filepath.Join(f.classic, "device-runtime.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := contents(t, f.classic)
 	p, err := PlanSwitch(f.classic, f.dst, origin)
+	if closeErr := lock.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if err != nil || p.Workspace != f.work || !p.Bound || p.Reuse || p.Node != "demo" || !p.Gateway {
 		t.Fatal(p, err)
 	}
 	if _, err := os.Lstat(f.dst); !os.IsNotExist(err) || !reflect.DeepEqual(before, contents(t, f.classic)) {
 		t.Fatal("preview changed local files")
-	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
 		release, err := p.Activate(t.Context())
