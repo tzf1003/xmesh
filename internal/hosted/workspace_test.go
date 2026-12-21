@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -175,19 +176,26 @@ func TestWorkspaceFilesAndTerminal(t *testing.T) {
 	c.call("pty_read", `{"session_id":"`+id+`","SESSION_ID":"other"}`, "terminal_unavailable")
 	c.call("pty_open", `{"cols":80,"rows":24}`, "terminal_unavailable")
 	c.call("pty_resize", `{"session_id":"`+id+`","cols":100,"rows":30}`, "")
-	c.call("pty_write", `{"session_id":"`+id+`","data":"echo XMeshConsoleTest\r"}`, "")
+	// The terminal can echo input and emit control sequences around output.
+	// Only execution of the command produces the contiguous marker.
+	command := "printf 'XMesh%s\\n' ConsoleTest\r"
+	if runtime.GOOS == "windows" {
+		command = "Write-Output ('XMesh'+'ConsoleTest')\r"
+	}
+	input, _ := json.Marshal(map[string]string{"session_id": id, "data": command})
+	c.call("pty_write", string(input), "")
 	var text strings.Builder
 	var cursor any = 0
-	for range 10 {
+	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
 		raw, _ := json.Marshal(map[string]any{"session_id": id, "cursor": cursor, "wait_ms": 500})
 		r := c.call("pty_read", string(raw), "")
 		text.WriteString(r["data"].(string))
 		cursor = r["next_cursor"]
-		if strings.Contains(strings.ReplaceAll(text.String(), "\r", ""), "\nXMeshConsoleTest\n") {
+		if strings.Contains(text.String(), "XMeshConsoleTest") || r["eof"] == true {
 			break
 		}
 	}
-	if !strings.Contains(strings.ReplaceAll(text.String(), "\r", ""), "\nXMeshConsoleTest\n") {
+	if !strings.Contains(text.String(), "XMeshConsoleTest") {
 		t.Fatal("shell did not produce command output")
 	}
 	c.call("pty_close", `{"session_id":"`+id+`"}`, "")
