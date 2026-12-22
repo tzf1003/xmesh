@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -22,6 +23,43 @@ func (f *fleet) platformTakeover(protects func(context.Context, string) bool) {
 
 var versionedRunnerBin = regexp.MustCompile("(?i)^bin[.][0-9]+[.][0-9]+[.][0-9]+$")
 
+// Discovery expands 8.3 names. A junction can still contain the original
+// short spelling of one or more components. Derive aliases from the known
+// slot only, then confirm the final directory identity in pinWindowsBin.
+func sameWindowsSlot(dir, parent string) bool {
+	if strings.EqualFold(dir, parent) {
+		return true
+	}
+	short := shortSlotPath(dir)
+	if short == "" {
+		return false
+	}
+	sep := string(filepath.Separator)
+	want, alias, got := strings.Split(dir, sep), strings.Split(short, sep), strings.Split(parent, sep)
+	if len(want) != len(alias) || len(want) != len(got) {
+		return false
+	}
+	for i := range want {
+		if !strings.EqualFold(want[i], got[i]) && !strings.EqualFold(alias[i], got[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func shortSlotPath(path string) string {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return ""
+	}
+	var buf [32768]uint16
+	n, err := windows.GetShortPathName(name, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || n >= uint32(len(buf)) {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
 // GitHub Runner updates can replace bin with a junction to a versioned
 // directory. Accept only a direct, private sibling in this exact slot.
 // Rebuild its path from the slot before opening it, then compare identities.
@@ -34,7 +72,7 @@ func pinWindowsBin(dir string) (func(), bool) {
 	base := filepath.Base(target)
 	if !filepath.IsAbs(target) || len(filepath.VolumeName(target)) != 2 ||
 		filepath.Clean(target) != target || !versionedRunnerBin.MatchString(base) ||
-		!strings.EqualFold(filepath.Dir(target), dir) {
+		!sameWindowsSlot(dir, filepath.Dir(target)) {
 		unpin()
 		return nil, false
 	}
@@ -108,9 +146,12 @@ func windowsSlotProcesses(ctx context.Context, dir string) (classicProcesses, er
 	if err != nil || !bin.IsDir() {
 		return result, ErrUnavailable
 	}
-	slot, err := os.Stat(dir)
-	if err != nil || !slot.IsDir() {
-		return result, ErrUnavailable
+	// An update can leave a previous listener or worker in a versioned
+	// directory. Compare file identities with this slot's own directories;
+	// another slot's layout is independent of the current registration.
+	versions, err := slotVersions(ctx, dir)
+	if err != nil {
+		return result, err
 	}
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -144,20 +185,7 @@ func windowsSlotProcesses(ctx context.Context, dir string) (classicProcesses, er
 			return result, ErrUnavailable
 		}
 		if !os.SameFile(bin, parent) {
-			// An update may have moved bin since an older process started.
-			// A sibling version still belongs to this slot, not a new owner.
-			resolved, err := filepath.EvalSymlinks(filepath.Dir(image))
-			if err != nil {
-				return result, ErrUnavailable
-			}
-			if !versionedRunnerBin.MatchString(filepath.Base(resolved)) {
-				continue
-			}
-			root, err := os.Stat(filepath.Dir(resolved))
-			if err != nil {
-				return result, ErrUnavailable
-			}
-			if !os.SameFile(root, slot) {
+			if !slices.ContainsFunc(versions, func(v os.FileInfo) bool { return os.SameFile(v, parent) }) {
 				continue
 			}
 			result.prior = true
@@ -175,6 +203,38 @@ func windowsSlotProcesses(ctx context.Context, dir string) (classicProcesses, er
 		return result, ErrUnavailable
 	}
 	return result, ctx.Err()
+}
+
+func slotVersions(ctx context.Context, dir string) ([]os.FileInfo, error) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	defer d.Close()
+	var versions []os.FileInfo
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entries, err := d.ReadDir(64)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || !versionedRunnerBin.MatchString(entry.Name()) {
+				continue
+			}
+			info, err := os.Lstat(filepath.Join(dir, entry.Name()))
+			if err != nil || !info.IsDir() {
+				return nil, ErrUnavailable
+			}
+			versions = append(versions, info)
+		}
+	}
+	return versions, nil
 }
 
 func runnerImage(pid uint32) (string, error) {

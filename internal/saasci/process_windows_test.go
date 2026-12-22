@@ -112,6 +112,20 @@ func TestWindowsVersionedBin(t *testing.T) {
 	if err := os.Mkdir(version, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if alias := shortSlotPath(slot); alias != "" {
+		if !sameWindowsSlot(slot, alias) || sameWindowsSlot(slot, alias+"-other") {
+			t.Fatal("short slot identity")
+		}
+		makeBinJunction(t, bin, filepath.Join(alias, filepath.Base(version)))
+		release, ok := pinWindowsBin(slot)
+		if !ok {
+			t.Fatal("short slot parent rejected")
+		}
+		release()
+		if err := os.Remove(bin); err != nil {
+			t.Fatal(err)
+		}
+	}
 	makeBinJunction(t, bin, version)
 	if privdir.PrivateChild(bin, true) {
 		t.Fatal("junction accepted by ordinary entry checks")
