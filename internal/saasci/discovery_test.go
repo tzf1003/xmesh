@@ -65,7 +65,7 @@ func TestClassicUserRunnerDiscovery(t *testing.T) {
 		var names []string
 		for _, r := range got.External {
 			if r.Managed || r.Adopted || r.Target != "team/build" || r.Status != "external" ||
-				runtime.GOOS == "windows" && r.TakeoverState != "discovery_only" {
+				runtime.GOOS == "windows" && r.TakeoverState != "classic_source" {
 				t.Fatal("unexpected ownership, platform state or repository")
 			}
 			names = append(names, r.Name)
@@ -85,13 +85,13 @@ func TestClassicUserRunnerDiscovery(t *testing.T) {
 	}
 }
 
-func TestDiscoveryOnlyRejectsTakeover(t *testing.T) {
+func TestUnmanagedWindowsPathRejectsTakeover(t *testing.T) {
 	m := sandbox(t, nil)
-	m.fleet.discoveryOnly = true
+	m.fleet.classic = &classicTakeover{}
 	dir := m.fleet.roots[0]
 	writeClassicRegistration(t, dir, 1)
 	got := manage(t, m, "discover", struct{}{}, "")
-	if len(got.External) != 1 || got.External[0].TakeoverState != "discovery_only" {
+	if len(got.External) != 1 || got.External[0].TakeoverState != "external_path" {
 		t.Fatal("missing read-only state")
 	}
 	in := request{ID: got.External[0].ID, Source: sample("github").Source, Mode: "host"}

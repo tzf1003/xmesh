@@ -20,6 +20,46 @@ import (
 	"github.com/tzf1003/xmesh/internal/filelock"
 )
 
+func TestAgentSourceProtectsOnlyLiveMigration(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	var empty *SourceLock
+	if empty.Protects(ctx, f.classic) {
+		t.Fatal("missing migration")
+	}
+	bound(t, f.classic)
+	if _, err := Import(ctx, f.classic, f.dst, origin); err != nil {
+		t.Fatal(err)
+	}
+	source, err := LockAgentSource(ctx, f.dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Release()
+	if !source.Protects(ctx, f.classic) || source.Protects(ctx, f.dst) || source.Protects(ctx, f.work) {
+		t.Fatal("source selection")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if source.Protects(cancelled, f.classic) {
+		t.Fatal("cancelled verification")
+	}
+	put(t, f.classic, "device-runtime.lock", []byte("new lock"))
+	if source.Protects(ctx, f.classic) {
+		t.Fatal("unexpected runtime lock")
+	}
+	if err := os.Remove(filepath.Join(f.classic, "device-runtime.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if !source.Protects(ctx, f.classic) {
+		t.Fatal("original source no longer recognized")
+	}
+	source.Release()
+	if source.Protects(ctx, f.classic) {
+		t.Fatal("expired source accepted")
+	}
+}
+
 func TestSourceLockProcess(t *testing.T) {
 	// The child can only address a test-specific relative path under its
 	// private working directory, and never performs automatic discovery.

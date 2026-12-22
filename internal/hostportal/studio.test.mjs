@@ -240,6 +240,36 @@ test('CI explains external startup detection and gates unsafe takeovers', async 
   assert.ok(!calls.some(c => c.op === 'deploy'));
 });
 
+test('Windows classic takeover verifies one slot and preserves the registration', async t => {
+  const states = { classic_ready: '可接管', classic_source: '待核对节点', external_path: '安装位置',
+    windows_service: '服务托管中', windows_active: '原进程运行中', busy: '忙碌', discovery_only: '更新 Agent' };
+  const external = Object.keys(states).map(key => ({ ...runner, managed: false, status: 'external',
+    takeover_state: key, name: 'win-' + key, id: 'external-' + key, labels: [], autostart: false }));
+  const { page, click, call, calls, mobile } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external } } }),
+  });
+  for (const [key, hint] of Object.entries(states)) {
+    const card = page.locator('.st-panel .st-panel').filter({ has: page.getByRole('heading', { name: 'win-' + key, exact: true }) });
+    await expect(card).toContainText(hint);
+    const button = card.getByRole('button', { name: '接管', exact: true });
+    if (key === 'classic_ready') await expect(button).toBeEnabled();
+    else await expect(button).toBeDisabled();
+  }
+  await mobile();
+  await page.getByRole('button', { name: '接管', exact: true, disabled: false }).click();
+  await click('预览变更');
+  for (const hint of ['独占锁', 'GitHub', '保留原标签', '工作目录和缓存', '恢复到停止状态', '本机账户权限']) {
+    await expect(page.locator('.st-root')).toContainText(hint);
+  }
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+  await mobile();
+  await click('确认接管');
+  const { request_id, ...payload } = await call('deploy');
+  assert.deepEqual(payload, { op: 'deploy', kind: 'ci', id: ci.id, revision: ci.revision, devices: ['a'],
+    takeover: true, input: { id: external[0].id, mode: 'host', preserve_registration: true, runner_name: external[0].name } });
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
+});
+
 test('CI prefers the last matching source on this device without changing the binding', async t => {
   const other = { ...ci, name: '另一个账号', id: 'other' };
   const external = [{ ...runner, managed: false, status: 'external', takeover_state: 'standalone' }];

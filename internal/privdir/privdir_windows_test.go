@@ -229,6 +229,41 @@ func Test_WindowsPrivdirDescriptorPolicy(t *testing.T) {
 	}
 }
 
+func TestWindowsPrivateChild(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private")
+	if err := Ensure(root); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "bin")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "example")
+	if err := os.WriteFile(file, []byte("example"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !PrivateChild(dir, true) || !PrivateChild(file, false) || PrivateChild(dir, false) || PrivateChild(file, true) {
+		t.Fatal("inherited access or entry type")
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Link(file, alias); err != nil {
+		t.Fatal(err)
+	}
+	if PrivateChild(file, false) || PrivateChild(alias, false) {
+		t.Fatal("multiply linked executable")
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := GrantRead(file, "S-1-5-11"); err != nil {
+		t.Fatal(err)
+	}
+	before := sddlOf(t, file)
+	if PrivateChild(file, false) || before != sddlOf(t, file) {
+		t.Fatal("shared file accepted or ACL changed during inspection")
+	}
+}
+
 func Test_WindowsPrivdirGrantRead(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := Ensure(dir); err != nil {

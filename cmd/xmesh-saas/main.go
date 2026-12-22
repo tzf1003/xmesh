@@ -32,7 +32,7 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.24"
+var version = "v0.1.0-saas.25"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas install --offline 已验签的发行目录 [--server https://xs2api.com] [--source 原状态目录] [--background] [--readonly] [--route private-direct|relay]
@@ -79,6 +79,7 @@ func main() {
 }
 
 type options struct {
+	classicSource                   *saasmigrate.SourceLock
 	approved                        *switchApproval
 	command                         string
 	offline, installed              string
@@ -332,10 +333,11 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 			return errors.New("设备状态路径无效")
 		}
 	}
-	release, err := saasmigrate.LockSource(ctx, state)
+	o.classicSource, err = saasmigrate.LockAgentSource(ctx, state)
 	if err != nil {
 		return err
 	}
+	release := o.classicSource.Release
 	defer func() {
 		if release != nil {
 			release()
@@ -645,7 +647,7 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	if o.command == "enable" || o.background {
 		return nil
 	}
-	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, Terminal: next.Terminal, DeviceFiles: next.DeviceFiles, Route: o.route, Output: out})
+	return saasagent.Run(ctx, saasagent.Options{ClassicSource: o.classicSource, LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, Terminal: next.Terminal, DeviceFiles: next.DeviceFiles, Route: o.route, Output: out})
 }
 
 func describeGrant(out io.Writer, grant consent) {

@@ -55,7 +55,7 @@ rtk xmesh-saas approve --server https://xs2api.com --terminal on --device-files 
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.24) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.25) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com
@@ -127,7 +127,11 @@ xmesh-saas switch
 
 ### 查找经典版运行器
 
-升级设备上的 SaaS Agent 后，打开该设备的「CI 运行器」，点击「发现运行器」。原来的 GitHub 仓库级注册会出现在「外部运行器」中。Windows 实例标记为「仅发现」，保留原有注册和目录。自定义目录见[运行器发现范围](contracts/saas-control.md#发现经典版运行器)。
+升级设备上的 SaaS Agent 后，打开该设备的「CI 运行器」，点击「发现运行器」。原来的 GitHub 仓库级注册会出现在「外部运行器」中。自定义目录见[运行器发现范围](contracts/saas-control.md#发现经典版运行器)。
+
+Windows 上，从经典节点切换到 SaaS 后，找到标记为「可接管」的实例，点击「接管」。选择有权读取该仓库运行器状态的 GitHub 来源，核对名称、仓库和本机执行账户，点击「预览变更」和「确认接管」。看到「已接管」且状态为在线或忙碌，表示交接完成。每个实例单独确认，保留原注册、标签、工作目录和缓存。
+
+如果实例仍在运行，请在原管理端暂停调度，等待作业结束并停止原监听后重新发现。请保留经典版的运行器绑定，普通解绑可能会注销并删除原目录。其他状态见 [Windows 接管条件](contracts/saas-control.md#在-windows-接管经典版-github-runner)。
 
 ### 回退到经典版
 

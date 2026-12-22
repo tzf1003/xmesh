@@ -29,12 +29,14 @@ import (
 	"github.com/tzf1003/xmesh/internal/role/agent"
 	"github.com/tzf1003/xmesh/internal/saasci"
 	"github.com/tzf1003/xmesh/internal/saaslink"
+	"github.com/tzf1003/xmesh/internal/saasmigrate"
 	"github.com/tzf1003/xmesh/internal/saaspi"
 	"github.com/tzf1003/xmesh/internal/saasquic"
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 type Options struct {
+	ClassicSource   *saasmigrate.SourceLock
 	STUN            string
 	Login           Login
 	LegacyConnector bool
@@ -137,7 +139,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	defer func() { s.current.Close() }()
 	s.pi = saaspi.New(dir)
-	s.ci, err = saasci.New(ctx, dir)
+	s.ci, err = saasci.NewWithClassicSource(ctx, dir, opt.ClassicSource)
 	if err != nil {
 		s.ci = nil
 		s.logMessage("error", "CI 运行器初始化失败，请检查本机配置。")

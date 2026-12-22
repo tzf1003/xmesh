@@ -73,6 +73,7 @@ func (h *jobHistory) handler(in request) func(string) {
 
 type listener struct {
 	mu          sync.Mutex
+	pid         int
 	provider    string
 	forgejo     forgejoTask
 	giteaTaskID string
@@ -215,13 +216,15 @@ func startListener(parent context.Context, in request, dir string, emit func(str
 		cmd.Stdout = p
 	}
 	cmd.Stderr = p
-	if err := cmd.Start(); err != nil {
+	wait, err := startRunnerCommand(ctx, cmd, in, p)
+	if err != nil {
 		cancel()
 		return nil, ErrUnavailable
 	}
+	p.pid = cmd.Process.Pid
 	go func() {
 		defer close(p.done)
-		_ = cmd.Wait()
+		_ = wait()
 		p.exited.Store(true)
 		if ctx.Err() != nil {
 			cleanup()

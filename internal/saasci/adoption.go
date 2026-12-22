@@ -133,8 +133,23 @@ func (f *fleet) adopt(ctx context.Context, i *instance, in request, ext external
 		return "ci_failed"
 	}
 	f.items[in.ID] = i
-	if err := f.publish(func() bool { return ctx.Err() == nil && i.adoptionReady() }); err != nil {
+	var finalErr error
+	if err := f.publish(func() bool {
+		// Recheck after fsync. A provider session alone could belong to
+		// another machine. Require the listener started by this transaction.
+		if f.classic != nil {
+			if pid := i.processes[0].pid; pid <= 0 {
+				finalErr = errRunnerUnverified
+			} else {
+				_, finalErr = f.classic.probe(ctx, ext, pid)
+			}
+		}
+		return finalErr == nil && i.ownsRegistration() && ctx.Err() == nil && i.adoptionReady()
+	}); err != nil {
 		delete(f.items, in.ID)
+		if finalErr != nil {
+			return ciCode(finalErr)
+		}
 		if ctx.Err() != nil {
 			return ciCode(ctx.Err())
 		}

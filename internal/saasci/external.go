@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -79,36 +78,6 @@ func classicCIRoots(config string) []string {
 		roots = append(roots, direct)
 	}
 	return roots
-}
-
-func runnerProcess(ctx context.Context, dir string, workerOnly bool) (bool, error) {
-	if runtime.GOOS == "darwin" {
-		return macRunnerActive(ctx, dir, workerOnly)
-	}
-	if runtime.GOOS == "windows" {
-		return false, ErrUnavailable
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	// Request executable names only, never arguments or process environments.
-	out, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "comm=").Output()
-	if err != nil {
-		return false, ErrUnavailable
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		path := strings.TrimSpace(line)
-		name := filepath.Base(path)
-		if name != "Runner.Worker" && (workerOnly || name != "Runner.Listener") {
-			continue
-		}
-		if !filepath.IsAbs(path) {
-			return false, ErrUnavailable
-		}
-		if filepath.Clean(filepath.Dir(filepath.Dir(path))) == dir {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func inspect(dir string) (external, bool) {
@@ -246,10 +215,11 @@ func matches(ext external, in request) bool {
 	return s.Provider == "github" && (s.AuthType == "pat" || s.AuthType == "app_token") && strings.EqualFold(strings.TrimRight(s.BaseURL, "/"), ext.BaseURL) && (s.Scope == "" || s.Scope == "repo") && (s.Repo == "" || s.Repo == ext.Repo) && (s.Target == "" || s.Target == ext.Repo) && (in.Target == "" || in.Target == ext.Repo) && (in.Name == "" || in.Name == ext.Name)
 }
 func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
-	// Restoring a saved binding must obey the same platform limit as a new
-	// takeover, including before creation of the directory lock.
-	if f.discoveryOnly {
-		return ErrNotAllowed
+	// Restoration and a fresh takeover share the same local admission check.
+	if f.classic != nil {
+		if _, err := f.classic.probe(ctx, ext, 0); err != nil {
+			return err
+		}
 	}
 	path := filepath.Join(ext.dir, ".xmesh-manager.lock")
 	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -273,6 +243,10 @@ func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
 func (f *fleet) checkStopped(ctx context.Context, i *instance) error {
 	if !i.ownsRegistration() {
 		return ErrNotAllowed
+	}
+	if f.classic != nil {
+		_, err := f.classic.probe(ctx, external{dir: i.dir}, 0)
+		return err
 	}
 	if active, err := f.running(ctx, i.dir, false); err != nil || active {
 		return ErrNotAllowed

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tzf1003/xmesh/internal/saasmigrate"
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
@@ -42,27 +43,27 @@ type instance struct {
 }
 
 type fleet struct {
-	ctx           context.Context
-	dir           string
-	gate          chan struct{}
-	transferID    string
-	transferDone  chan struct{}
-	client        *http.Client
-	items         map[string]*instance
-	jobs          jobHistory
-	roots         []string
-	discoveryOnly bool
-	prepare       func(context.Context, request, string, bool) error
-	start         func(context.Context, request, string, func(string)) (*listener, error)
-	running       func(context.Context, string, bool) (bool, error)
-	service       func(context.Context, external, string) (handoff, error)
+	ctx          context.Context
+	dir          string
+	gate         chan struct{}
+	transferID   string
+	transferDone chan struct{}
+	client       *http.Client
+	items        map[string]*instance
+	jobs         jobHistory
+	roots        []string
+	classic      *classicTakeover
+	prepare      func(context.Context, request, string, bool) error
+	start        func(context.Context, request, string, func(string)) (*listener, error)
+	running      func(context.Context, string, bool) (bool, error)
+	service      func(context.Context, external, string) (handoff, error)
 }
 
-func openFleet(ctx context.Context, dir string, transport http.RoundTripper) (*fleet, error) {
+func openFleet(ctx context.Context, dir string, transport http.RoundTripper, source *saasmigrate.SourceLock) (*fleet, error) {
 	f := &fleet{ctx: ctx, dir: dir, gate: make(chan struct{}, 1), items: map[string]*instance{},
 		roots: filepath.SplitList(os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS")), running: runnerProcess, service: oldService,
-		discoveryOnly: runtime.GOOS == "windows",
-		client:        &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	f.platformTakeover(source.Protects)
 	f.start = startListener
 	f.prepare = f.configure
 	path := filepath.Join(dir, fleetFile)
@@ -276,16 +277,13 @@ func (f *fleet) snapshot(ctx context.Context, discover bool) saaswire.CIResult {
 				candidates = append(candidates, ext)
 			}
 		}
-		if f.discoveryOnly {
-			for _, e := range candidates {
-				e.TakeoverState = "discovery_only"
-				out.External = append(out.External, e.bindingView)
-			}
-			return out
-		}
 		out.External = probeInventory(ctx, candidates, func(c context.Context, e external) string {
 			if e.ID == f.transferID {
 				return "transferring"
+			}
+			if f.classic != nil {
+				state, _ := f.classic.probe(c, e, 0)
+				return state
 			}
 			return takeoverState(c, e)
 		})
@@ -385,11 +383,6 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 	var ext external
 	if adopt {
-		// Reject stale console requests before contacting the provider or
-		// acquiring a lease in a directory whose owner we cannot verify.
-		if f.discoveryOnly {
-			return "ci_not_allowed"
-		}
 		var ok bool
 		ext, ok = f.findContext(ctx, in.ID)
 		if ctx.Err() != nil {
@@ -441,6 +434,11 @@ func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 	}
 	i := &instance{record: record{Request: public, Adopted: adopt}, dir: f.path(in.ID)}
 	if adopt {
+		if f.classic != nil {
+			if _, err := f.classic.probe(ctx, ext, 0); err != nil {
+				return ciCode(err)
+			}
+		}
 		return f.adopt(ctx, i, in, ext)
 	}
 	if err := os.Mkdir(i.dir, 0700); err != nil {
@@ -544,6 +542,17 @@ func (f *fleet) change(ctx context.Context, id, action string) string {
 	}
 	if i.Adopted && action == "ci.upgrade" {
 		return "ci_not_allowed"
+	}
+	// A busy or unverifiable slot at boot has a saved owner but no lease.
+	// Recover only the exact registration after the conflict has cleared.
+	if f.classic != nil && i.Adopted && i.lease == nil && !remove && action != "ci.pause" && action != "ci.drain" {
+		ext, ok := f.findContext(ctx, id)
+		if !ok || !matches(ext, i.Request) {
+			return "ci_not_allowed"
+		}
+		if err := f.claim(ctx, i, ext); err != nil {
+			return ciCode(err)
+		}
 	}
 	// A Worker can be visible before its start line reaches the local log.
 	// Do not stop an adopted slot on the strength of an idle log alone.

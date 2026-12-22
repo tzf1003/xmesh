@@ -105,12 +105,49 @@ func (g *guard) check(ctx context.Context) error {
 // and defer the returned release until shutdown. Import holds its own guard
 // through publication. Reacquiring here also detects restarts in between.
 func LockSource(ctx context.Context, destination string) (release func(), err error) {
+	source, err := LockAgentSource(ctx, destination)
+	if err != nil {
+		return nil, err
+	}
+	return source.Release, nil
+}
+
+// SourceLock keeps the classic node excluded for the Agent's lifetime.
+// Consumers can verify the live guard, but cannot select a new source.
+type SourceLock struct{ held *guard }
+
+func (s *SourceLock) Release() {
+	if s != nil && s.held != nil {
+		s.held.close()
+	}
+}
+
+// Protects checks the original directory and its locks again before a
+// component starts using a resource left behind by the classic node.
+func (s *SourceLock) Protects(ctx context.Context, dir string) bool {
+	if s == nil || s.held == nil || ctx.Err() != nil {
+		return false
+	}
+	g := s.held
+	if g.locks["device-runtime.lock"] == nil && g.locks["identity-v2/identity.lock"] == nil {
+		return false
+	}
+	got, err := os.Lstat(dir)
+	if err != nil || !got.IsDir() {
+		return false
+	}
+	pinned, err := g.root.Stat(".")
+	return err == nil && os.SameFile(got, pinned) && g.check(ctx) == nil
+}
+
+// LockAgentSource returns an empty guard for a fresh SaaS installation.
+func LockAgentSource(ctx context.Context, destination string) (*SourceLock, error) {
 	m, err := verifyBackup(destination)
 	if err != nil {
 		return nil, err
 	}
 	if m.Source == "" {
-		return func() {}, nil
+		return &SourceLock{}, nil
 	}
 	g, err := lockState(ctx, m.Source)
 	if err != nil {
@@ -128,5 +165,5 @@ func LockSource(ctx context.Context, destination string) (release func(), err er
 		g.close()
 		return nil, errChanged
 	}
-	return g.close, nil
+	return &SourceLock{held: g}, nil
 }

@@ -82,6 +82,36 @@ func (p principals) dacl(directory bool) (*windows.SECURITY_DESCRIPTOR, *windows
 	return sd, acl, nil
 }
 
+// PrivateChild verifies an existing directory or file under a protected root.
+// Its ACL may be inherited. Open the entry itself and inspect one handle so
+// a junction, application alias or multiply linked file cannot qualify.
+func PrivateChild(path string, directory bool) bool {
+	p, err := currentPrincipals()
+	if err != nil {
+		return false
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	h, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(h, &info) != nil ||
+		info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 ||
+		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory ||
+		!directory && info.NumberOfLinks != 1 {
+		return false
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	return err == nil && p.ownerProblem(sd) == "" && p.daclProblem(sd, false) == ""
+}
+
 // ownerProblem reports an owner who could rewrite the DACL later. Only the
 // running account, SYSTEM and Administrators are acceptable owners; a directory
 // owned by anyone else cannot be made private by changing its DACL.

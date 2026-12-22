@@ -19,7 +19,7 @@ import (
 // in-memory network. Use the same host selection as the production clients.
 func testManager(t *testing.T, ctx context.Context, dir string, server *httptest.Server) *Manager {
 	t.Helper()
-	m, err := newManager(ctx, dir, server.Client().Transport)
+	m, err := newManager(ctx, dir, server.Client().Transport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestRejectUnsafeState(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(m.dir, "bindings.json"), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := newManager(t.Context(), dir, srv.Client().Transport); got != nil || !errors.Is(err, errState) {
+		if got, err := newManager(t.Context(), dir, srv.Client().Transport, nil); got != nil || !errors.Is(err, errState) {
 			t.Fatal("accepted untrusted state or leaked the directory lock")
 		}
 	}

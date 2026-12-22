@@ -211,5 +211,5 @@ python3 docs/contracts/schemas/check_examples.py
 | --- | --- |
 | CON-SAAS-01 | 离线模型下发、租户隔离、请求去重、密钥轮换和加密信封 |
 | CON-SAAS-02 | 连接中断后回读实际配置，避免重复执行 |
-| CON-SAAS-03 | 运行器绑定回读、来源引用保护和解绑。`TestClassicUserRunnerDiscovery` 和 `TestClassicDiscoveryDirectoryScope` 验证跨平台用户目录、动态发现、去重和本机路径限制 |
+| CON-SAAS-03 | 运行器绑定回读、来源引用保护和解绑。`TestClassicUserRunnerDiscovery` 和 `TestClassicDiscoveryDirectoryScope` 验证跨平台用户目录、动态发现、去重和本机路径限制。`TestClassicTakeoverTransaction`、`TestAgentSourceProtectsOnlyLiveMigration`、`TestWindowsPrivateChild` 和 `TestWindowsClassicTakeover` 覆盖 Windows 接管、原节点锁、目录权限、作业拦截、回退、重启及相邻实例保护 |
 | CON-SAAS-04 | `TestSwitchToManagedAgentAndBack` 验证配对或沿用登记、管理回读、原节点锁、回退和再次切换。`TestSwitchPreviewConsentAndRecovery`、`TestSwitchCancellationAndInterruptedRollback`、`TestInstallTakeover*` 与 `TestClassic*` 覆盖普通安装确认、卸载次序、程序归属、备份冲突、失败恢复和启动设置。`TestClassicOOMPolicyRollback`、`TestSwitchRootPolicyBoundaries` 和 `TestInstallRootToShare` 验证 systemd 补充配置、禁止目录和缩小后的工作区授权 |

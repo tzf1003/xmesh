@@ -660,7 +660,12 @@ function takeoverStatus(r) {
     return { label: '忙碌', blocked: true, hint: ciFailure('ci_busy') };
   }
   switch (r.takeover_state) {
-    case 'discovery_only': return { label: '仅发现', blocked: true, hint: '已发现 Windows 上的外部运行器。当前客户端仅支持查看，暂不支持自动接管。' };
+    case 'discovery_only': return { label: '仅发现', blocked: true, hint: '已发现 Windows 上的外部运行器。请在设备总览更新 Agent，然后重新发现运行器。' };
+    case 'classic_ready': return { label: '可接管', hint: 'Windows 经典版运行器已停止。接管会保留 GitHub 注册、标签、工作目录和缓存。', step: '复核经典节点的独占锁和原进程状态' };
+    case 'classic_source': return { label: '待核对节点', blocked: true, hint: '当前 Agent 未能核验原节点的独占锁。请确认这台设备已从对应的经典节点切换到 SaaS，再重新发现。' };
+    case 'external_path': return { label: '仅发现', blocked: true, hint: 'Windows 支持接管经典节点 CI 目录中的编号实例。请核对运行器的安装位置。' };
+    case 'windows_service': return { label: '服务托管中', blocked: true, hint: '检测到原 Windows 服务登记或服务进程。请先核对原服务的托管方式，保留 GitHub 注册。' };
+    case 'windows_active': return { label: '原进程运行中', blocked: true, hint: '请在原管理端暂停调度，等作业完成并停止原监听进程后重新发现。' };
     case 'transferring': return { label: '交接中', blocked: true, hint: '正在等待 GitHub 会话切换，请在下发任务中查看结果。' };
     case 'standalone': return { label: '独立运行', hint: '检测到独立运行的 Runner。接管前请暂停新作业调度。', step: '停止原独立进程并等待它退出' };
     case 'service': return { label: '服务启动', hint: '检测到原启动服务。接管前请暂停新作业调度。', step: '停止原启动服务并等待进程退出' };
@@ -674,6 +679,11 @@ function takeoverStatus(r) {
 }
 function takeoverPlan(r) {
   const { label, hint, step } = takeoverStatus(r);
+  if (r.takeover_state === 'classic_ready') {
+    return stack(row(title('接管预检'), pill(label)), note(hint),
+      note(`设备将${step}，确认 GitHub 端空闲且离线后，在原目录启动此实例。监听进程就绪且 GitHub 确认在线后，SaaS 将保存托管记录并随 Agent 启动。`),
+      note('若接管失败，设备会等已接收的作业完成，再恢复到停止状态。'), note(`绑定 ${r.id}`));
+  }
   return stack(row(title('接管预检'), pill(label)), note(hint),
     note(`设备会核对运行器身份和作业状态。确认空闲后，设备将${step}，再由 SaaS 启动并接管。保留原注册和工作目录。等待 GitHub 释放会话可能需要几分钟。`),
     note(`绑定 ${r.id}`));
@@ -808,7 +818,7 @@ async function deploy(v, item, external, imported) {
       const values = settings.labels || [];
       summary = stack(title(`${name.value} · ${mode.selectedOptions[0].text}`),
         note(`${scopes[s.provider][settings.scope || 'repo']} · ${settings.target || settings.repo || s.base_url}`),
-        note(`标签 · ${values.join('、') || '默认'}`), external ? takeoverPlan(external) :
+        note(`标签 · ${values.join('、') || (external ? '保留原标签' : '默认')}`), external ? takeoverPlan(external) :
           note(`并发 ${settings.concurrency} · 开机启动${settings.autostart ? '开启' : '关闭'} · 忙碌防休眠${settings.keep_awake ? '开启' : '关闭'}`),
         validation.textContent ? note(validation.textContent) : null,
         input.mode === 'host' ? note('作业将使用本机账户权限。') : null);
@@ -1100,7 +1110,7 @@ function bindingSettings(external) {
   const target = input('target');
   const count = input('concurrency', external?.concurrency || 1, 'number');
   count.min = '1'; count.max = '8';
-  const auto = toggle('开机启动', external?.autostart ?? true);
+  const auto = toggle('开机启动', true);
   const awake = toggle('忙碌时防休眠', external?.keep_awake ?? true);
   const node = stack(grid(field('绑定类型', scope), field('目标', target)),
     grid(field('并发数量', count), row(auto.label, awake.label)));

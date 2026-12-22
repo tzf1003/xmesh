@@ -16,6 +16,7 @@ import (
 
 	"github.com/tzf1003/xmesh/internal/ci"
 	"github.com/tzf1003/xmesh/internal/config"
+	"github.com/tzf1003/xmesh/internal/saasmigrate"
 )
 
 // Runner is the entire owner-visible projection of a supervised instance.
@@ -47,10 +48,15 @@ type Manager struct {
 
 // New opens the device state once for both management protocols.
 func New(ctx context.Context, stateDir string) (*Manager, error) {
-	return newManager(ctx, stateDir, nil)
+	return NewWithClassicSource(ctx, stateDir, nil)
 }
 
-func newManager(ctx context.Context, stateDir string, transport http.RoundTripper) (*Manager, error) {
+// NewWithClassicSource borrows the Agent's source lock for the manager's lifetime.
+func NewWithClassicSource(ctx context.Context, stateDir string, source *saasmigrate.SourceLock) (*Manager, error) {
+	return newManager(ctx, stateDir, nil, source)
+}
+
+func newManager(ctx context.Context, stateDir string, transport http.RoundTripper, source *saasmigrate.SourceLock) (*Manager, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -69,7 +75,7 @@ func newManager(ctx context.Context, stateDir string, transport http.RoundTrippe
 	m.edits = make(chan struct{}, 1)
 	m.ctx, m.cancel = context.WithCancel(ctx)
 	m.done = make(chan struct{})
-	m.fleet, err = openFleet(m.ctx, dir, transport)
+	m.fleet, err = openFleet(m.ctx, dir, transport, source)
 	if err != nil {
 		m.cancel()
 		lock.Close()

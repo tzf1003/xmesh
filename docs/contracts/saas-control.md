@@ -60,7 +60,26 @@ CI 绑定使用已保存的来源和结构化字段。粘贴的厂商命令仅�
 
 `ci.list` 和 `ci.discover` 只读检查当前系统用户的经典版配置目录。Windows 使用 `%APPDATA%\xmesh`，Linux 使用 `$XDG_CONFIG_HOME/xmesh`（默认 `~/.config/xmesh`），macOS 使用 `~/Library/Application Support/xmesh`。每次发现都会重新查找 `<节点>/ci/<绑定>/<实例编号>/.runner`，保留已有的直接安装目录及 macOS 登录项发现。设备端可用 `XMESH_SAAS_CI_RUNNER_DIRS` 指定本机绝对目录列表，替代默认发现范围。Windows 用分号分隔，其他系统用冒号。更改后请重启 Agent。
 
-仅列出可识别的持久 GitHub 仓库级注册。发现最多访问 512 个候选目录、返回 32 个实例。Windows 的外部实例返回 `takeover_state=discovery_only`，控制台显示「仅发现」并禁用自动接管。发现保留现有进程、注册和工作目录。托管实例数与外部发现结果分开统计。
+仅列出可识别的持久 GitHub 仓库级注册。发现最多访问 512 个候选目录、返回 32 个实例。发现保留现有进程、注册和工作目录。托管实例数与外部发现结果分开统计。
+
+### 在 Windows 接管经典版 GitHub Runner
+
+设备从经典节点切换到 SaaS 后，Agent 持有原状态目录的独占锁。发现阶段只读检查该目录下的 `ci/<绑定>/<正整数编号>`、目录与程序的访问权限、服务登记和本机进程。
+
+每次只交接一台设备上的一个实例。控制台提交请求 ID、目标设备、来源 ID 及版本和接管标志。接管参数使用设备返回的绑定 ID、`mode=host`、`preserve_registration=true` 和可选的运行器名称。平台用名称展示任务，Agent 根据绑定 ID 在本地查找并核验目录和进程。
+
+| `takeover_state` | 操作 |
+| --- | --- |
+| `classic_ready` | 选择 GitHub 访问令牌或应用安装令牌来源，预览并确认接管 |
+| `busy`、`windows_active` | 先暂停调度，等待作业完成和原监听退出 |
+| `windows_service` | 核对原服务托管方式，保留 GitHub 注册 |
+| `classic_source`、`external_path` | 核对已切换的经典节点和编号实例目录 |
+| `unverified`、`unavailable` | 核对程序、目录权限和进程状态后重新发现 |
+| `discovery_only` | 旧版 Windows Agent 只支持发现，请更新后再试 |
+
+确认后，设备核对仓库、注册编号、名称和 GitHub 作业状态，取得实例目录锁，复查本机空闲和远端离线后在原目录启动监听进程。新进程受 Windows 作业对象管理。保存前再次核验原节点锁、目录、注册、监听进程身份及就绪状态，且 GitHub 必须已经报告在线。接管过程只查询 GitHub 注册，保留注册凭据、标签、工作目录和构建缓存。已接收作业时，失败回退会等待作业结束再停止本次启动的进程。
+
+Agent 重启、修复和恢复时复核归属及进程状态。发现冲突后保留原实例，清除冲突后可选「修复」。解绑会停止 SaaS 监听、释放该实例的目录锁并保留原注册。节点回退前应先排空运行器。
 
 ### 在 macOS 接管独立运行的 GitHub Runner
 
