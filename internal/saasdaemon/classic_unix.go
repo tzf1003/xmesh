@@ -126,12 +126,16 @@ func (s service) classicInfo(ctx context.Context) (Classic, error) {
 		if err != nil {
 			return c, err
 		}
-		out, err := s.run(ctx, s.tool, "", "--user", "show", "--property=FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,UnitFileState", s.name+".service")
+		out, err := s.run(ctx, s.tool, "", "--user", "show", "--property=FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,UnitFileState,OOMPolicy", s.name+".service")
 		if err != nil {
 			return c, errClassicState
 		}
 		props := serviceFields(out, "=")
-		if props["FragmentPath"] != s.path() || props["DropInPaths"] != "" || props["NeedDaemonReload"] != "no" {
+		if props["FragmentPath"] != s.path() || props["NeedDaemonReload"] != "no" {
+			return c, errClassicChanged
+		}
+		c.DropInDigest, err = s.classicDropIn(props)
+		if err != nil {
 			return c, errClassicChanged
 		}
 		switch props["ActiveState"] {

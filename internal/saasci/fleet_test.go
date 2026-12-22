@@ -68,6 +68,8 @@ func sandbox(t *testing.T, handler http.HandlerFunc) *Manager {
 	m := testManager(t, t.Context(), t.TempDir(), httptest.NewTestServer(t, handler))
 	f := m.fleet
 	f.start = fakeStart
+	// This harness supplies its own worker and service ownership probes.
+	f.discoveryOnly = false
 	f.running = func(context.Context, string, bool) (bool, error) { return false, nil }
 	f.service = func(context.Context, external, string) (handoff, error) { return handoff{}, ErrNotAllowed }
 	f.prepare = func(context.Context, request, string, bool) error { return nil }

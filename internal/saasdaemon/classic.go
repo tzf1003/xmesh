@@ -20,6 +20,7 @@ type Classic struct {
 	Name         string `json:"name"`
 	Source       string `json:"source"`
 	Digest       string `json:"digest"`
+	DropInDigest string `json:"drop_in_digest,omitempty"`
 	Enabled      bool   `json:"enabled"`
 	Loaded       bool   `json:"loaded"`
 	Running      bool   `json:"running"`
@@ -155,7 +156,9 @@ func classicSource(args []string, platform string) (string, error) {
 }
 
 func (c Classic) sameRegistration(live Classic) bool {
-	return c.Name == live.Name && c.Source == live.Source && c.DefaultState == live.DefaultState && c.Digest != "" && c.Digest == live.Digest && (c.Executable == "" || c.Executable == live.Executable)
+	return c.Name == live.Name && c.Source == live.Source && c.DefaultState == live.DefaultState &&
+		c.Digest != "" && c.Digest == live.Digest && c.DropInDigest == live.DropInDigest &&
+		(c.Executable == "" || c.Executable == live.Executable)
 }
 
 func (c Classic) Validate(ctx context.Context) error {
@@ -166,7 +169,8 @@ func (c Classic) Validate(ctx context.Context) error {
 }
 
 func (c Classic) manager() (service, error) {
-	if !classicName.MatchString(c.Name) || !validPath(c.Source) || len(c.Digest) != sha256.Size*2 {
+	if !classicName.MatchString(c.Name) || !validPath(c.Source) || len(c.Digest) != sha256.Size*2 ||
+		c.DropInDigest != "" && (runtime.GOOS != "linux" || len(c.DropInDigest) != sha256.Size*2) {
 		return service{}, errClassicChanged
 	}
 	s, err := currentUser()

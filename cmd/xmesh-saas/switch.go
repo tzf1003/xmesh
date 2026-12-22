@@ -303,6 +303,9 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 				return err
 			}
 			prior = previous
+			if plan.RootToShare && previous.Workspace != plan.Workspace {
+				return errors.New("已授权的工作区与本次接管范围不同，请核对本机授权")
+			}
 			work = previous.Workspace
 		}
 	}
@@ -320,6 +323,10 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 		binding = "沿用同平台登记"
 	}
 	fmt.Fprintf(out, "旧节点 %s（%s）\n平台 %s，%s\n工作区 %s\n", old.Name, old.Source, o.server, binding, work)
+	if plan.RootToShare {
+		fmt.Fprintln(out, "旧节点使用磁盘根目录。确认后将使用上述独立工作区，控制台文件管理限于该目录，交互式终端关闭。")
+		o.terminal, o.deviceFiles = "off", "off"
+	}
 	if plan.Gateway || plan.Ingress {
 		fmt.Fprintln(out, "本次接入单角色 Agent。旧节点的网关或入口会随服务一起停止。")
 	}
@@ -357,6 +364,9 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 		fmt.Fprintln(out, "已登记的租户", b.TenantID)
 	}
 	o.approved.grant, _ = bindingConsent(prior, o.approved.grant)
+	if err := o.approved.grant.SetConsole(o.terminal, o.deviceFiles); err != nil {
+		return err
+	}
 	describeGrant(out, o.approved.grant)
 	prompt := "请先完成旧节点任务。确认上述授权并切换？"
 	if removal != nil {
@@ -371,7 +381,7 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 		}
 		return errors.New("已取消切换")
 	}
-	if useDefault {
+	if useDefault || plan.RootToShare {
 		o.workspace, err = workspace("", root)
 	} else {
 		o.workspace, err = workspace(work, root)

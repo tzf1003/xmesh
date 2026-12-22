@@ -1,6 +1,7 @@
 package saasmigrate
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,46 @@ import (
 
 	"github.com/tzf1003/xmesh/internal/filelock"
 )
+
+func TestSwitchRootPolicyBoundaries(t *testing.T) {
+	f := setup(t)
+	classicConfig(t, f)
+	drive := filepath.VolumeName(f.home) + string(filepath.Separator)
+	input := read(t, filepath.Join(f.classic, configFile))
+	put(t, f.classic, configFile, bytes.ReplaceAll(input, encode(t, f.work), encode(t, drive)))
+	share := filepath.Join(f.home, "XMesh Share")
+	p, err := PlanSwitch(f.classic, f.dst, origin)
+	if err != nil || !p.RootToShare || p.Workspace != share {
+		t.Fatal("root preview", err)
+	}
+	if _, err := os.Lstat(share); !os.IsNotExist(err) {
+		t.Fatal("preview created workspace")
+	}
+	for _, rule := range []string{"~", "~/XMesh Share", "~/XMesh Share/private"} {
+		put(t, f.classic, denyFile, []byte("- '"+rule+"'\n"))
+		if err := p.Recheck(); !errors.Is(err, errWorkspace) {
+			t.Fatal("deny rule ignored", rule, err)
+		}
+	}
+	put(t, f.classic, denyFile, []byte("- '~/.ssh'\n"))
+	if err := p.Recheck(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(share, []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Recheck(); !errors.Is(err, errWorkspace) {
+		t.Fatal("accepted non-directory", err)
+	}
+	if err := os.Remove(share); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.work, share); err == nil {
+		if err := p.Recheck(); !errors.Is(err, errWorkspace) {
+			t.Fatal("share redirected", err)
+		}
+	}
+}
 
 func TestSwitchPreviewAndRepeatedActivation(t *testing.T) {
 	f := setup(t)

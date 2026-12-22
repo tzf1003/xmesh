@@ -14,9 +14,14 @@ import (
 
 var errWorkspace = errors.New("原工作区或目录策略无法安全迁移，请检查工作区与禁止目录")
 
+func rootOnly(a config.Agent) bool {
+	return filepath.IsAbs(a.DefaultCWD) && filepath.Dir(a.DefaultCWD) == a.DefaultCWD &&
+		len(a.CWDPolicy.Allow) == 1 && a.CWDPolicy.Allow[0] == a.DefaultCWD
+}
+
 // A SaaS profile grants one directory. In particular an unrestricted classic
 // allow list is not a workspace selection. connect keeps its choice in memory.
-func (f files) workspace(root *os.Root, destination, base string) (string, error) {
+func (f files) workspace(root *os.Root, destination, base string, switching bool) (string, error) {
 	if f[configFile] == nil {
 		return "", nil
 	}
@@ -62,12 +67,22 @@ func (f files) workspace(root *os.Root, destination, base string) (string, error
 	if selected == r.Home && len(policy.Allow) == 1 {
 		selected = policy.Allow[0]
 	}
-	resolved, err := r.Directory(selected)
-	if err != nil || selected == r.Default && clean(selected) != resolved.Path {
+	// A whole drive is never a SaaS workspace. The interactive switch can
+	// propose a smaller grant, verified against every original deny rule.
+	// It only creates the directory after the operator confirms the grant.
+	share := switching && rootOnly(a)
+	var resolved cwd.Result
+	if share {
+		selected = filepath.Join(r.Home, "XMesh Share")
+		resolved, err = r.Resolve(selected, "", cwd.Create)
+	} else {
+		resolved, err = r.Directory(selected)
+	}
+	if err != nil || (share || selected == r.Default) && clean(selected) != resolved.Path {
 		return "", errWorkspace
 	}
 	workspace := resolved.Path
-	if err := checkWorkspace(workspace, root.Name(), destination, base); err != nil {
+	if err := checkWorkspace(workspace, root.Name(), destination, base, share); err != nil {
 		return "", err
 	}
 	// SaaS has no nested deny list. A directory containing a denied subtree
@@ -82,7 +97,7 @@ func (f files) workspace(root *os.Root, destination, base string) (string, error
 	return workspace, nil
 }
 
-func checkWorkspace(workspace, source, destination, base string) error {
+func checkWorkspace(workspace, source, destination, base string, allowCreate bool) error {
 	home, err := os.UserHomeDir()
 	if err != nil || !safePath(home) || !safePath(workspace) || filepath.Dir(workspace) == workspace || cwd.Within(clean(home), workspace) {
 		return errWorkspace
@@ -97,7 +112,9 @@ func checkWorkspace(workspace, source, destination, base string) error {
 			return errWorkspace
 		}
 	}
-	if info, err := os.Lstat(workspace); err != nil || !info.IsDir() || realDirs(workspace) != nil {
+	if info, err := os.Lstat(workspace); allowCreate && os.IsNotExist(err) && realDirs(filepath.Dir(workspace)) == nil {
+		return nil
+	} else if err != nil || !info.IsDir() || realDirs(workspace) != nil {
 		return errWorkspace
 	}
 	return nil

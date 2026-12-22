@@ -24,6 +24,7 @@ type SwitchPlan struct {
 	Node                string
 	Gateway             bool
 	Ingress             bool
+	RootToShare         bool
 	destination, origin string
 	inputs              map[string]string
 }
@@ -72,7 +73,8 @@ func PlanSwitch(source, destination, origin string) (SwitchPlan, error) {
 		}
 		p.Bound = true
 	}
-	p.Workspace, err = data.workspace(dir, destination, root)
+	p.RootToShare = rootOnly(cfg.Agent)
+	p.Workspace, err = data.workspace(dir, destination, root, true)
 	if err != nil {
 		return p, err
 	}

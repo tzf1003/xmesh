@@ -126,6 +126,11 @@ func (s service) checkDefinition(c Classic, b []byte) error {
 	if digestOf(b) != c.Digest {
 		return errClassicChanged
 	}
+	if s.platform == "linux" {
+		if sum, err := s.classicDropIn(nil); err != nil || sum != c.DropInDigest {
+			return errClassicChanged
+		}
+	}
 	return nil
 }
 
@@ -139,6 +144,11 @@ func (s service) classicDefinition(_ context.Context, c Classic) ([]byte, os.Fil
 
 func (s service) registeredClassic(ctx context.Context, c Classic) (bool, error) {
 	if _, err := os.Lstat(s.path()); os.IsNotExist(err) {
+		if s.platform == "linux" {
+			if sum, err := s.classicDropIn(nil); err != nil || sum != c.DropInDigest {
+				return false, errClassicChanged
+			}
+		}
 		loaded, running, err := s.query(ctx)
 		if err != nil {
 			return false, err
@@ -149,9 +159,10 @@ func (s service) registeredClassic(ctx context.Context, c Classic) (bool, error)
 			if s.platform != "linux" || running {
 				return false, errClassicChanged
 			}
-			out, err := s.run(ctx, s.tool, "", "--user", "show", "--property=FragmentPath,DropInPaths,NeedDaemonReload,ActiveState", s.name+".service")
+			out, err := s.run(ctx, s.tool, "", "--user", "show", "--property=FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,OOMPolicy", s.name+".service")
 			props := serviceFields(out, "=")
-			if err != nil || props["FragmentPath"] != s.path() || props["DropInPaths"] != "" || props["NeedDaemonReload"] != "yes" || props["ActiveState"] != "inactive" {
+			sum, dropErr := s.classicDropIn(props)
+			if err != nil || props["FragmentPath"] != s.path() || dropErr != nil || sum != c.DropInDigest || props["NeedDaemonReload"] != "yes" || props["ActiveState"] != "inactive" {
 				return false, errClassicChanged
 			}
 		}
@@ -177,7 +188,7 @@ func (s service) unregisterClassic(ctx context.Context, c Classic, sum string) e
 	}
 	if err := withdraw(s.path(), func(p string) bool {
 		raw, _, err := readDefinition(p)
-		return err == nil && digestOf(raw) == c.Digest
+		return err == nil && s.checkDefinition(c, raw) == nil
 	}); err != nil {
 		return err
 	}

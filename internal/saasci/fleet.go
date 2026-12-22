@@ -42,24 +42,27 @@ type instance struct {
 }
 
 type fleet struct {
-	ctx          context.Context
-	dir          string
-	gate         chan struct{}
-	transferID   string
-	transferDone chan struct{}
-	client       *http.Client
-	items        map[string]*instance
-	jobs         jobHistory
-	roots        []string
-	prepare      func(context.Context, request, string, bool) error
-	start        func(context.Context, request, string, func(string)) (*listener, error)
-	running      func(context.Context, string, bool) (bool, error)
-	service      func(context.Context, external, string) (handoff, error)
+	ctx           context.Context
+	dir           string
+	gate          chan struct{}
+	transferID    string
+	transferDone  chan struct{}
+	client        *http.Client
+	items         map[string]*instance
+	jobs          jobHistory
+	roots         []string
+	discoveryOnly bool
+	prepare       func(context.Context, request, string, bool) error
+	start         func(context.Context, request, string, func(string)) (*listener, error)
+	running       func(context.Context, string, bool) (bool, error)
+	service       func(context.Context, external, string) (handoff, error)
 }
 
 func openFleet(ctx context.Context, dir string, transport http.RoundTripper) (*fleet, error) {
-	f := &fleet{ctx: ctx, dir: dir, gate: make(chan struct{}, 1), items: map[string]*instance{}, roots: discoveryRoots(), running: runnerProcess, service: oldService,
-		client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	f := &fleet{ctx: ctx, dir: dir, gate: make(chan struct{}, 1), items: map[string]*instance{},
+		roots: filepath.SplitList(os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS")), running: runnerProcess, service: oldService,
+		discoveryOnly: runtime.GOOS == "windows",
+		client:        &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	f.start = startListener
 	f.prepare = f.configure
 	path := filepath.Join(dir, fleetFile)
@@ -273,6 +276,13 @@ func (f *fleet) snapshot(ctx context.Context, discover bool) saaswire.CIResult {
 				candidates = append(candidates, ext)
 			}
 		}
+		if f.discoveryOnly {
+			for _, e := range candidates {
+				e.TakeoverState = "discovery_only"
+				out.External = append(out.External, e.bindingView)
+			}
+			return out
+		}
 		out.External = probeInventory(ctx, candidates, func(c context.Context, e external) string {
 			if e.ID == f.transferID {
 				return "transferring"
@@ -375,6 +385,11 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 	var ext external
 	if adopt {
+		// Reject stale console requests before contacting the provider or
+		// acquiring a lease in a directory whose owner we cannot verify.
+		if f.discoveryOnly {
+			return "ci_not_allowed"
+		}
 		var ok bool
 		ext, ok = f.findContext(ctx, in.ID)
 		if ctx.Err() != nil {

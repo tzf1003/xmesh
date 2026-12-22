@@ -86,7 +86,7 @@ func importNode(ctx context.Context, source, destination, origin string, expecte
 	if input[identityFile] != nil && g.locks["identity-v2/identity.lock"] == nil {
 		return Result{}, errIdentityLock
 	}
-	workspace, err := input.workspace(g.root, destination, base)
+	workspace, err := input.workspace(g.root, destination, base, expected != nil)
 	if err != nil {
 		return Result{}, err
 	}

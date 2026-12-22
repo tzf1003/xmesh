@@ -660,6 +660,7 @@ function takeoverStatus(r) {
     return { label: '忙碌', blocked: true, hint: ciFailure('ci_busy') };
   }
   switch (r.takeover_state) {
+    case 'discovery_only': return { label: '仅发现', blocked: true, hint: '已发现 Windows 上的外部运行器。当前客户端仅支持查看，暂不支持自动接管。' };
     case 'transferring': return { label: '交接中', blocked: true, hint: '正在等待 GitHub 会话切换，请在下发任务中查看结果。' };
     case 'standalone': return { label: '独立运行', hint: '检测到独立运行的 Runner。接管前请暂停新作业调度。', step: '停止原独立进程并等待它退出' };
     case 'service': return { label: '服务启动', hint: '检测到原启动服务。接管前请暂停新作业调度。', step: '停止原启动服务并等待进程退出' };

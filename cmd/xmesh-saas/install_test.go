@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,6 +117,46 @@ func TestInstallTakeoverConsentBeforeChanges(t *testing.T) {
 				t.Fatal("grant declined", err)
 			}
 		}
+	}
+}
+
+func TestInstallRootToShare(t *testing.T) {
+	f := installFixture(t, true)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.VolumeName(home) + string(filepath.Separator)
+	path := filepath.Join(f.old.Source, "xmesh.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := bytes.ReplaceAll(raw, []byte(fmt.Sprintf("%q", f.work)), []byte(fmt.Sprintf("%q", root)))
+	if err := os.WriteFile(path, updated, 0600); err != nil {
+		t.Fatal(err)
+	}
+	share := filepath.Join(home, "XMesh Share")
+	out, err := f.install(t.Context(), "n\n")
+	if !errors.Is(err, errCanceledInstall) || !strings.Contains(out, share) || !strings.Contains(out, "磁盘根目录") {
+		t.Fatal("missing consent for narrower grant", out, err)
+	}
+	if _, err := os.Lstat(share); !os.IsNotExist(err) || f.oldLock == nil {
+		t.Fatal("changed state on cancellation")
+	}
+	out, err = f.install(t.Context(), "y\n")
+	if err != nil || !strings.Contains(out, "SaaS 管理连接在线") || !strings.Contains(out, "控制台终端已关闭") {
+		t.Fatal("root switch", out, err)
+	}
+	c, err := readConsent(f.state, f.server)
+	if err != nil || c.Workspace != share || c.DeviceFiles || c.Terminal {
+		t.Fatal("wrong share consent", err)
+	}
+	if _, err := f.run(t.Context(), "y\n", "rollback"); err != nil {
+		t.Fatal("rollback", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, updated) {
+		t.Fatal("changed classic directory policy", err)
 	}
 }
 

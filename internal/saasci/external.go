@@ -45,21 +45,38 @@ func discoveryRoots() []string {
 	if err != nil {
 		return nil
 	}
-	roots := []string{filepath.Join(home, "actions-runner*"), filepath.Join(home, ".xmesh", "ci"), filepath.Join(home, "Library", "Application Support", "xmesh", "ci"), filepath.Join(home, ".config", "xmesh", "ci")}
-	if runtime.GOOS == "darwin" {
-		root := filepath.Join(home, "Library", "Application Support", "xmesh")
-		// Some classic devices predate the migration LaunchAgents.
-		// Restrict the additional scan to real per-device CI roots.
-		entries, _ := os.ReadDir(root)
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			path := filepath.Join(root, entry.Name(), "ci")
-			if realDir(path) {
-				roots = append(roots, path)
-			}
+	config, _ := os.UserConfigDir()
+	roots := classicCIRoots(config)
+	return append(roots, filepath.Join(home, "actions-runner*"), filepath.Join(home, ".xmesh", "ci"),
+		filepath.Join(home, "Library", "Application Support", "xmesh", "ci"), filepath.Join(home, ".config", "xmesh", "ci"))
+}
+
+// Classic app.StateDir uses the user config directory on every platform.
+// Enumerate node names only. A node's workspace and other state stay outside
+// the discovery walk, which starts at ci/<binding>/<slot>.
+func classicCIRoots(config string) []string {
+	root := filepath.Join(config, "xmesh")
+	if !filepath.IsAbs(config) || !realDir(root) {
+		return nil
+	}
+	d, err := os.Open(root)
+	if err != nil {
+		return nil
+	}
+	entries, _ := d.ReadDir(512)
+	d.Close()
+	var roots []string
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
 		}
+		path := filepath.Join(root, entry.Name(), "ci")
+		if realDir(path) {
+			roots = append(roots, path)
+		}
+	}
+	if direct := filepath.Join(root, "ci"); realDir(direct) {
+		roots = append(roots, direct)
 	}
 	return roots
 }
@@ -187,7 +204,15 @@ func (f *fleet) discoverContext(ctx context.Context) []external {
 			}
 		}
 	}
-	for _, root := range f.roots {
+	roots := f.roots
+	if len(roots) == 0 {
+		// New classic registrations can appear after the Agent starts.
+		roots = discoveryRoots()
+	}
+	for _, root := range roots {
+		if ctx.Err() != nil || budget <= 0 || len(out) >= 32 {
+			break
+		}
 		if filepath.Base(root) == "actions-runner*" {
 			paths, _ := filepath.Glob(root)
 			for _, p := range paths {
@@ -221,6 +246,11 @@ func matches(ext external, in request) bool {
 	return s.Provider == "github" && (s.AuthType == "pat" || s.AuthType == "app_token") && strings.EqualFold(strings.TrimRight(s.BaseURL, "/"), ext.BaseURL) && (s.Scope == "" || s.Scope == "repo") && (s.Repo == "" || s.Repo == ext.Repo) && (s.Target == "" || s.Target == ext.Repo) && (in.Target == "" || in.Target == ext.Repo) && (in.Name == "" || in.Name == ext.Name)
 }
 func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
+	// Restoring a saved binding must obey the same platform limit as a new
+	// takeover, including before creation of the directory lock.
+	if f.discoveryOnly {
+		return ErrNotAllowed
+	}
 	path := filepath.Join(ext.dir, ".xmesh-manager.lock")
 	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
 		return ErrNotAllowed

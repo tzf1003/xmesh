@@ -142,7 +142,7 @@ func (o options) finishSuspended(ctx context.Context, state string, in *bufio.Re
 	if err != nil {
 		return err
 	}
-	if old.Name != r.Old.Name || old.Digest != r.Old.Digest || old.Running || old.Enabled || old.Loaded {
+	if old.Name != r.Old.Name || old.Digest != r.Old.Digest || old.DropInDigest != r.Old.DropInDigest || old.Running || old.Enabled || old.Loaded {
 		return errExisting
 	}
 	removal, err := previewRemoval(ctx, old, out, ops)

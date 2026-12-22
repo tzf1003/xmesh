@@ -56,6 +56,12 @@ Agent 通过 `update.v2` 声明指定版本更新能力。平台发送 `update.a
 
 CI 绑定使用已保存的来源和结构化字段。粘贴的厂商命令仅用于解析。来源禁用或过期会阻止新绑定，已注册的运行器需单独暂停或解绑。GitHub App 方式使用安装访问令牌，请按令牌有效期更新。隔离模式需 Docker 和 `XMESH_SAAS_CI_<PROVIDER>_IMAGE` 指定的可信摘要镜像。主机模式请先核对执行账户、工具链及仓库权限。GitLab、Gitea、Forgejo 需要设备具备对应官方运行器。已有 GitHub 实例请逐一核对原目录、启动入口及忙碌状态后再接管。建议提前暂停目标仓库的新作业调度。切换前会重新检查旧实例，提交前再次检查新进程。回滚期间已接单的新实例保留独占权，作业结束后再尝试恢复原服务。厂商调度与本机进程切换之间仍有时间差。
 
+### 发现经典版运行器
+
+`ci.list` 和 `ci.discover` 只读检查当前系统用户的经典版配置目录。Windows 使用 `%APPDATA%\xmesh`，Linux 使用 `$XDG_CONFIG_HOME/xmesh`（默认 `~/.config/xmesh`），macOS 使用 `~/Library/Application Support/xmesh`。每次发现都会重新查找 `<节点>/ci/<绑定>/<实例编号>/.runner`，保留已有的直接安装目录及 macOS 登录项发现。设备端可用 `XMESH_SAAS_CI_RUNNER_DIRS` 指定本机绝对目录列表，替代默认发现范围。Windows 用分号分隔，其他系统用冒号。更改后请重启 Agent。
+
+仅列出可识别的持久 GitHub 仓库级注册。发现最多访问 512 个候选目录、返回 32 个实例。Windows 的外部实例返回 `takeover_state=discovery_only`，控制台显示「仅发现」并禁用自动接管。发现保留现有进程、注册和工作目录。托管实例数与外部发现结果分开统计。
+
 ### 在 macOS 接管独立运行的 GitHub Runner
 
 在设备的「CI 运行器」页核对外部实例名称、目标仓库、来源和接管方式。独立启动的同用户实例支持直接交接，无需重新登录。Agent 会检查注册文件、目录锁、进程的启动时间、可执行文件、工作目录、启动脚本和登录项。任一身份无法确认、GitHub 未明确返回空闲或本机有 Worker 时，保留当前实例。受 launchd 管理的实例沿用服务交接流程。

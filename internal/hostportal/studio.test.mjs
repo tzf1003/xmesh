@@ -211,7 +211,7 @@ test('CI jobs, lifecycle, discovery and single-device takeover', async t => {
 });
 
 test('CI explains external startup detection and gates unsafe takeovers', async t => {
-  const states = ['standalone', 'service', 'stopped', 'busy', 'unverified', 'unavailable', 'transferring', 'future'];
+  const states = ['standalone', 'service', 'stopped', 'busy', 'unverified', 'unavailable', 'transferring', 'discovery_only', 'future'];
   const external = states.map(takeover_state => ({ ...runner, managed: false, status: 'external', takeover_state,
     id: 'external-' + takeover_state, name: 'mac-' + takeover_state }));
   external.push({ ...runner, managed: false, id: 'legacy', name: 'mac-legacy' },
@@ -221,7 +221,8 @@ test('CI explains external startup detection and gates unsafe takeovers', async 
   });
   const card = name => page.locator('.st-panel .st-panel').filter({ has: page.getByRole('heading', { name: 'mac-' + name, exact: true }) });
   for (const [name, hint] of Object.entries({ standalone: '独立运行', service: '服务启动', stopped: '已停止', busy: '忙碌',
-    unverified: '无法核验', unavailable: '服务不可用', transferring: '交接中', future: '升级', legacy: '升级', draining: '作业' })) {
+    unverified: '无法核验', unavailable: '服务不可用', transferring: '交接中', discovery_only: '已发现 Windows 上的外部运行器',
+    future: '升级', legacy: '升级', draining: '作业' })) {
     await expect(card(name)).toContainText(hint);
     const takeover = card(name).getByRole('button', { name: '接管', exact: true });
     if (['standalone', 'service', 'stopped', 'legacy'].includes(name)) await expect(takeover).toBeEnabled();

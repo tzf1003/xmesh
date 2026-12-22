@@ -55,7 +55,7 @@ rtk xmesh-saas approve --server https://xs2api.com --terminal on --device-files 
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.23) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.24) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com
@@ -108,6 +108,10 @@ rtk xmesh-saas connector disable
 3. 确认后安装 SaaS，暂停旧服务并迁移身份和工作区。SaaS 登录服务上线后才会卸载旧服务、确认独占的用户级程序和对应的标准命令链接。桌面应用及其内置内核、系统路径、共享程序和归属待核实的文件继续保留。安装器会在终端列出实际处理结果。
 4. 保留旧配置、身份目录和回退备份。看到「SaaS 管理连接在线」后，在控制台核对设备。重复运行会核对现有连接。此前用 `switch` 停用的旧服务可在 SaaS 在线时确认卸载。
 
+Linux 用户服务可保留一份只设置 `OOMPolicy=continue` 的 systemd 补充配置。安装器核对生效路径和策略，回退时再次核对原文件。请保留该文件。
+
+如果经典版的默认工作区和唯一允许目录都是磁盘根目录，接管时会改用用户主目录下的 `XMesh Share`。确认后才会创建缺少的目录。原来的禁止规则必须与这个工作区互不重叠。此次授权将控制台文件管理限制在工作区内，并关闭交互式终端。
+
 同机有多个节点时，在安装脚本的参数末尾加入 `--source '/原节点状态目录'`，Windows 用 `-Source 'C:\原节点状态目录'`。使用绝对路径，选项放在括号或脚本块内。已有独立 SaaS 配置时请先核对设备归属。希望保留完整经典版安装时选择「仅切换」，对应安装器的 `--switch` 或 `-SwitchNode`。
 
 **已安装支持切换的客户端**。默认平台为 `https://xs2api.com`，直接执行以下命令。
@@ -120,6 +124,10 @@ xmesh-saas switch
 - 已登记的设备沿用同平台绑定。未登记时先把配对码输入控制台。核对归属、证书指纹和目录，确认后才会停用旧服务并导入。
 - 等终端显示管理连接在线，再用 `devices_list` 核对设备并做一次获授权的文件读取。连接器授权、CI 运行器接管和 AI 客户端 MCP 配置分别管理。
 - 导入、启动、上线检查或卸载失败时，程序会尝试恢复原服务。异常退出后可用下面的回退命令继续恢复。若系统无法确认 SaaS 已经停止，先检查该平台的后台服务和实例占用，再重试回退。
+
+### 查找经典版运行器
+
+升级设备上的 SaaS Agent 后，打开该设备的「CI 运行器」，点击「发现运行器」。原来的 GitHub 仓库级注册会出现在「外部运行器」中。Windows 实例标记为「仅发现」，保留原有注册和目录。自定义目录见[运行器发现范围](contracts/saas-control.md#发现经典版运行器)。
 
 ### 回退到经典版
 
