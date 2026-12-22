@@ -633,3 +633,37 @@ test('existing binding retains its access mode and local choices until explicitl
   await verify('', '', true);
   await verify('off', 'off', false);
 });
+
+test('device navigation stays responsive during a slow automatic overview refresh', options, async t => {
+  const { page, nav } = await workspace(t, 'devices:read sys:* fs:read:*', []);
+  const row = page.locator('#devices li.online');
+  const refresh = page.locator('#refresh');
+  for (const kind of ['device', 'files', 'terminal', 'tools']) {
+    await nav('files');
+    await expect(page.locator('.work-state')).toHaveText('已连接');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/v1/overview', async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      const request = page.waitForRequest('**/v1/overview');
+      await nav('overview');
+      await request;
+      await expect(refresh).toBeDisabled();
+      await row.locator(kind === 'device' ? '.manage' : '[data-work=' + kind + ']').click();
+      await expect(page.locator('#overview-page')).toBeHidden({ timeout: 2500 });
+    } finally {
+      release();
+    }
+    await expect(refresh).toBeEnabled();
+    if (kind === 'device') {
+      await expect(page.locator('#config-form [value=readonly]')).toBeChecked();
+    } else {
+      await expect(page.locator('.work-state')).toHaveText('已连接');
+      await expect(page.locator('#console-nav [aria-current]')).toHaveAttribute('data-kind', kind);
+    }
+    await expect(page.locator('#console-error')).toBeEmpty();
+  }
+});

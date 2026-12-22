@@ -281,6 +281,11 @@ const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut, upd
 const control = setupControl({ api, agent, message, toast, signOut, renderTime, reportLine,
   onReturn: signal => perform($('refresh'), 'console-error', () => refresh(signal)) });
 
+// Only the automatic refresh after leaving a workspace belongs to the
+// overview route. Opening a device aborts that request before it can render.
+let overviewSignal;
+const canNavigate = () => !busy || (overviewSignal && !overviewSignal.aborted);
+
 let displayedDevices = [];
 function displayEntry(device) {
   return {
@@ -328,11 +333,11 @@ function deviceRow(device) {
     entry.disabled = !device.online;
     entry.title = device.online ? `${name} · ${entry.textContent}` : '设备上线后可使用';
     entry.addEventListener('click', () => {
-      if (!busy && device.online) control.open(entry.dataset.work, id);
+      if (canNavigate() && device.online) control.open(entry.dataset.work, id);
     });
   }
   manage.addEventListener('click', () => {
-    if (busy || manage.disabled) return;
+    if (!canNavigate() || manage.disabled) return;
     if (!canManage(device)) $('agent').addEventListener('close', updateControl, { once: true });
     control.open('device', id);
   });
@@ -436,6 +441,7 @@ function render(data) {
 }
 
 async function refresh(signal) {
+  overviewSignal = signal;
   $('refresh').disabled = true;
   $('refresh').setAttribute('aria-busy', 'true');
   notice('console-error');
@@ -454,6 +460,7 @@ async function refresh(signal) {
     if (empty) notice('updated', '加载失败');
     notice('console-error', `${message(error)}${empty ? '' : ' 当前显示上次更新的数据。'} 请点击「刷新状态」重试。`);
   } finally {
+    overviewSignal = undefined;
     $('refresh').disabled = false;
     $('refresh').removeAttribute('aria-busy');
   }
