@@ -103,7 +103,12 @@ func TestClassicTakeoverTransaction(t *testing.T) {
 				fmt.Fprintf(w, `{"id":1,"name":"xmesh-node-build-1","status":%q,"busy":%t}`, status, scenario == "provider-busy")
 			})
 			f := m.fleet
-			node := f.roots[0]
+			// Discovery resolves the configured root, including Windows short
+			// names in TEMP. Keep simulated process paths in that same form.
+			node, err := filepath.EvalSymlinks(f.roots[0])
+			if err != nil {
+				t.Fatal(err)
+			}
 			root := filepath.Join(node, "ci")
 			f.roots = []string{root}
 			dir = filepath.Join(root, "build", "1")
@@ -163,7 +168,7 @@ func TestClassicTakeoverTransaction(t *testing.T) {
 					id = b.ID
 				}
 				if b.Name == "xmesh-node-build-2" && b.TakeoverState != "windows_active" {
-					t.Fatal("wrong sibling state")
+					t.Fatalf("sibling state = %q, want windows_active", b.TakeoverState)
 				}
 			}
 			if id == "" {
