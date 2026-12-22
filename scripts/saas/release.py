@@ -243,9 +243,16 @@ def export_portal(args, key):
             checksums[target] = entry['sha256']
         index = dict(version=args.version, sha256=checksums)
         if supports_switch(args.input):
+            # Mounting a retained release directory inside a read-only export
+            # needs an existing mount point.
+            (stage / 'archive').mkdir()
+            if os.name != 'nt':
+                (stage / 'archive').chmod(0o755)
             if all(marker in (args.input / name).read_bytes() for name, marker in
                    zip(INSTALLERS, (b'args=(install --server', b"@('install', '--server'"), strict=True)):
                 index['takeover'] = True
+            if all(f"'{GITHUB}'" in (args.input / name).read_text(encoding='utf-8') for name in INSTALLERS):
+                index['github_fallback'] = True
             index['verification'] = {}
             for name, data in metadata.items():
                 dest = clients / name

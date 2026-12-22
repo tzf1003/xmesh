@@ -35,11 +35,18 @@ function portable(origin, target, version, sha, extra, saas) {
 
 // The verified release mirror exposes installers only when both understand
 // the switch option. Each installer verifies the signed client before use.
-function installCommand(origin, version, installers, windows, relay, switchNode, background) {
+function installCommand(origin, { version, installers, github }, windows, relay, switchNode, background) {
   const file = windows ? 'install-saas.ps1' : 'install-saas.sh';
   const url = `${origin}/saas/${version}/${file}`, sha = installers[file];
-  if (windows) return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("xmesh-"+[Guid]::NewGuid()+".ps1"); try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 '${url}' -OutFile $p; if ((Get-FileHash -Algorithm SHA256 $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p -Server '${origin}' -Version '${version}'${switchNode ? ' -SwitchNode' : ''}${background ? ' -Background' : ''}${relay ? ' -Relay' : ''} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
-  return `(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -qfsS --retry 3 --connect-timeout 15 --max-time 120 '${url}' -o "$f"; test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '${sha}'; bash "$f" --server '${origin}' --version '${version}'${switchNode ? ' --switch' : ''}${background ? ' --background' : ''}${relay ? ' --relay' : ''})`;
+  const fallback = `https://github.com/tzf1003/xmesh/releases/download/saas-${version}/${file}`;
+  if (windows) {
+    const primary = `Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 120 '${url}' -OutFile $p`;
+    const download = github ? `try { ${primary} } catch { Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 '${fallback}' -OutFile $p }` : primary;
+    return `& { $ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ("xmesh-"+[Guid]::NewGuid()+".ps1"); try { ${download}; if ((Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash -ne '${sha}') { throw 'SHA-256 mismatch' }; & $p -Server '${origin}' -Version '${version}'${switchNode ? ' -SwitchNode' : ''}${background ? ' -Background' : ''}${relay ? ' -Relay' : ''} } finally { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue } }`;
+  }
+  const options = '--retry 2 --connect-timeout 15 --max-time 120';
+  const retry = github ? ` || curl -qfsSL --proto '=https' --proto-redir '=https' ${options} '${fallback}' -o "$f"` : '';
+  return `(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -qfsS ${options} '${url}' -o "$f"${retry}; test "$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)" = '${sha}' || { echo 'SHA-256 mismatch' >&2; exit 1; }; bash "$f" --server '${origin}' --version '${version}'${switchNode ? ' --switch' : ''}${background ? ' --background' : ''}${relay ? ' --relay' : ''})`;
 }
 
 export const saasVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-saas\.(?:0|[1-9]\d*)$/;
@@ -82,7 +89,7 @@ export function setupLaunch({ approve, refresh }) {
     if (canRollback()) {
       if (target.value === 'saas') return `xmesh-saas switch --server '${origin}' --route ${route}`;
       if (!distribution?.installers) return;
-      return installCommand(origin, distribution.version, distribution.installers, windows(), route === 'relay', switching(), installing() && background());
+      return installCommand(origin, distribution, windows(), route === 'relay', switching(), installing() && background());
     }
     const extra = isSaaS()
       ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${background() ? ' --background' : ''}`
@@ -158,14 +165,14 @@ export function setupLaunch({ approve, refresh }) {
       const path = saas ? '/saas/manifest.json' : '/client/manifest.json';
       const result = await fetch(path, { mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000) });
       if (!result.ok) throw new Error();
-      const { version, sha256, installers, takeover } = await result.json();
+      const { version, sha256, installers, takeover, github_fallback } = await result.json();
       if (typeof version !== 'string' || version.length > 80 || !(saas ? saasVersion : classicVersion).test(version)) throw new Error();
       const valid = key => typeof sha256?.[key] === 'string' && /^[a-f0-9]{64}$/.test(sha256[key]);
       const platform = saas && await currentPlatform();
       if (saas) {
         const verified = ['install-saas.sh', 'install-saas.ps1'].every(name =>
           typeof installers?.[name] === 'string' && /^[a-f0-9]{64}$/.test(installers[name]));
-        distribution = { version, installers: verified ? installers : null, takeover: verified && takeover === true };
+        distribution = { version, installers: verified ? installers : null, takeover: verified && takeover === true, github: github_fallback === true };
       }
       for (const [key, label] of binaries) {
         if (!valid(key)) continue;

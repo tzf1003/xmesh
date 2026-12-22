@@ -209,6 +209,8 @@ class NativeInstall(unittest.TestCase):
                 run(*tool, 'export-portal', *flags, '--input', dist, '--out', portal)
                 index = json.loads((portal / 'manifest.json').read_bytes())
                 self.assertIs(index['takeover'], True)
+                self.assertIs(index['github_fallback'], True)
+                self.assertTrue((portal / 'archive').is_dir())
                 for name in release.INSTALLERS:
                     self.assertEqual(index['installers'][name], release.record(dist / name)['sha256'])
                     self.assertEqual((portal / v / name).read_bytes(), (dist / name).read_bytes())

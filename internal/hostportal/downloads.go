@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 )
 
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
+var saasReleaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-saas\.(0|[1-9][0-9]*)$`)
 
 // A dedicated, read-only release directory is mounted by the operator. Keep the
 // verified files open so even an atomic release switch cannot mix two versions.
@@ -46,25 +49,93 @@ func OpenDownloads(dir string) (*Downloads, error) {
 // OpenSaaSDownloads only exposes the dedicated Agent channel. The publisher
 // signature is verified when preparing this read-only mirror.
 func OpenSaaSDownloads(dir string) (*Downloads, error) {
-	return openDownloads(dir, "/saas/", "xmesh-saas-", regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-saas\.(0|[1-9][0-9]*)$`))
+	return openDownloads(dir, "/saas/", "xmesh-saas-", saasReleaseVersion)
 }
+
 func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	d, err := openSnapshot(root, prefix, stem, version)
+	if err != nil {
+		return nil, err
+	}
+	if prefix == "/saas/" {
+		if err := d.loadArchive(root); err != nil {
+			d.Close()
+			return nil, fmt.Errorf("SaaS download archive: %w", err)
+		}
+	}
+	return d, nil
+}
+
+// Each archive/<version> is a complete export-portal tree. Only its pinned
+// assets join the routing table. The active manifest alone drives updates.
+func (d *Downloads) loadArchive(root *os.Root) error {
+	info, err := root.Lstat("archive")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("expected an archive directory")
+	}
+	archive, err := root.OpenRoot("archive")
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	entries, err := fs.ReadDir(archive.FS(), ".")
+	if err != nil {
+		return err
+	}
+	// Each version keeps up to ten verified files open for the server lifetime.
+	const maxReleases = 32
+	count := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !saasReleaseVersion.MatchString(name) {
+			continue
+		}
+		count++
+		if count > maxReleases || !entry.IsDir() || name == d.version {
+			return fmt.Errorf("invalid or duplicate archived release %s (limit %d)", name, maxReleases)
+		}
+		sub, err := archive.OpenRoot(name)
+		if err != nil {
+			return err
+		}
+		snapshot, err := openSnapshot(sub, d.prefix, "xmesh-saas-", saasReleaseVersion)
+		sub.Close()
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if snapshot.version != name {
+			snapshot.Close()
+			return fmt.Errorf("archived manifest version mismatch for %s", name)
+		}
+		maps.Copy(d.files, snapshot.files)
+	}
+	return nil
+}
+
+func openSnapshot(root *os.Root, prefix, stem string, version *regexp.Regexp) (*Downloads, error) {
 	f, err := root.Open("manifest.json")
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	var manifest struct {
-		Version      string            `json:"version"`
-		SHA256       map[string]string `json:"sha256"`
-		Installers   map[string]string `json:"installers,omitempty"`
-		Verification map[string]string `json:"verification,omitempty"`
-		Takeover     bool              `json:"takeover,omitempty"`
+		Version        string            `json:"version"`
+		SHA256         map[string]string `json:"sha256"`
+		Installers     map[string]string `json:"installers,omitempty"`
+		Verification   map[string]string `json:"verification,omitempty"`
+		Takeover       bool              `json:"takeover,omitempty"`
+		GitHubFallback bool              `json:"github_fallback,omitempty"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &manifest, json.RejectUnknownMembers(true)) != nil || !version.MatchString(manifest.Version) || len(manifest.SHA256) == 0 {
@@ -78,8 +149,8 @@ func openDownloads(dir, prefix, stem string, version *regexp.Regexp) (*Downloads
 		}
 	}()
 	assets := make(map[string]string)
-	if manifest.Takeover && (manifest.Installers == nil || manifest.Verification == nil) {
-		return nil, errors.New("missing signed takeover installers")
+	if (manifest.Takeover || manifest.GitHubFallback) && (manifest.Installers == nil || manifest.Verification == nil) {
+		return nil, errors.New("missing signed SaaS installers")
 	}
 	if manifest.Installers != nil {
 		if prefix != "/saas/" || len(manifest.Installers) != 2 || manifest.Installers["install-saas.sh"] == "" || manifest.Installers["install-saas.ps1"] == "" {

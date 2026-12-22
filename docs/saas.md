@@ -4,6 +4,8 @@
 
 ## 第一次接入
 
+控制台复制的命令固定发行版本和安装脚本的 SHA-256。官方安装命令先从平台下载，下载失败时再从 GitHub 获取同一版本。旧命令提示 404 时，可重新打开控制台复制当前版本的命令。若提示校验失败，请停止安装并核对发行来源。
+
 1. 登录 [控制台](https://xs2api.com/)，打开「命令启动」。选择目标系统和架构，默认使用「安装 SaaS」。在设备本机的独立终端运行复制的命令。安装器验证发行签名和客户端摘要，发现旧节点时会先询问是否接管。短期使用可选「临时运行」，退出后清理临时程序。设备身份保留在当前用户的私有状态目录。
 2. 把本机显示的配对码输入已登录的控制台。在本机核对所属账号、平台、设备通道的 SPKI 指纹、工作区及授权。只有设备管理员确认后才会完成登记。新设备的工作目录默认为主目录下的 `XMesh Share`，接管时核对原工作区。新工作区默认只读。配对确认会说明文件管理范围和开发模式下的终端权限。需要指定目录时，使用客户端的 `connect --workspace <绝对路径>` 或 `approve --workspace <绝对路径>`。
 3. 在设备管理里检查版本、工作区和访问模式。可以在共享根目录内选择现有子目录、调整审计保留天数、应用配置或重启 Agent 实例。热重启会关闭旧的工具会话，保留管理通道。重启范围限于 XMesh 的 Agent 运行时。
@@ -53,7 +55,7 @@ rtk xmesh-saas approve --server https://xs2api.com --terminal on --device-files 
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.22) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.23) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com

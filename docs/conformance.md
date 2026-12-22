@@ -203,6 +203,8 @@ python3 docs/contracts/schemas/check_examples.py
 
 ### SaaS 管理通道
 
+`TestSaaSArchivedDownloads` 和 `TestSaaSArchiveIntegrity` 验证历史安装资源、当前更新目标、清单与文件一致性。`internal/hostportal/portal.test.mjs` 核对六平台复制的脚本版本、备用下载地址和校验顺序。
+
 `TestCloudUpdateGuardAndRetry`、`TestUpdateCanaryPauseAndRecovery`、`TestUpdateResumesChecksWithoutReplayingInstall` 与 `TestHealthCommitOrRollback` 覆盖更新去重、回执、暂停恢复、任务持久化和本机回滚。`internal/hostportal/updates.browser.mjs` 使用隔离的签名发行目录和两个实际 Agent 验证关闭网页、启动失败和恢复后的运行版本。
 
 | 编号 | 观察点 |

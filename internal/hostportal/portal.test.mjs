@@ -856,7 +856,7 @@ test('SaaS download defaults follow the current desktop platform and respect mis
 test('ordinary SaaS install detects classic services on all platforms and keeps temporary mode separate', async t => {
   const version = 'v0.1.0-saas.16';
   const installers = { 'install-saas.sh': 'c'.repeat(64), 'install-saas.ps1': 'e'.repeat(64) };
-  const { page } = await fixture(t, { saas: { json: { ...release, version, installers, takeover: true } } });
+  const { page } = await fixture(t, { saas: { json: { ...release, version, installers, takeover: true, github_fallback: true } } });
   await page.goto(origin);
   await page.click('#launch');
   await expect(page.locator('#saas-portable option')).toHaveCount(saasTargets.length);
@@ -870,7 +870,11 @@ test('ordinary SaaS install detects classic services on all platforms and keeps 
     const command = await page.evaluate(() => window.copied);
     assert.equal(command, await page.locator('#launch-command').textContent());
     assert.ok(command.includes(origin + '/saas/' + version + '/' + script));
-    assert.ok(command.includes(installers[script]));
+    const fallback = 'https://github.com/tzf1003/xmesh/releases/download/saas-' + version + '/' + script;
+    assert.ok(command.indexOf(fallback) > command.indexOf(origin + '/saas/'));
+    assert.ok(command.indexOf(installers[script]) > command.indexOf(fallback));
+    assert.ok(command.indexOf(win ? '& $p -Server' : 'bash "$f" --server') > command.indexOf(installers[script]));
+    assert.ok(command.includes(win ? 'catch { Invoke-WebRequest' : "|| curl -qfsSL --proto '=https' --proto-redir '=https'"));
     assert.doesNotMatch(command, /--switch|-SwitchNode|--migrate|-Migrate|[\r\n]/);
     await page.click('#copy-rollback');
     assert.ok((await page.evaluate(() => window.copied)).includes('rollback --server'));
@@ -927,6 +931,7 @@ test('classic switch uses a verified persistent install and offers the matching 
     assert.ok(cmd.includes(`'${origin}/saas/${version}/${script}'`));
     assert.ok(cmd.includes(installers[script]) && cmd.indexOf(installers[script]) < cmd.indexOf(windows ? ' -SwitchNode' : ' --switch'));
     assert.ok(cmd.includes(windows ? ' -SwitchNode -Relay' : ' --switch --relay'));
+    assert.doesNotMatch(cmd, /github\.com/);
     assert.ok(!/[\r\n]|--readonly|-ReadOnly|--forget|--migrate|xmb1_|token=|device_code/.test(cmd));
     await page.click('#copy-rollback');
     const undo = await page.evaluate(() => window.copied);
