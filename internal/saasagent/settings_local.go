@@ -17,21 +17,40 @@ import (
 // LocalConsent records the grant tied to a verified device binding. It stays
 // on the device, separate from cloud snapshots and startup arguments.
 type LocalConsent struct {
-	Server    string `json:"server"`
-	Tenant    string `json:"tenant"`
-	Device    string `json:"device"`
-	Pin       string `json:"pin"`
-	Workspace string `json:"workspace"`
-	ReadOnly  bool   `json:"readonly,omitempty"` // legacy receipts only, consumed once before startup
-	Terminal  bool   `json:"terminal,omitempty"`
+	Server      string `json:"server"`
+	Tenant      string `json:"tenant"`
+	Device      string `json:"device"`
+	Pin         string `json:"pin"`
+	Workspace   string `json:"workspace"`
+	ReadOnly    bool   `json:"readonly,omitempty"` // legacy receipts only, consumed once before startup
+	Terminal    bool   `json:"terminal,omitempty"`
+	DeviceFiles bool   `json:"device_files,omitempty"`
 }
 
-const TerminalNotice = "控制台交互式终端将以当前系统用户身份运行 Shell，可访问该用户在工作区外的文件和程序。"
+const TerminalNotice = "开发模式下，所属账号可在控制台以当前系统用户身份运行 Shell，访问工作区外的文件和程序。"
+const FilesNotice = "控制台文件管理从工作目录打开，可查看当前系统用户有权读取的其他目录，在开发模式下可编辑。"
+
+// SetConsole applies the local choices independently. Empty options keep the grant.
+func (g *LocalConsent) SetConsole(terminal, files string) error {
+	if terminal != "" && terminal != "on" && terminal != "off" {
+		return errors.New("请指定 --terminal on 或 off")
+	}
+	if files != "" && files != "on" && files != "off" {
+		return errors.New("请指定 --device-files on 或 off")
+	}
+	if terminal != "" {
+		g.Terminal = terminal == "on"
+	}
+	if files != "" {
+		g.DeviceFiles = files == "on"
+	}
+	return nil
+}
 
 // ApproveLocalSettings is a CLI-only operation. The caller holds the same
 // state lock as connect, resumes the binding and supplies the previous grant.
 // The confirmation applies to this exact change and is never saved for reuse.
-func ApproveLocalSettings(opt Options, old LocalConsent, workspace, terminal string, confirm func(string) bool) error {
+func ApproveLocalSettings(opt Options, old LocalConsent, workspace, terminal, files string, confirm func(string) bool) error {
 	b := opt.Binding
 	if confirm == nil || !hostwire.ValidTenant(b.TenantID) || !hostwire.ValidOrigin(b.Server) || b.DeviceID == "" || b.FP == "" || !filepath.IsAbs(opt.State) || !filepath.IsAbs(old.Workspace) ||
 		old.Server != b.Server || old.Tenant != b.TenantID || old.Device != b.DeviceID || old.Pin != b.FP {
@@ -45,19 +64,13 @@ func ApproveLocalSettings(opt Options, old LocalConsent, workspace, terminal str
 		next.Workspace = workspace
 	}
 	next.ReadOnly = false
-	switch terminal {
-	case "on":
-		next.Terminal = true
-	case "off":
-		next.Terminal = false
-	case "":
-	default:
-		return errors.New("终端选项应为 on 或 off")
+	if err := next.SetConsole(terminal, files); err != nil {
+		return err
 	}
 	if next == old {
 		return errors.New("本机授权没有变化")
 	}
-	opt.Workspace, opt.Terminal = next.Workspace, next.Terminal
+	opt.Workspace, opt.Terminal, opt.DeviceFiles = next.Workspace, next.Terminal, next.DeviceFiles
 	if opt.Name == "" {
 		opt.Name = "xmesh-saas"
 	}
@@ -95,6 +108,11 @@ func ApproveLocalSettings(opt Options, old LocalConsent, workspace, terminal str
 	mode := "所属账号可在控制台切换工作区的只读和开发权限"
 	if old.Workspace != next.Workspace || old.ReadOnly {
 		mode += "，本次从只读开始"
+	}
+	if next.DeviceFiles {
+		mode += "。" + strings.TrimSuffix(FilesNotice, "。")
+	} else if old.DeviceFiles {
+		mode += "，控制台文件管理限于工作区"
 	}
 	if next.Terminal {
 		mode += "。" + strings.TrimSuffix(TerminalNotice, "。")

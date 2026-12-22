@@ -62,6 +62,7 @@ type Agent struct {
 	mu                  sync.Mutex
 	sessions            map[string]identity.Caller
 	servers             map[*mcp.ServerSession]bool
+	devicePaths         func(identity.Caller, *cwd.Resolver)
 	fileMu              sync.Mutex
 	transfers           *toolsfs.Transfers
 	closeOnce           sync.Once
@@ -93,6 +94,12 @@ type NetworkInfo struct {
 
 // Option adjusts an Agent before its backends start.
 type Option func(*Agent)
+
+// WithDevicePaths configures the per-call resolver for files and terminal starts.
+// Tool authorization and quotas still use the shared runtime and caller.
+func WithDevicePaths(configure func(identity.Caller, *cwd.Resolver)) Option {
+	return func(a *Agent) { a.devicePaths = configure }
+}
 
 // WithBackendEnv gives stdio backends the variables kept in env. The Agent applies later changes
 // of the file itself, restarting only the backends whose variables changed.
@@ -543,6 +550,9 @@ func (a *Agent) installBuiltins(server *mcp.Server, p Principal) {
 			resolver, e := cwd.New(cfg.Agent.DefaultCWD, cfg.Agent.Workspaces, cfg.Agent.CWDPolicy)
 			if e != nil {
 				return Result(nil, toolerr.Internal("cwd", e)), nil
+			}
+			if a.devicePaths != nil && (strings.HasPrefix(name, "fs_") || name == "pty_open") {
+				a.devicePaths(caller, resolver)
 			}
 			engine, e := policy.New(cfg.Agent.Policy)
 			if e != nil {

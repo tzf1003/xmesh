@@ -14,7 +14,7 @@ const { SERVER_BIN, SAAS_BIN, PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, XMESH_PORTAL_
 const options = { skip: !SERVER_BIN || !SAAS_BIN, timeout: 90000 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function workspace(t, scopes, flags, grants = '') {
+async function workspace(t, scopes, flags, grants = '', initialBinary = SAAS_BIN) {
   const root = await mkdtemp(join(tmpdir(), 'xw-')), dir = join(root, 'work');
   const children = [], faults = [];
   let browser;
@@ -83,6 +83,12 @@ async function workspace(t, scopes, flags, grants = '') {
   const check = async name => {
     for (const width of [1440, 1101, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: width < 600 ? 844 : 940 });
+      if (name === 'absolute' || name === 'files') {
+        await page.waitForFunction(() => {
+          const last = document.querySelector('.file-breadcrumbs [aria-current]');
+          return last && last.getBoundingClientRect().right <= last.parentNode.getBoundingClientRect().right + 1;
+        });
+      }
       if (name === 'terminal') {
         await page.waitForFunction(() => {
           const grid = document.querySelector('.xterm-screen'), host = document.querySelector('.tty-host');
@@ -109,7 +115,7 @@ async function workspace(t, scopes, flags, grants = '') {
     const bootstrap = page.waitForResponse('**/v1/bootstrap');
     await page.click('#add');
     const { url } = await (await bootstrap).json();
-    await launch(SAAS_BIN, ['connect', '--server', origin, '--bind-stdin', '--workspace', join(home, 'work'), '--route', 'relay', ...extra],
+    await launch(initialBinary, ['connect', '--server', origin, '--bind-stdin', '--workspace', join(home, 'work'), '--route', 'relay', ...extra],
       /Agent 管理已就绪/, url + '\ny\n', home);
     await page.click('#check-bind');
     await expect(page.locator('#binding')).toBeHidden();
@@ -123,12 +129,13 @@ async function workspace(t, scopes, flags, grants = '') {
     await writeFile(join(home, 'work', 'second.md'), 'Readonly device');
     await enroll(home, []);
   };
-  async function restart(mode) {
+  async function restart(mode, files) {
     const child = primary;
     const stopped = new Promise(resolve => child.once('exit', resolve));
     child.kill('SIGTERM');
     await stopped;
-    if (mode) await launch(SAAS_BIN, ['approve', '--server', origin, '--terminal', mode], null, 'y\n');
+    if (mode || files) await launch(SAAS_BIN, ['approve', '--server', origin,
+      ...(mode ? ['--terminal', mode] : []), ...(files ? ['--device-files', files] : [])], null, 'y\n');
     await launch(SAAS_BIN, ['connect', '--server', origin, '--route', 'relay'], /Agent 管理已就绪/);
     primary = children.at(-1);
   }
@@ -154,7 +161,7 @@ async function workspace(t, scopes, flags, grants = '') {
 }
 
 test('account workspace calls local tools, manages files and maintains a real interactive PTY', options, async t => {
-  const { page, dir, click, nav, check, screenshot, startDevelopment } = await workspace(t, 'devices:read sys:* fs:read:*', ['--terminal', 'on'], 'fs:write:* pty:*');
+  const { page, dir, click, nav, check, screenshot, startDevelopment } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
   await startDevelopment();
   await check('overview');
   await page.setViewportSize({ width: 320, height: 680 });
@@ -217,7 +224,11 @@ test('account workspace calls local tools, manages files and maintains a real in
   const item = name => page.getByRole('button', { name, exact: true });
   await item('README.md').waitFor();
   await check('files');
-  await submit('前往目录', '目录路径', './docs/', '前往');
+  await click('前往目录');
+  const address = page.getByRole('textbox', { name: '目录路径' });
+  await expect(address).toHaveValue(dir);
+  await address.fill('./docs/');
+  await address.press('Enter');
   await expect(page.locator('.file-item')).toHaveCount(100);
   await page.fill('.file-controls input[type=search]', 'note-');
   const scroll = page.locator('.file-scroll');
@@ -285,7 +296,7 @@ test('account workspace calls local tools, manages files and maintains a real in
   await submit('新建文件', '文件名', '空.txt', '创建');
   await item('空.txt').waitFor();
   assert.equal((await readFile(join(dir, '临时目录', '空.txt'))).length, 0);
-  await submit('重命名或移动 空.txt', '新路径', '临时目录/test.txt', '保存');
+  await submit('重命名或移动 空.txt', '新路径', 'test.txt', '保存');
   await item('test.txt').waitFor();
   const bytes = randomBytes(1048576 + 7359);
   const upload = (name, buffer) => page.locator('.file-controls input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
@@ -309,7 +320,7 @@ test('account workspace calls local tools, manages files and maintains a real in
   await expect(page.locator('.file-empty')).toContainText('目录为空');
   await click('测试列出当前目录');
   await expect(page.locator('.tool-info h2')).toHaveText('fs_list');
-  await expect(page.getByLabel('path', { exact: true })).toHaveValue('./src');
+  await expect(page.getByLabel('path', { exact: true })).toHaveValue(join(dir, 'src'));
   await nav('files');
   await click('在此目录打开终端');
   await expect(page.getByLabel('终端起始目录')).toHaveValue(/\/src$/);
@@ -379,12 +390,12 @@ test('account workspace calls local tools, manages files and maintains a real in
   assert.deepEqual(await page.evaluate(() => window.violations), []);
 });
 
-test('readonly workspace exposes no file mutations and explains terminal consent', options, async t => {
+test('platform scopes restrict file writes and explain terminal availability', options, async t => {
   const { page, nav, check, agent } = await workspace(t, 'devices:read sys:* fs:read:*', []);
   await nav('terminal');
-  await expect(page.locator('.terminal-help')).toContainText('终端需要单独授权');
+  await expect(page.locator('.terminal-help')).toContainText('平台尚未开放终端');
   await expect(page.locator('.terminal-help')).toContainText('--saas-workspace-grants');
-  await expect(page.locator('.terminal-command')).toContainText('--terminal on');
+  await expect(page.locator('.terminal-command')).toHaveCount(0);
   await check('terminal-help');
   await nav('files');
   await expect(page.locator('.file-footer')).toContainText('只读');
@@ -401,7 +412,7 @@ test('readonly workspace exposes no file mutations and explains terminal consent
 });
 
 test('switching devices separates file state and a locally withdrawn PTY grant stays disabled after restart', options, async t => {
-  const { page, click, nav, addReadonly, restart, startDevelopment } = await workspace(t, 'devices:read sys:* fs:* pty:*', ['--terminal', 'on']);
+  const { page, click, nav, addReadonly, restart, startDevelopment } = await workspace(t, 'devices:read sys:* fs:* pty:*', []);
   await startDevelopment();
   await addReadonly();
   await expect(page.locator('#devices li.online')).toHaveCount(2);
@@ -416,7 +427,7 @@ test('switching devices separates file state and a locally withdrawn PTY grant s
   await expect(page.locator('.tty-status')).toHaveText('会话运行中');
   page.once('dialog', d => d.accept());
   await picker.selectOption({ index: 1 });
-  await expect(page.locator('.terminal-help')).toBeVisible();
+  await expect(page.locator('.terminal-help')).toContainText('只读模式下终端已停用');
   await nav('files');
   await expect(page.locator('.file-item')).toHaveText('second.md');
   await expect(page.locator('.file-access')).toBeVisible();
@@ -441,11 +452,12 @@ test('switching devices separates file state and a locally withdrawn PTY grant s
   await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeEnabled();
   await verifyRestart('off');
   await expect(page.locator('.terminal-help')).toBeVisible();
+  await expect(page.locator('.terminal-help')).toContainText('这台设备已关闭终端');
   await expect(page.locator('.terminal-help')).not.toContainText('--saas-workspace-grants');
   assert.deepEqual(await page.evaluate(() => window.violations), []);
 });
 
-test('files link to the selected device and cloud access survives restart without granting terminal access', options, async t => {
+test('new bindings use developer mode for the terminal and preserve read-only mode on restart', options, async t => {
   const { page, dir, click, nav, restart, setAccess, check } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
   await nav('files');
   await expect(page.locator('.file-access')).toHaveText('只读 · 前往设备配置');
@@ -454,7 +466,8 @@ test('files link to the selected device and cloud access survives restart withou
   await page.click('.file-access');
   await expect(page.locator('#config-form [value=readonly]')).toBeFocused();
   await expect(page.locator('#config-form .access-options')).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('#device-terminal')).toHaveText('本机未授权');
+  await expect(page.locator('#device-terminal')).toHaveText('切换到开发后可用');
+  await expect(page.locator('#device-files')).toContainText('当前用户');
   await setAccess('developer');
   await page.setViewportSize({ width: 1440, height: 940 });
   await nav('files');
@@ -464,8 +477,9 @@ test('files link to the selected device and cloud access survives restart withou
   await expect(page.locator('.editor-dialog')).toHaveCount(0);
   assert.equal(await readFile(join(dir, 'main.go'), 'utf8'), 'package example\n');
   await nav('terminal');
-  await expect(page.locator('.terminal-help')).toContainText('终端需要单独授权');
-  await click('设备配置');
+  await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeEnabled();
+  await nav('overview');
+  await page.click('#devices .manage:enabled');
   await setAccess('readonly');
   await nav('overview');
   await expect(page.locator('#refresh')).toBeEnabled();
@@ -488,16 +502,16 @@ test('switching back to read-only ends another tab’s active terminal and remov
   const settings = await page.context().newPage();
   await settings.goto(new URL('/', page.url()).href);
   await settings.click('#devices .manage:enabled');
-  await expect(settings.locator('#device-terminal')).toHaveText('本机已授权');
+  await expect(settings.locator('#device-terminal')).toHaveText('开发模式已启用');
   await nav('terminal');
   await click('打开终端');
   await expect(page.locator('.tty-status')).toHaveText('会话运行中');
   await setAccess('readonly', settings);
-  await expect(settings.locator('#device-terminal')).toHaveText('已授权 · 切换到开发后可用');
+  await expect(settings.locator('#device-terminal')).toHaveText('切换到开发后可用');
   await expect(page.locator('.work-state')).toHaveText('已断开', { timeout: 20000 });
   await expect(page.locator('.tty-status')).toHaveText('连接中断');
   await click('重新连接');
-  await expect(page.locator('.terminal-help')).toBeVisible();
+  await expect(page.locator('.terminal-help')).toContainText('只读模式下终端已停用');
   await nav('files');
   await expect(page.locator('.file-access')).toBeVisible();
   await expect(page.getByRole('button', { name: '上传', exact: true })).toBeHidden();
@@ -507,4 +521,115 @@ test('switching back to read-only ends another tab’s active terminal and remov
   await expect(page.getByRole('button', { name: '上传', exact: true })).toBeVisible();
   await nav('terminal');
   await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeEnabled();
+});
+
+test('absolute navigation, editing and a real terminal follow the selected device directory', options, async t => {
+  const { page, dir, click, nav, check, screenshot, setAccess } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
+  const other = resolve(dir, '..', '项目 文档');
+  await mkdir(other);
+  const file = join(other, 'notes.md');
+  await writeFile(file, '本机文件\n');
+  const current = page.locator('.file-breadcrumbs [aria-current]');
+  const address = page.getByRole('textbox', { name: '目录路径', exact: true });
+  const jump = async path => {
+    await click('前往目录');
+    await address.fill(path);
+    await address.press('Enter');
+    await expect(current).toHaveAttribute('title', path);
+  };
+  await nav('files');
+  await expect(current).toHaveAttribute('title', dir);
+  await click('上一级目录');
+  await expect(current).toHaveAttribute('title', resolve(dir, '..'));
+  await click('项目 文档');
+  await expect(current).toHaveAttribute('title', other);
+  await click('notes.md');
+  await expect(page.locator('.file-content')).toHaveJSProperty('readOnly', true);
+  await expect(page.locator('.editor-path')).toHaveText(file);
+  await page.keyboard.press('Escape');
+  await click('返回工作目录');
+  await expect(current).toHaveAttribute('title', dir);
+  await click('前往目录');
+  await address.fill(join(other, 'missing'));
+  await address.press('Enter');
+  await expect(page.locator('.files-card .work-feedback')).toContainText('无法打开');
+  await expect(address).toHaveValue(join(other, 'missing'));
+  await address.press('Escape');
+  await expect(current).toHaveAttribute('title', dir);
+  await nav('terminal');
+  await expect(page.locator('.terminal-help')).toContainText('只读模式下终端已停用');
+  await screenshot('terminal-readonly');
+  await click('设备配置');
+  await setAccess('developer');
+  await nav('files');
+  await expect(current).toHaveAttribute('title', dir);
+  await click('前往目录');
+  await address.fill(other);
+  await check('absolute-input');
+  await click('前往');
+  await expect(current).toHaveAttribute('title', other);
+  await check('absolute');
+  await click('notes.md');
+  await expect(page.locator('.file-content')).toHaveValue('本机文件\n');
+  await page.fill('.file-content', '跨目录编辑成功\n');
+  await screenshot('absolute-editor');
+  await page.locator('.file-content').press('Control+s');
+  await expect(page.locator('.editor-dialog')).toHaveCount(0);
+  assert.equal(await readFile(file, 'utf8'), '跨目录编辑成功\n');
+  await click('重命名或移动 notes.md');
+  await expect(page.getByLabel('新路径', { exact: true })).toHaveValue(file);
+  await page.getByLabel('新路径', { exact: true }).fill(join(dir, 'moved.md'));
+  await click('保存');
+  await expect(page.locator('.file-empty')).toContainText('目录为空');
+  assert.equal(await readFile(join(dir, 'moved.md'), 'utf8'), '跨目录编辑成功\n');
+  await click('在此目录打开终端');
+  await expect(page.getByLabel('终端起始目录')).toHaveValue(other);
+  await click('打开终端');
+  await expect(page.locator('.tty-status')).toHaveText('会话运行中');
+  await expect(page.locator('.tty-path')).toHaveText(other);
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.insertText('pwd && printf "new" > from-terminal.txt');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => readFile(join(other, 'from-terminal.txt'), 'utf8').catch(() => '')).toBe('new');
+  await screenshot('absolute-terminal');
+  await click('结束会话');
+  await page.locator('dialog[open] .danger').click();
+  await expect(page.locator('.tty-status')).toHaveText('会话已结束');
+  await nav('files');
+  await expect(page.locator('.file-item')).toHaveText('from-terminal.txt');
+  await click('返回工作目录');
+  await expect(current).toHaveAttribute('title', dir);
+  await jump(other);
+  await click('测试列出当前目录');
+  await expect(page.getByLabel('path', { exact: true })).toHaveValue(other);
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
+});
+
+test('existing binding retains its access mode and local choices until explicitly changed', options, async t => {
+  const previous = process.env.XMESH_PREVIOUS_AGENT;
+  const { page, dir, nav, restart, startDevelopment, click } = await workspace(t, 'devices:read sys:* fs:* pty:*',
+    previous ? [] : ['--terminal', 'off', '--device-files', 'off'], '', previous || SAAS_BIN);
+  await startDevelopment();
+  async function verify(mode, files, enabled) {
+    await restart(mode, files);
+    await page.reload();
+    await page.click('#devices .manage:enabled');
+    await expect(page.locator('#config-form [value=developer]')).toBeChecked();
+    await expect(page.locator('#device-files')).toHaveText(enabled ? '当前用户可访问的目录' : '工作区内');
+    await nav('files');
+    const current = page.locator('.file-breadcrumbs [aria-current]');
+    await expect(current).toHaveAttribute('title', dir);
+    await click('上一级目录');
+    if (enabled) await expect(current).toHaveAttribute('title', resolve(dir, '..'));
+    else await expect(page.locator('.files-card .work-feedback')).toContainText('无法打开');
+    await nav('terminal');
+    if (enabled) await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeEnabled();
+    else await expect(page.locator('.terminal-help')).toContainText('这台设备已关闭终端');
+    await nav('overview');
+    await expect(page.locator('#refresh')).toBeEnabled();
+  }
+  await verify('', '', false);
+  await verify('on', 'on', true);
+  await verify('', '', true);
+  await verify('off', 'off', false);
 });

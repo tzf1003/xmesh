@@ -356,7 +356,7 @@ func (o *options) cutover(ctx context.Context, root, state string, in *bufio.Rea
 	} else {
 		fmt.Fprintln(out, "已登记的租户", b.TenantID)
 	}
-	o.approved.grant.Terminal = !prior.ReadOnly && b.DeviceID != "" && prior.Terminal && prior.Device == b.DeviceID && prior.Tenant == b.TenantID && prior.Pin == b.FP
+	o.approved.grant, _ = bindingConsent(prior, o.approved.grant)
 	describeGrant(out, o.approved.grant)
 	prompt := "请先完成旧节点任务。确认上述授权并切换？"
 	if removal != nil {

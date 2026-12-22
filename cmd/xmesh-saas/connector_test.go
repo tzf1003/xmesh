@@ -43,7 +43,7 @@ func TestStatusRequiresRunningInstance(t *testing.T) {
 func TestApproveRequiresExplicitLocalChange(t *testing.T) {
 	for _, args := range [][]string{
 		{"approve"}, {"approve", "--workspace", "relative"}, {"approve", "--readonly"}, {"connector", "approve"},
-		{"approve", "--terminal", "yes"},
+		{"approve", "--terminal", "yes"}, {"connect", "--device-files", "yes"}, {"approve", "--device-files", "invalid"},
 		{"connect", "--terminal", "auto"}, {"connector", "enable", "--terminal", "on"},
 		{"switch", "--terminal", "on"}, {"rollback", "--terminal", "on"},
 	} {
@@ -59,5 +59,41 @@ func TestApproveRequiresExplicitLocalChange(t *testing.T) {
 	var output bytes.Buffer
 	if err := run(t.Context(), []string{"approve", "--server", "https://example.test", "--unlock-readonly"}, bytes.NewBufferString("yes\n"), &output); err != nil || !bytes.Contains(output.Bytes(), []byte("设备配置")) {
 		t.Fatal(err)
+	}
+}
+
+func TestConsoleBindingDefaultsAndOptOut(t *testing.T) {
+	device := consent{Server: "https://test.invalid", Tenant: "tenant", Pin: "pin", Device: "device", Workspace: t.TempDir()}
+	fresh, same := bindingConsent(consent{}, device)
+	if same || !fresh.Terminal || !fresh.DeviceFiles {
+		t.Fatal("new pairing did not include the console")
+	}
+	var desc bytes.Buffer
+	describeGrant(&desc, fresh)
+	if !bytes.Contains(desc.Bytes(), []byte(saasagent.FilesNotice)) || !bytes.Contains(desc.Bytes(), []byte(saasagent.TerminalNotice)) {
+		t.Fatal("missing pairing notice")
+	}
+	legacy, same := bindingConsent(device, device)
+	if !same || legacy.Terminal || legacy.DeviceFiles {
+		t.Fatal("changed a previous binding on resume")
+	}
+	for _, tc := range []struct {
+		terminal, files         string
+		wantTerminal, wantFiles bool
+	}{
+		{"off", "", false, true}, {"", "off", true, false}, {"off", "off", false, false}, {"", "", true, true},
+	} {
+		next := fresh
+		if err := next.SetConsole(tc.terminal, tc.files); err != nil {
+			t.Fatal(err)
+		}
+		resumed, same := bindingConsent(next, device)
+		if !same || resumed.Terminal != tc.wantTerminal || resumed.DeviceFiles != tc.wantFiles {
+			t.Fatal("lost local selections")
+		}
+	}
+	next := device
+	if next.SetConsole("on", "invalid") == nil || next != device {
+		t.Fatal("partial invalid choice")
 	}
 }

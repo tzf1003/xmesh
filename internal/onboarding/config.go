@@ -14,11 +14,12 @@ import (
 
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/control"
+	"github.com/tzf1003/xmesh/internal/cwd"
 )
 
 var nodeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`)
 
-var DefaultDeny = []string{"~/.ssh", "~/.gnupg", "~/.aws", "~/.config/gcloud", "~/.azure", "~/.kube", "~/.docker"}
+var DefaultDeny = cwd.CredentialDirectories()
 
 func Normalize(in Input) (Input, error) {
 	if in.SchemaVersion != SchemaVersion {

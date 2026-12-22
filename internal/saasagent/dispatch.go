@@ -28,6 +28,7 @@ func (s *Service) statusSettings(only bool) map[string]any {
 	if !only {
 		status["started_at"] = s.started
 		status["tools"] = s.settings.Tools()
+		status["device_files"] = s.opt.DeviceFiles
 		status["terminal_approved"] = s.opt.Terminal
 		status["terminal_allowed"] = s.opt.Terminal && s.settings.Access == "developer"
 		status["pending_config"] = s.pendingConfig()

@@ -81,7 +81,7 @@ function formFields(tool, args) {
       input.value = value == null ? '' : type === 'string' ? value : JSON.stringify(value);
       input.autocomplete = 'off';
       input.spellcheck = false;
-      input.placeholder = key === 'path' ? '工作目录下的路径' : key === 'cwd' ? '留空使用默认目录' : type || 'JSON';
+      input.placeholder = key === 'path' ? '绝对路径或工作目录下的相对路径' : key === 'cwd' ? '留空使用默认目录' : type || 'JSON';
     }
     input.setAttribute('aria-label', key);
     const label = el('label', 'work-field', group('param-label', labels.get(key) || key, labels.has(key) ? el('code', '', key) : null,

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,7 @@ type Options struct {
 	LegacyConnector bool
 
 	State, Workspace, Name, Version string
-	Terminal                        bool // local consent only, independent of remotely managed settings
+	Terminal, DeviceFiles           bool // grants from the verified binding
 	Binding                         hostwire.Binding
 	Route                           hostwire.Route
 	Output                          io.Writer
@@ -188,8 +189,8 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 	if !c.Valid() || !filepath.IsLocal(c.Directory) || c.DefaultCWD != "" && !filepath.IsLocal(c.DefaultCWD) {
 		return nil, errors.New("invalid config")
 	}
-	// A local selection is the grant ceiling. The cloud may only narrow it to
-	// an existing real subdirectory; never follow a replacement symlink.
+	// This bounds third-party clients and selects the initial directory for
+	// the account workspace. Never follow a replacement symlink.
 	sub := filepath.Join(s.opt.Workspace, filepath.FromSlash(c.Directory))
 	real, err := filepath.EvalSymlinks(sub)
 	if err != nil || real != sub || !cwd.Within(real, s.opt.Workspace) || strings.Contains(real, "$HOME") || strings.Contains(real, "%USERPROFILE%") {
@@ -261,7 +262,19 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 	if err != nil {
 		return "invalid_config"
 	}
-	next, err := agent.New(config.Static(cfg), agent.WithoutDesktop())
+	opts := []agent.Option{agent.WithoutDesktop()}
+	if s.opt.DeviceFiles {
+		stateRoot := s.opt.State
+		if parent := filepath.Dir(stateRoot); filepath.Base(parent) == "xmesh-saas" {
+			stateRoot = parent
+		}
+		opts = append(opts, agent.WithDevicePaths(func(caller identity.Caller, r *cwd.Resolver) {
+			if caller.OAuthClient == saaswire.WorkspaceClient && !caller.Delegated && slices.Contains(caller.Tags, "tag:console") {
+				r.UseDevicePaths(stateRoot, s.opt.Workspace)
+			}
+		}))
+	}
+	next, err := agent.New(config.Static(cfg), opts...)
 	if err != nil {
 		return "apply_failed"
 	}

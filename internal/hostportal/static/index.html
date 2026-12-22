@@ -232,10 +232,11 @@
             <div id="device-settings" hidden>
               <div class="settings-summary">
                 <div><small>系统与架构</small><strong id="device-platform"></strong></div>
-                <div><small>授权根目录</small><code id="device-root"></code></div>
+                <div><small>工作区根目录</small><code id="device-root"></code></div>
                 <div><small>平台证书指纹</small><code id="device-fingerprint"></code></div>
                 <div><small>启动与恢复</small><strong id="startup-status"></strong></div>
                 <div><small>交互式终端</small><strong id="device-terminal"></strong></div>
+                <div><small>文件管理范围</small><strong id="device-files"></strong></div>
               </div>
               <div class="actions management-actions">
                 <span id="service-note"></span>
@@ -260,7 +261,7 @@
                 <fieldset class="access-options">
                   <legend>访问权限</legend>
                   <label><input type="radio" name="access" value="readonly"><span>只读<small>查看文件和设备信息</small></span></label>
-                  <label><input type="radio" name="access" value="developer"><span>开发<small>读写和管理工作区文件</small></span></label>
+                  <label><input type="radio" name="access" value="developer"><span>开发<small>编辑文件，可按设备授权使用终端</small></span></label>
                 </fieldset>
                 <div id="access-help" class="note" hidden>
                   <span>此设备使用旧版权限设置。更新 Agent 后即可在这里切换到「开发」。</span>
@@ -440,7 +441,6 @@
       </div>
       <div id="launch-options" hidden>
         <label id="launch-background-option"><input type="checkbox" id="launch-background">后台运行并在登录时启动</label>
-        <label id="launch-terminal-option"><input type="checkbox" id="launch-terminal">申请开启交互式终端</label>
       </div>
       <label id="route-option">连接策略
         <select id="saas-route">

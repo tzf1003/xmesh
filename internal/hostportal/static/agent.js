@@ -410,8 +410,9 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('startup-status').textContent = startup?.supported
       ? `登录自启${startup.enabled ? '已开启' : '已关闭'} · ${startup.recovery ? '异常自动恢复' : '手动恢复'}`
       : startup ? '由外部启动项管理' : '状态未知';
-    $('device-terminal').textContent = status.terminal_allowed ? '本机已授权' :
-      status.terminal_approved ? '已授权 · 切换到开发后可用' :
+    $('device-files').textContent = status.device_files ? '当前用户可访问的目录' : '工作区内';
+    $('device-terminal').textContent = status.terminal_allowed ? '开发模式已启用' :
+      status.terminal_approved ? '切换到开发后可用' :
       status.terminal_approved === false ? '本机未授权' : status.terminal_allowed === false ? '未启用' : '请更新 Agent';
     const staged = status.pending_config;
     $('device-rollback').textContent = staged ? '撤销待重启配置' : '回滚配置';
@@ -560,8 +561,9 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     let effect = stage ? '暂存后需单独重启进程才能生效。' : '应用时将重载内核。';
     if (session.status.config.access !== input.access) {
       effect += '生效时将断开已有工具连接和终端会话。';
-      if (input.access === 'developer' && session.status.terminal_approved) {
-        effect += '本机已授权终端，平台允许时可使用。';
+      if (input.access === 'developer') {
+        if (session.status.device_files) effect += '文件管理可编辑当前用户有权限的其他目录。';
+        if (session.status.terminal_approved) effect += '平台允许时，终端将以设备当前用户身份运行 Shell。';
       }
     }
     confirmAction(`${stage ? '暂存' : '应用'}配置版本 ${result.revision}？`,
@@ -846,7 +848,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-started').textContent = '';
     $('agent-started').removeAttribute('datetime');
     $('agent-started').removeAttribute('title');
-    for (const id of ['profile-id', 'profile-revision', 'log-retention', 'active-tools', 'update-current', 'update-latest', 'update-note', 'update-signature', 'device-changes', 'device-platform', 'device-root', 'device-terminal', 'staged-changes', 'service-note']) $(id).textContent = '';
+    for (const id of ['profile-id', 'profile-revision', 'log-retention', 'active-tools', 'update-current', 'update-latest', 'update-note', 'update-signature', 'device-changes', 'device-platform', 'device-root', 'device-terminal', 'device-files', 'staged-changes', 'service-note']) $(id).textContent = '';
     clearInterval(currentPoll);
     for (const details of $('config-form').querySelectorAll('details')) details.open = false;
     $('access-help').hidden = true;

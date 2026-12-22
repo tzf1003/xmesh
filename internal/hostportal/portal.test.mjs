@@ -1001,7 +1001,31 @@ test('SaaS portable commands select a compatible platform and verify the matchin
   await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connector enable --server '${origin}' --route relay`);
 });
 
-test('only an installed Agent offers login startup, and read-only is explicit and reset on reopen', async t => {
+test('file paths follow the selected device separator, volume and working directory', async () => {
+  const { devicePath, destination } = await import('./static/files.js');
+  for (const root of ['/', 'C:\\', 'D:\\']) {
+    const dir = devicePath(root);
+    assert.equal(dir.parent, undefined);
+    assert.equal(dir.child('Data'), root + 'Data');
+  }
+  const win = devicePath('C:\\Users\\开发 示例');
+  assert.equal(win.parent, 'C:\\Users');
+  assert.deepEqual(win.crumbs.map(c => c.path), ['C:\\', 'C:\\Users', win.full]);
+  assert.equal(win.child('main.go'), 'C:\\Users\\开发 示例\\main.go');
+  assert.equal(destination(win, 'D:/project/reports'), 'D:\\project\\reports');
+  assert.equal(destination(win, 'docs'), 'C:\\Users\\开发 示例\\docs');
+  assert.throws(() => destination(win, 'C:folder'));
+  assert.throws(() => destination(win, '\\\\server\\share'));
+  assert.throws(() => destination(win, 'file.txt:sample', true));
+  const unix = devicePath('/Users/test/Examples');
+  assert.equal(unix.parent, '/Users/test');
+  assert.equal(destination(unix, '/opt/项目 文档'), '/opt/项目 文档');
+  assert.equal(destination(unix, 'new.txt', true), '/Users/test/Examples/new.txt');
+  assert.throws(() => destination(unix, '/tmp/', true));
+  assert.throws(() => devicePath('invalid'));
+});
+
+test('pairing explains the console defaults and only installed Agents offer login startup', async t => {
   const { page } = await fixture(t, { saas: { json: release } });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
@@ -1009,20 +1033,13 @@ test('only an installed Agent offers login startup, and read-only is explicit an
   await page.selectOption('#client-target', 'saas');
   await page.check('#migrate');
   await page.check('#launch-background');
-  await expect(page.locator('#launch-terminal')).not.toBeChecked();
-  await page.check('#launch-terminal');
-  await expect(page.locator('#launch-command')).toContainText('--terminal on --background');
+  await expect(page.locator('#launch-command')).not.toContainText('--terminal');
+  await expect(page.locator('#launch-hint')).toContainText('使用终端');
   await expect(page.locator('#launch-hint')).toContainText('工作区外');
   await page.check('#switch-node');
-  await expect(page.locator('#launch-terminal-option')).toBeHidden();
-  await expect(page.locator('#launch-terminal')).not.toBeChecked();
   await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas switch --server '${origin}' --route private-direct`);
   await page.check('#migrate');
-  await expect(page.locator('#launch-terminal')).not.toBeChecked();
-  await page.check('#launch-terminal');
-  await expect(page.locator('#launch-terminal')).toBeEnabled();
   await expect(page.locator('#launch-hint')).toContainText('新工作区默认只读');
-  await page.uncheck('#launch-terminal');
   await page.click('#copy-command');
   assert.equal(await page.evaluate(() => window.copied), `xmesh-saas connect --server '${origin}' --route private-direct --migrate --background`);
   await expect(page.locator('#launch-hint')).toContainText('MCP 连接器单独授权');
@@ -1030,7 +1047,6 @@ test('only an installed Agent offers login startup, and read-only is explicit an
   await capture(page, 'login-service-mobile');
   await page.selectOption('#client-target', 'saas-linux-arm64');
   await expect(page.locator('#launch-background-option')).toBeHidden();
-  await expect(page.locator('#launch-terminal-option')).toBeHidden();
   await expect(page.locator('#launch-command')).not.toContainText('--readonly');
   await expect(page.locator('#launch-command')).toContainText('--migrate');
   await expect(page.locator('#launch-command')).not.toContainText('--background');

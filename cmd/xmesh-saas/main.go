@@ -32,18 +32,18 @@ import (
 
 var installDaemon = saasdaemon.Enable
 
-var version = "v0.1.0-saas.20"
+var version = "v0.1.0-saas.21"
 
 const usage = `XMesh SaaS · Agent
   xmesh-saas install --offline 已验签的发行目录 [--server https://xs2api.com] [--source 原状态目录] [--background] [--readonly] [--route private-direct|relay]
   xmesh-saas switch [--server https://xs2api.com] [--source 原状态目录] [--readonly] [--route private-direct|relay] [--dry-run]
   xmesh-saas rollback [--server https://xs2api.com] [--dry-run]
-  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--terminal on|off] [--background]
+  xmesh-saas connect --server https://平台域名 [--workspace 目录] [--readonly] [--terminal on|off] [--device-files on|off] [--background]
   xmesh-saas connect --server https://平台域名 --migrate [--source 原状态目录]
   xmesh-saas connector enable [--server https://xs2api.com] [--workspace 目录] [--migrate]
   xmesh-saas connector status|disable|reauthorize|diagnose|stdio [--server https://xs2api.com]
   xmesh-saas status
-  xmesh-saas approve [--server https://xs2api.com] [--workspace 绝对目录] [--terminal on|off]
+  xmesh-saas approve [--server https://xs2api.com] [--workspace 绝对目录] [--terminal on|off] [--device-files on|off]
   xmesh-saas disconnect --server https://平台域名
   xmesh-saas update
   xmesh-saas version
@@ -53,7 +53,8 @@ const usage = `XMesh SaaS · Agent
 --route private-direct|relay          自动连接或仅云端中继
 --stun 主机:端口                       指定 UDP 地址发现服务
 --readonly                            本次启动时将工作区设为只读，之后可在控制台切换
---terminal on|off                     本机授权或关闭控制台终端，初始关闭。开发模式下可用，Shell 具有当前用户权限
+--terminal on|off                     首次绑定默认开启，开发模式下可使用当前用户权限运行 Shell
+--device-files on|off                 首次绑定默认开启，允许控制台浏览工作区外的目录
 --background                          在当前用户登录时启动 Agent，保留现有 MCP 授权选择
 --bind-stdin                          从标准输入读取平台绑定链接，随后确认
 install                               安装时检测经典版，经确认接管，在线后卸载旧服务和独占程序
@@ -84,7 +85,7 @@ type options struct {
 	server, workspace, source, stun string
 	migrate, readOnly, stdin        bool
 	background, dryRun              bool
-	terminal                        string
+	terminal, deviceFiles           string
 	route                           hostwire.Route
 }
 
@@ -152,6 +153,7 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 	var legacyUnlock bool
 	if o.command == "approve" || o.command == "connect" {
 		flags.StringVar(&o.terminal, "terminal", "", "")
+		flags.StringVar(&o.deviceFiles, "device-files", "", "")
 	}
 	if o.command == "approve" {
 		flags.StringVar(&o.workspace, "workspace", "", "")
@@ -173,15 +175,15 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 			return errors.New("请指定有效的连接方式")
 		}
 	}
-	if o.terminal != "" && o.terminal != "on" && o.terminal != "off" {
-		return errors.New("请指定 --terminal on 或 off")
+	if err := new(consent).SetConsole(o.terminal, o.deviceFiles); err != nil {
+		return err
 	}
-	if legacyUnlock && o.workspace == "" && o.terminal == "" {
+	if legacyUnlock && o.workspace == "" && o.terminal == "" && o.deviceFiles == "" {
 		fmt.Fprintln(out, "请在控制台打开「设备配置」切换访问权限，选择「开发」后应用配置。")
 		return nil
 	}
-	if o.command == "approve" && ((o.workspace == "" && o.terminal == "") || (o.workspace != "" && !filepath.IsAbs(o.workspace))) {
-		return errors.New("请指定工作区绝对路径或 --terminal on|off")
+	if o.command == "approve" && ((o.workspace == "" && o.terminal == "" && o.deviceFiles == "") || (o.workspace != "" && !filepath.IsAbs(o.workspace))) {
+		return errors.New("请指定工作区绝对路径、--terminal on|off 或 --device-files on|off")
 	}
 	if o.command == "install" {
 		if o.offline == "" {
@@ -350,7 +352,7 @@ func runCLI(ctx context.Context, args []string, in io.Reader, out io.Writer, ops
 		if err != nil || b.Server != o.server || b.FP != prev.Pin || b.TenantID != prev.Tenant || b.DeviceID != prev.Device {
 			return errors.New("请先核对本机绑定与授权")
 		}
-		err = saasagent.ApproveLocalSettings(saasagent.Options{Binding: b, State: state}, prev, o.workspace, o.terminal, func(prompt string) bool { return confirm(ctx, reader, out, prompt) })
+		err = saasagent.ApproveLocalSettings(saasagent.Options{Binding: b, State: state}, prev, o.workspace, o.terminal, o.deviceFiles, func(prompt string) bool { return confirm(ctx, reader, out, prompt) })
 		if err == nil {
 			fmt.Fprintln(out, "本机授权已保存，下次启动 Agent 时生效。")
 		}
@@ -428,9 +430,22 @@ func ensurePrivate(dir string) error {
 	return privdir.Ensure(dir)
 }
 
-// The device approves the workspace root and terminal. File access is versioned separately.
+// Local binding grants are independent of the cloud access mode.
 // No credential is stored in this separate consent receipt.
 type consent = saasagent.LocalConsent
+
+// Show defaults in the normal pairing confirmation. A service restart or
+// binary update must never turn an existing local restriction into a grant.
+func bindingConsent(prev, next consent) (consent, bool) {
+	same := next.Device != "" && next.Server == prev.Server && next.Device == prev.Device &&
+		next.Tenant == prev.Tenant && next.Pin == prev.Pin
+	if same {
+		next.Terminal, next.DeviceFiles = prev.Terminal && !prev.ReadOnly, prev.DeviceFiles
+	} else {
+		next.Terminal, next.DeviceFiles = true, true
+	}
+	return next, same
+}
 
 func workspace(raw, root string) (string, error) {
 	bad := errors.New("请选择真实、独立的工作目录，避开用户主目录、磁盘根目录及应用状态目录")
@@ -568,9 +583,10 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	} else {
 		fmt.Fprintln(out, "已登记的租户", b.TenantID)
 	}
-	sameBinding := b.DeviceID != "" && prev.Device == b.DeviceID && prev.Tenant == b.TenantID && prev.Pin == pin
-	next := consent{Server: o.server, Workspace: work, Pin: pin, Tenant: b.TenantID, Device: b.DeviceID}
-	next.Terminal = o.terminal == "on" || o.terminal == "" && sameBinding && prev.Terminal && !prev.ReadOnly
+	next, sameBinding := bindingConsent(prev, consent{Server: o.server, Workspace: work, Pin: pin, Tenant: b.TenantID, Device: b.DeviceID})
+	if err := next.SetConsole(o.terminal, o.deviceFiles); err != nil {
+		return err
+	}
 	// A pre-upgrade read-only receipt describes the effective initial mode.
 	// Migrate only after verifying the device, tenant, workspace and pin.
 	prior := prev
@@ -629,14 +645,21 @@ func (o options) connect(ctx context.Context, root, state string, in *bufio.Read
 	if o.command == "enable" || o.background {
 		return nil
 	}
-	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, Terminal: next.Terminal, Route: o.route, Output: out})
+	return saasagent.Run(ctx, saasagent.Options{LegacyConnector: legacy || settings.Legacy, STUN: o.stun, State: state, Workspace: work, Version: version, Name: label, Binding: b, Terminal: next.Terminal, DeviceFiles: next.DeviceFiles, Route: o.route, Output: out})
 }
 
 func describeGrant(out io.Writer, grant consent) {
-	fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n新工作区默认只读。所属账号可在控制台切换到开发模式，允许控制台和经 OAuth 授权的客户端在工作区内读写文件。\n", grant.Pin)
+	fmt.Fprintf(out, "证书指纹 SPKI SHA-256 %s\n新工作区默认只读。所属账号可在控制台切换到开发模式。第三方客户端和连接器按授权访问工作区内的文件。\n", grant.Pin)
 	fmt.Fprintln(out, "授权所属账号查看系统信息、管理 Agent 配置和重启、配置 Pi 模型及对话、配置 CI 来源并允许已授权工作流以选定执行账户运行。本机模式可使用当前用户权限。")
+	if grant.DeviceFiles {
+		fmt.Fprintln(out, saasagent.FilesNotice)
+	} else {
+		fmt.Fprintln(out, "控制台文件管理限于工作区。")
+	}
 	if grant.Terminal {
 		fmt.Fprintln(out, saasagent.TerminalNotice)
+	} else {
+		fmt.Fprintln(out, "控制台终端已关闭。")
 	}
 }
 

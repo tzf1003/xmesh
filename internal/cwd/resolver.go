@@ -41,6 +41,9 @@ type Resolver struct {
 	Home, Default string
 	Aliases       map[string]Workspace
 	Policy        Policy
+	devicePaths   bool
+	protected     []string
+	anchors       []string
 }
 type Result struct {
 	Path  string `json:"resolved_path"`
@@ -93,7 +96,11 @@ func (r *Resolver) expand(raw, base string, seen map[string]bool) (string, strin
 	} else if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
 		raw = filepath.Join(r.Home, raw[2:])
 	}
-	raw = strings.ReplaceAll(strings.ReplaceAll(raw, "$HOME", r.Home), "%USERPROFILE%", r.Home)
+	// The file browser returns absolute paths verbatim, including literal
+	// filenames that happen to contain an environment variable's spelling.
+	if !r.devicePaths || !filepath.IsAbs(raw) {
+		raw = strings.ReplaceAll(strings.ReplaceAll(raw, "$HOME", r.Home), "%USERPROFILE%", r.Home)
+	}
 	raw = filepath.FromSlash(raw)
 	if raw == "" {
 		raw = base
@@ -148,9 +155,15 @@ func (r *Resolver) Resolve(raw, base string, mode Mode) (Result, error) {
 	if base == "" {
 		base = r.Default
 	}
+	if r.devicePaths && !localPath(raw) {
+		return Result{}, toolerr.Path(raw, "denied")
+	}
 	p, alias, err := r.expand(raw, base, map[string]bool{})
 	if err != nil {
 		return Result{}, err
+	}
+	if r.devicePaths && (!localPath(p) || r.protectedPath(p)) {
+		return Result{}, toolerr.Path(raw, "denied")
 	}
 	real, err := canonical(p, mode)
 	if err != nil {
@@ -170,7 +183,8 @@ func (r *Resolver) Resolve(raw, base string, mode Mode) (Result, error) {
 		return false
 	}
 	// An empty allow list admits every path that deny does not cover.
-	if match(r.Policy.Deny) || (len(r.Policy.Allow) > 0 && !match(r.Policy.Allow)) {
+	blocked := r.devicePaths && (!localPath(real) || r.protectedPath(real))
+	if blocked || match(r.Policy.Deny) || (len(r.Policy.Allow) > 0 && !match(r.Policy.Allow)) {
 		reason := "denied"
 		if p != real {
 			reason = "symlink_escape"

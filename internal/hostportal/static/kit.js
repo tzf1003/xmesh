@@ -108,7 +108,7 @@ const messages = new Map(Object.entries({
   workspace_busy: '当前设备正在处理多项请求，请稍后重试。', tool_unavailable: '此设备当前未开放该工具，请检查权限并重新连接。',
   terminal_unavailable: '终端会话已结束，请重新打开终端。', call_interrupted: '调用已中断，请先核对设备上的执行结果。',
   quota_unavailable: '调用额度不足或暂时不可用，请检查套餐用量。', conflict: '目标已存在或内容已变化，请刷新后核对。',
-  invalid_cwd: '路径不可用，请检查名称、目录和工作区权限。', invalid_args: '参数不符合工具要求，请检查必填项和类型。',
+  invalid_cwd: '路径不可用，请检查名称和目录访问权限。', invalid_args: '参数不符合工具要求，请检查必填项和类型。',
   policy_denied: '设备或平台策略限制了这次操作，请检查权限和调用配额。', unauthorized: '此设备尚未授权该工具。',
   too_large: '文件大小超过设备限制。', binary_rejected: '请下载文件后使用本机应用打开。',
   session_not_found: '会话已结束。', not_owner: '当前会话无法继续写入。', pty_limit: '终端数量已达上限，请先关闭闲置会话。',

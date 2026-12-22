@@ -84,14 +84,41 @@ function validName(name) {
   if (!name) return '';
   return name === '.' || name === '..' || name !== name.trim() || /[\\/\0-\x1f]/.test(name) ? '请输入单个文件名，去掉路径分隔符和首尾空格。' : '';
 }
-function validMove(path) {
-  return path && path.split('/').some(p => !p || validName(p)) ? '请填写工作目录内的相对路径，例如 src/main.go。' : '';
+// All navigation is based on the device's resolved path, including when
+// the browser and the device use different operating systems.
+export function devicePath(path) {
+  const drive = /^[a-z]:[\\/]/i.test(path);
+  const sep = drive ? '\\' : '/';
+  if (!drive && !path.startsWith('/')) throw new Error('设备未返回有效的绝对路径。');
+  const root = drive ? path.slice(0, 2) + sep : '/';
+  const names = path.slice(root.length).split(drive ? /[\\/]/ : '/').filter(Boolean);
+  const crumbs = [{ name: root, path: root }];
+  const join = (base, name) => base + (base.endsWith(sep) ? '' : sep) + name;
+  for (const name of names) {
+    if (name === '.' || name === '..') throw new Error('设备返回了无效的目录层级。');
+    crumbs.push({ name, path: join(crumbs.at(-1).path, name) });
+  }
+  const full = crumbs.at(-1).path;
+  return { full, drive, sep, crumbs, parent: crumbs.at(-2)?.path, child: name => join(full, name) };
 }
-function relative(parts) { return parts.length ? './' + parts.join('/') : '.'; }
-function directoryParts(input) {
-  const path = input.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
-  if (!path || path === '.') return [];
-  return path.split('/');
+
+export function destination(dir, input, move = false) {
+  const value = input.trim();
+  if (!value || /[\0-\x1f]/.test(value) || value.includes('$HOME') || value.includes('%USERPROFILE%')) {
+    throw new Error('请填写设备上的实际路径。');
+  }
+  if (dir.drive) {
+    if (/^[\\/]/.test(value) || /^[a-z]:(?![\\/])/i.test(value) || /[<>:"|?*]/.test(value.replace(/^[a-z]:/i, ''))) {
+      throw new Error('请使用本地盘符和完整路径，例如 C:\\Projects。');
+    }
+  } else if (/^[a-z]:[\\/]|^\\\\/i.test(value)) {
+    throw new Error('这台设备的绝对路径以 / 开头。');
+  }
+  const path = dir.drive ? value.replaceAll('/', '\\') : value;
+  if (move && ['', '.', '..'].includes(path.split(dir.sep).at(-1))) throw new Error('请填写包含名称的目标路径。');
+  if (dir.drive ? /^[a-z]:\\/i.test(path) : path.startsWith('/')) return path;
+  if (!move && (path === '~' || path.startsWith('~' + dir.sep))) return path;
+  return dir.child(path);
 }
 
 function textFile(bytes) {
@@ -112,14 +139,14 @@ export function mountFiles(root, client) {
       button('设备配置', 'tune', client.manage))));
     return {};
   }
-  let parts = [], entries = [], cwd = '', sort = 'name', direction = 1, page = 0;
+  let dir, work, entries = [], sort = 'name', direction = 1, page = 0;
   let busy, disconnected, loaded = false, dirty = false, editorDisconnected, stale = false;
   const writable = ['fs_upload', 'fs_write', 'fs_mkdir', 'fs_move', 'fs_delete'].some(has);
-  const pathOf = name => relative([...parts, name]);
+  const pathOf = name => dir.child(name);
   const filter = search('筛选当前目录'), query = filter.querySelector('input');
   const hidden = el('input');
   hidden.type = 'checkbox';
-  hidden.addEventListener('change', () => list(parts, true));
+  hidden.addEventListener('change', () => list(dir.full, true));
   const fileInput = el('input');
   fileInput.type = 'file';
   fileInput.hidden = true;
@@ -130,15 +157,48 @@ export function mountFiles(root, client) {
   const newFile = button('新建文件', 'plus', () => create(false));
   uploadButton.hidden = newFile.hidden = !has('fs_upload');
   mkdir.hidden = !has('fs_mkdir');
-  const up = glyphButton('上一级目录', 'back', () => list(parts.slice(0, -1)));
+  const up = glyphButton('上一级目录', 'back', () => list(dir.parent));
+  const home = button('工作目录', 'folder', () => list('.'), 'quiet file-home');
+  home.setAttribute('aria-label', '返回工作目录');
   const trail = el('nav', 'file-breadcrumbs');
   trail.setAttribute('aria-label', '目录路径');
-  const refresh = glyphButton('刷新目录', 'refresh', () => list(parts));
-  const copyPath = glyphButton('复制当前路径', 'copy', () => copy(cwd, toast));
-  const inspect = glyphButton('测试列出当前目录', 'play', () => client.inspect(relative(parts)));
-  const terminal = glyphButton('在此目录打开终端', 'terminal', () => client.terminal(cwd));
+  const followPath = new ResizeObserver(() => { trail.scrollLeft = trail.scrollWidth; });
+  followPath.observe(trail);
+  signal.addEventListener('abort', () => followPath.disconnect(), { once: true });
+  const address = el('input', 'work-input file-address');
+  address.autocomplete = 'off';
+  address.spellcheck = false;
+  address.autocapitalize = 'none';
+  address.setAttribute('aria-label', '目录路径');
+  address.enterKeyHint = 'go';
+  address.dir = 'ltr';
+  address.hidden = true;
+  const jump = glyphButton('前往目录', 'edit', editPath);
+  const go = glyphButton('前往', 'arrow', submitPath);
+  const cancel = glyphButton('取消编辑路径', 'close', () => finishPath(true));
+  go.hidden = cancel.hidden = true;
+  const refresh = glyphButton('刷新目录', 'refresh', () => list(dir?.full || '.'));
+  const copyPath = glyphButton('复制当前路径', 'copy', () => copy(dir.full, toast));
+  const inspect = glyphButton('测试列出当前目录', 'play', () => client.inspect(dir.full));
+  const terminal = glyphButton('在此目录打开终端', 'terminal', () => client.terminal(dir.full));
   terminal.hidden = !has('pty_open');
-  const location = group('work-row file-path', group('work-actions', up, trail), group('work-actions', inspect, copyPath, terminal, refresh));
+  const actions = group('work-actions file-actions', inspect, copyPath, terminal, refresh);
+  trail.addEventListener('click', event => {
+    if (event.target === trail && !jump.disabled) editPath();
+  });
+  const location = group('work-row file-path', group('work-actions file-nav', up, home),
+    group('file-location', trail, address, jump, cancel, go), actions);
+  address.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') { event.preventDefault(); finishPath(true); }
+    if (event.key === 'Enter') { event.preventDefault(); submitPath(); }
+  });
+  root.addEventListener('keydown', event => {
+    if (event.altKey && event.key === 'ArrowUp' && !event.target.closest('input, textarea') && !up.disabled && !busy) {
+      event.preventDefault();
+      up.click();
+    }
+  });
   const count = el('span', 'work-note');
   const pageLabel = el('span', 'work-note');
   const prev = button('上一页', null, () => { page--; scroll.scrollTop = 0; draw(); }, 'quiet');
@@ -182,9 +242,12 @@ export function mountFiles(root, client) {
   root.append(card);
   query.addEventListener('input', () => { page = scroll.scrollTop = 0; draw(); });
   function sync() {
-    controls.inert = scroll.inert = !!busy;
-    pages.inert = !!busy;
-    up.disabled = !parts.length || disconnected;
+    controls.inert = !!busy;
+    scroll.inert = toolbar.inert = pages.inert = !!busy || !address.hidden;
+    up.disabled = !dir?.parent || disconnected;
+    home.disabled = disconnected || !loaded;
+    jump.disabled = go.disabled = disconnected || !loaded;
+    home.title = work ? '返回工作目录 · ' + work : '返回工作目录';
     refresh.disabled = disconnected;
     copyPath.disabled = !loaded;
     for (const b of [newFile, mkdir, uploadButton, terminal, inspect, hidden]) b.disabled = disconnected || !loaded;
@@ -198,17 +261,14 @@ export function mountFiles(root, client) {
       th.firstChild.textContent = label + (sort === key ? direction === 1 ? ' ↑' : ' ↓' : '');
     }
     trail.replaceChildren();
-    for (const [index, name] of ['工作目录', ...parts].entries()) {
-      if (index) trail.append(el('span', '', '/'));
-      const current = index === parts.length;
-      const crumb = button(name, index ? null : 'folder', current ? jump : () => list(parts.slice(0, index)), 'quiet');
-      crumb.title = current ? '前往目录 · ' + cwd : index ? name : '工作目录';
+    trail.title = dir?.full || '';
+    for (const [index, item] of (dir?.crumbs || []).entries()) {
+      if (index > 1) trail.append(el('span', 'path-separator', dir.sep));
+      const current = item.path === dir.full;
+      const crumb = button(item.name, null, current ? editPath : () => list(item.path), 'quiet');
+      crumb.title = item.path;
       crumb.disabled = disconnected || !loaded;
-      if (current) {
-        crumb.setAttribute('aria-current', 'location');
-        crumb.setAttribute('aria-label', '前往目录');
-        crumb.append(icon('edit'));
-      }
+      if (current) crumb.setAttribute('aria-current', 'location');
       trail.append(crumb);
     }
     trail.scrollLeft = trail.scrollWidth;
@@ -233,7 +293,7 @@ export function mountFiles(root, client) {
   function entryRow(entry) {
     const dir = entry.type === 'dir', file = entry.type === 'file';
     const name = button(entry.name, dir ? 'folder' : file ? 'file' : 'link', () =>
-      dir ? list([...parts, entry.name]) : preview(entry), 'file-item quiet ' + (dir ? 'is-dir' : ''));
+      dir ? list(pathOf(entry.name)) : preview(entry), 'file-item quiet ' + (dir ? 'is-dir' : ''));
     name.title = entry.name;
     name.disabled = disconnected || !dir && (!file || !has('fs_download') && !has('fs_read'));
     const when = new Date(entry.mtime);
@@ -251,9 +311,9 @@ export function mountFiles(root, client) {
   // Coalesce changes from the terminal and tool tester until this pane is
   // visible. Preserve the selection context and avoid polling idle devices.
   function refreshIfNeeded() {
-    if (!stale || root.hidden || busy || editorDisconnected || disconnected || signal.aborted) return;
+    if (!stale || root.hidden || busy || !address.hidden || editorDisconnected || disconnected || signal.aborted) return;
     stale = false;
-    list(parts, false, true);
+    list(dir?.full || '.', false, true);
   }
   async function operate(action, transfer = false) {
     if (busy || disconnected || signal.aborted) return;
@@ -274,12 +334,13 @@ export function mountFiles(root, client) {
     }
   }
   async function readDirectory(target, preserveScroll = false) {
-    const result = await invoke('fs_list', { path: relative(target), depth: 1, show_hidden: hidden.checked });
+    const result = await invoke('fs_list', { path: target, depth: 1, show_hidden: hidden.checked });
     if (!Array.isArray(result.entries) || typeof result.resolved_path !== 'string') throw new Error('目录数据不完整，请重新连接设备。');
-    if (target.join('/') !== parts.join('/')) { query.value = ''; page = 0; }
+    const nextDir = devicePath(result.resolved_path);
+    if (nextDir.full !== dir?.full) { query.value = ''; page = 0; }
     entries = result.entries.filter(item => typeof item.name === 'string' && item.name && !item.name.includes('/') && !['.', '..'].includes(item.name));
-    parts = target;
-    cwd = result.resolved_path;
+    dir = nextDir;
+    if (target === '.') work = dir.full;
     loaded = true;
     const top = preserveScroll ? scroll.scrollTop : 0;
     draw();
@@ -288,21 +349,43 @@ export function mountFiles(root, client) {
   function list(target, toggled, preserveScroll) {
     return operate(async () => {
       refresh.classList.add('spinning');
-      try { await readDirectory(target, preserveScroll); }
-      catch (err) { if (toggled) hidden.checked = !hidden.checked; throw err; }
+      try {
+        await readDirectory(target, preserveScroll);
+        if (!preserveScroll) finishPath();
+      } catch (err) {
+        if (toggled) hidden.checked = !hidden.checked;
+        if (!address.hidden) requestAnimationFrame(() => address.focus());
+        if (err.code === 'invalid_cwd') throw new Error('无法打开该目录，请检查路径和设备上的访问权限。');
+        throw err;
+      }
       finally { refresh.classList.remove('spinning'); }
     });
   }
-  async function jump() {
-    const path = await promptAction({ title: '前往目录', body: '填写工作目录内的相对路径，例如 src/lib。输入 . 返回工作目录。',
-      field: '目录路径', value: relative(parts), label: '前往', signal,
-      validate: value => /^[\\/]|^[a-z]:/i.test(value) || directoryParts(value).some(p => !p || validName(p))
-        ? '请填写相对路径，目录之间用 / 分隔。' : '' });
-    if (path) list(directoryParts(path));
+  function editPath() {
+    if (busy || disconnected || !loaded) return;
+    trail.hidden = jump.hidden = true;
+    address.hidden = cancel.hidden = go.hidden = false;
+    address.value = dir.full;
+    address.placeholder = dir.drive ? 'C:\\Projects' : '/完整目录路径';
+    sync();
+    announce(feedback);
+    address.focus();
+    address.select();
+  }
+  function finishPath(focus = false) {
+    address.hidden = go.hidden = cancel.hidden = true;
+    trail.hidden = jump.hidden = false;
+    trail.scrollLeft = trail.scrollWidth;
+    sync();
+    if (focus) { announce(feedback); jump.focus(); refreshIfNeeded(); }
+  }
+  function submitPath() {
+    try { list(destination(dir, address.value)); }
+    catch (err) { announce(feedback, err.message, true); address.focus(); }
   }
   async function changed(message) {
     toast(message);
-    try { await readDirectory(parts); }
+    try { await readDirectory(dir.full); }
     catch { announce(feedback, message + '，目录刷新失败，请手动刷新。', true); }
   }
   function report(label) {
@@ -312,12 +395,12 @@ export function mountFiles(root, client) {
       progressNote.textContent = label + ' · ' + size(done) + ' / ' + size(total);
     };
   }
-  async function create(dir) {
-    const name = await promptAction({ title: dir ? '新建文件夹' : '新建文件', body: cwd,
-      field: dir ? '文件夹名称' : '文件名', validate: validName, label: '创建', signal });
+  async function create(folder) {
+    const name = await promptAction({ title: folder ? '新建文件夹' : '新建文件', body: dir.full,
+      field: folder ? '文件夹名称' : '文件名', validate: validName, label: '创建', signal });
     if (!name) return;
     await operate(async abort => {
-      if (dir) {
+      if (folder) {
         const reply = await invoke('fs_mkdir', { path: pathOf(name) });
         if (!reply.created) throw new Error('同名文件夹已存在。');
       } else {
@@ -329,13 +412,19 @@ export function mountFiles(root, client) {
     });
   }
   async function move(entry) {
-    const before = [...parts, entry.name].join('/');
-    const to = await promptAction({ title: '重命名或移动', body: '修改文件名，或填写工作目录内的相对路径。目标同名时会停止。',
-      field: '新路径', value: before, validate: validMove, label: '保存', signal });
+    const before = pathOf(entry.name);
+    const to = await promptAction({ title: '重命名或移动', body: '输入新名称，或填写包含名称的绝对路径。已有同名文件时会停止。',
+      field: '新路径', value: before, validate: value => {
+        if (!value) return '';
+        try { destination(dir, value, true); return ''; }
+        catch (err) { return err.message; }
+      }, label: '保存', signal });
     if (!to || to === before) return;
     await operate(async () => {
-      await invoke('fs_move', { from: pathOf(entry.name), to: './' + to, overwrite: false });
-      await changed('已移动到 ' + to);
+      const target = destination(dir, to, true);
+      if (target === before) return;
+      await invoke('fs_move', { from: before, to: target, overwrite: false });
+      await changed('已移动到 ' + target);
     });
   }
   async function remove(entry) {
@@ -350,7 +439,7 @@ export function mountFiles(root, client) {
     });
   }
   function upload(files) {
-    if (!files.length || !loaded || !has('fs_upload')) return;
+    if (!files.length || !loaded || !address.hidden || !has('fs_upload')) return;
     return operate(async abort => {
       let done = 0;
       try {
@@ -378,13 +467,14 @@ export function mountFiles(root, client) {
   card.addEventListener('dragover', event => {
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
-    card.classList.toggle('dragging', has('fs_upload') && !busy && !disconnected);
+    card.classList.toggle('dragging', has('fs_upload') && address.hidden && !busy && !disconnected);
   });
   card.addEventListener('dragleave', event => { if (!card.contains(event.relatedTarget)) card.classList.remove('dragging'); });
   card.addEventListener('drop', event => {
     event.preventDefault();
     card.classList.remove('dragging');
-    if (has('fs_upload')) upload([...event.dataTransfer.files]);
+    if (!address.hidden) announce(feedback, '请先确认目标目录。', true);
+    else if (has('fs_upload')) upload([...event.dataTransfer.files]);
     else announce(feedback, '当前设备未开放上传。', true);
   });
 
@@ -427,7 +517,7 @@ export function mountFiles(root, client) {
     save.disabled = true;
     const dialog = el('dialog', 'work-dialog editor-dialog',
       group('work-row', el('h2', '', entry.name), glyphButton('关闭预览', 'close', close)),
-      input, status, group('work-row editor-footer', caption, group('work-actions', draft, button('关闭', null, close), save)));
+      el('code', 'editor-path', path), input, status, group('work-row editor-footer', caption, group('work-actions', draft, button('关闭', null, close), save)));
     dialog.setAttribute('aria-label', '预览 ' + entry.name);
     status.hidden = true;
     input.addEventListener('input', () => {
@@ -479,7 +569,7 @@ export function mountFiles(root, client) {
   }
   signal.addEventListener('abort', () => busy?.abort(), { once: true });
   draw();
-  list(parts);
+  list('.');
   return {
     activate: refreshIfNeeded,
     invalidate() { stale = true; refreshIfNeeded(); },

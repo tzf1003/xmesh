@@ -437,7 +437,7 @@ func testManagedSwitch(t *testing.T, bound bool) {
 			t.Fatal("invitation printed")
 		}
 		grant, err := readConsent(f.state, origin)
-		if err != nil || grant.Device != id.ID || grant.Pin != fp || grant.Workspace != f.work || grant.ReadOnly || !saasagent.IsReadOnly(f.state, grant.Tenant) || grant.Terminal {
+		if err != nil || grant.Device != id.ID || grant.Pin != fp || grant.Workspace != f.work || grant.ReadOnly || !saasagent.IsReadOnly(f.state, grant.Tenant) || !grant.Terminal || !grant.DeviceFiles {
 			t.Fatal("grant mismatch", err)
 		}
 		if release, err := saasmigrate.LockSource(ctx, f.state); err == nil {

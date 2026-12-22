@@ -291,6 +291,9 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 		if e != nil {
 			return nil, e
 		}
+		if !s.Resolver.CanRelocate(source) || !s.Resolver.CanRelocate(to.Path) {
+			return nil, toolerr.Path(path, "denied")
+		}
 		if e = os.Rename(source, to.Path); e != nil {
 			return nil, toolerr.Internal(op, e)
 		}
@@ -303,6 +306,9 @@ func (s *Service) Call(ctx context.Context, name string, raw json.RawMessage) (O
 		st, e := os.Lstat(entry)
 		if e != nil {
 			return nil, toolerr.Internal(op, e)
+		}
+		if !s.Resolver.CanRelocate(entry) {
+			return nil, toolerr.Path(path, "denied")
 		}
 		if st.IsDir() && !a.Recursive {
 			return nil, toolerr.New("policy_denied", "删除目录必须显式允许递归", "rule", "fs.delete.recursive_default_deny", "reason", "recursive 必须为 true")

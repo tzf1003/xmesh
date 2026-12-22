@@ -77,7 +77,6 @@ export function setupLaunch({ approve, refresh }) {
       ? String.raw`& (Join-Path $env:LOCALAPPDATA 'Programs\xmesh-saas\xmesh-saas.exe')` : '"$HOME/.local/bin/xmesh-saas"';
     return `${program} rollback --server '${origin}'`;
   };
-  const terminal = () => target.value === 'saas' && !switching() && $('launch-terminal').checked;
   const selected = () => {
     const route = $('saas-route').value === 'relay' ? 'relay' : 'private-direct';
     if (canRollback()) {
@@ -86,7 +85,7 @@ export function setupLaunch({ approve, refresh }) {
       return installCommand(origin, distribution.version, distribution.installers, windows(), route === 'relay', switching(), installing() && background());
     }
     const extra = isSaaS()
-      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${terminal() ? ' --terminal on' : ''}${background() ? ' --background' : ''}`
+      ? ` --route ${route}${$('migrate').checked ? ' --migrate' : ''}${background() ? ' --background' : ''}`
       : ($('forget').checked ? ' --forget' : '');
     return commands.get(target.value)?.(extra);
   };
@@ -110,12 +109,8 @@ export function setupLaunch({ approve, refresh }) {
     }
     $('pairing').hidden = local;
     $('saas-mode').hidden = !saas;
-    $('launch-options').hidden = !saas;
     const installed = target.value === 'saas' && !automatic;
-    $('launch-background-option').hidden = !installed && !install;
-    $('launch-terminal-option').hidden = !installed;
-    $('launch-terminal').disabled = !installed;
-    if ($('launch-terminal').disabled) $('launch-terminal').checked = false;
+    $('launch-options').hidden = $('launch-background-option').hidden = !installed && !install;
     $('route-option').hidden = !saas && !local;
     $('saas-download').hidden = !downloadable;
     if (downloadable) $('saas-download').textContent = automatic || install
@@ -132,7 +127,7 @@ export function setupLaunch({ approve, refresh }) {
       $('launch-hint').textContent = '在已安装 xmesh-saas 的设备上运行，按提示完成授权。从侧栏打开「连接器」查看本地 MCP 地址与实际路径。';
     } else if (saas) {
       const shell = target.value.startsWith('saas-windows-') ? '在 PowerShell 中运行。' : '';
-      const access = '从 v0.1.0-saas.18 起，新工作区默认只读，可在「设备配置」中切换为「开发」。';
+      const access = '新工作区默认只读。新版首次绑定默认允许控制台浏览工作区外的目录。切换为「开发」后可编辑文件并以当前用户身份使用终端。';
       if (install) {
         const mode = background() ? '新设备登录后自动启动。' : '新设备默认前台运行，按 Ctrl+C 停止。';
         $('launch-hint').textContent = shell + '用原用户在独立终端运行。检测到经典版 Agent 会先询问是否接管。确认后旧节点及其网关、入口将停止。SaaS 上线后卸载旧服务和独占程序，保留共享程序与回退备份。' + mode + access;
@@ -145,9 +140,8 @@ export function setupLaunch({ approve, refresh }) {
       }
       const mode = $('migrate').checked
         ? `先停止旧版节点，再在同一设备上运行。迁移会保留原安装与备份，后续启动选择「${supportsInstall() ? '临时运行' : '接入设备'}」。`
-        : '首次连接默认共享主目录下的 XMesh Share。';
-      const warning = terminal() ? '终端需切换到「开发」，并由平台和设备单独授权。Shell 以当前系统用户身份运行，可以访问工作区外的文件和程序。' : '';
-      $('launch-hint').textContent = shell + mode + access + warning + (background()
+        : '首次连接从主目录下的 XMesh Share 开始。';
+      $('launch-hint').textContent = shell + mode + access + (background()
         ? '登录后自动启动 Agent，MCP 连接器单独授权。'
         : '按 Ctrl+C 停止。');
     } else $('launch-hint').textContent = target.value === 'mac'
@@ -204,7 +198,7 @@ export function setupLaunch({ approve, refresh }) {
     autoSelect = mode !== 'connector';
     target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
-    $('launch-background').checked = $('launch-terminal').checked = false;
+    $('launch-background').checked = false;
     $('saas-route').value = 'private-direct';
     const selectedMode = migrationShortcut && !supportsInstall() ? (distribution?.installers ? 'switch' : 'migrate') : 'connect';
     $('saas-mode').querySelector(`[value=${selectedMode}]`).checked = true;

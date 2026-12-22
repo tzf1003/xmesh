@@ -200,7 +200,7 @@ func TestConnectorProcessRelaunch(t *testing.T) {
 			}
 		}
 		c, err := readConsent(state, origin)
-		if err != nil || c.Device != b.DeviceID || c.Tenant != b.TenantID || c.Pin != fp || c.Workspace != work || c.ReadOnly || !saasagent.IsReadOnly(state, c.Tenant) {
+		if err != nil || c.Device != b.DeviceID || c.Tenant != b.TenantID || c.Pin != fp || c.Workspace != work || c.ReadOnly || !c.Terminal || !c.DeviceFiles || !saasagent.IsReadOnly(state, c.Tenant) {
 			t.Fatal("grant changed")
 		}
 		guard, stop := context.WithTimeout(ctx, 300*time.Millisecond)

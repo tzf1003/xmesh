@@ -164,7 +164,7 @@ func TestNativeSaaSLoginService(t *testing.T) {
 	}
 	runAgent(true)
 	initial, err := readConsent(state, origin)
-	if err != nil || initial.ReadOnly || !saasagent.IsReadOnly(state, initial.Tenant) {
+	if err != nil || initial.ReadOnly || !initial.Terminal || !initial.DeviceFiles || !saasagent.IsReadOnly(state, initial.Tenant) {
 		t.Fatal("registration", err)
 	}
 	// Wait for the same issuer to have an active management channel.

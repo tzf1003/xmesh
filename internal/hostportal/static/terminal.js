@@ -52,23 +52,41 @@ export function mountTerminal(root, client) {
   const ready = ['pty_open', 'pty_read', 'pty_write', 'pty_close'].every(t => tools.has(t));
   const notice = 'Shell 以设备当前用户身份运行，可访问工作区外的文件和程序。仅在可信设备上使用。';
   if (!ready) {
-    const scope = el('code', '', 'pty:' + hello.alias);
-    const command = 'xmesh-saas approve --server ' + location.origin + ' --terminal on';
-    const steps = el('ol', 'terminal-steps');
-    if (!hello.terminal_scope) steps.append(el('li', '', '确认 SaaS 管理连接在线。请平台管理员在 --saas-workspace-grants 中添加 ', scope, '，然后重启服务。'));
-    steps.append(el('li', '', '在「设备配置」选择「开发」并应用配置。已授权终端的设备可直接重新连接。'),
-      el('li', '', '首次授权时，在设备本机暂停 Agent，执行下方命令并核对授权。'),
-      el('li', '', group('terminal-command', el('code', '', command), glyphButton('复制授权命令', 'copy', () => copy(command, toast)))),
-      el('li', '', '启动更新后的 Agent，回到这里重新连接。使用 --terminal off 可在本机撤销。'));
-    root.append(group('card terminal-help', group('work-avatar', icon('terminal')), el('h2', '', '终端需要单独授权'),
-      el('p', '', notice), steps, group('work-actions', button('设备配置', 'tune', client.manage), button('重新连接', 'refresh', () => root.closest('#workspace-page').querySelector('.work-device button').click(), 'primary'))));
+    const title = el('h2', '', '正在检查终端权限');
+    const help = el('p', '', '正在读取设备的访问模式。');
+    const settings = button('设备配置', 'tune', client.manage, 'primary');
+    const retry = button('重新连接', 'refresh', client.reconnect);
+    const panel = group('card terminal-help', group('work-avatar', icon('terminal')), title,
+      help, group('work-actions', settings, retry), el('p', 'work-note', notice));
+    title.setAttribute('role', 'status');
+    root.append(panel);
+    if (!hello.terminal_scope) {
+      title.textContent = '平台尚未开放终端';
+      help.textContent = '请确认设备管理连接在线。自建平台可在 --saas-workspace-grants 中添加 pty:' + hello.alias + ' 后重启平台服务。';
+      settings.hidden = true;
+      retry.classList.add('primary');
+    } else {
+      client.status().catch(() => null).then(status => {
+        if (signal.aborted) return;
+        if (status?.terminal_approved === false) {
+          title.textContent = '这台设备已关闭终端';
+          help.textContent = '此设备保留了本机的授权设置。请设备管理员确认终端授权后重新连接。';
+        } else if (status?.config?.access === 'readonly') {
+          title.textContent = '只读模式下终端已停用';
+          help.textContent = '在设备配置中选择「开发」并应用配置，即可返回这里打开终端。';
+        } else {
+          title.textContent = '终端暂不可用';
+          help.textContent = '请重连设备。若问题持续，请在设备配置中检查 Agent 版本、访问模式和终端状态。';
+        }
+      });
+    }
     return {};
   }
 
   let tty, session, opening = false, closing = false, offline = false, resizeTimer;
   const nav = document.querySelector('[data-kind="terminal"]');
   const cwd = el('input', 'work-input');
-  cwd.placeholder = '使用设备默认工作目录';
+  cwd.placeholder = '输入绝对路径，留空使用工作目录';
   cwd.autocomplete = 'off';
   cwd.spellcheck = false;
   cwd.setAttribute('aria-label', '终端起始目录');

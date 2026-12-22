@@ -168,7 +168,8 @@ export function setupWorkspace({ open, api, toast, signOut }) {
       state.title = '设备别名 ' + hello.alias;
       const tools = new Map(hello.tools.map(tool => [tool.name, tool]));
       session.client = {
-        signal, call, tools, hello, device,
+        signal, call, tools, hello, device, reconnect,
+        status: async () => (await api('agent', { device_id: id, action: 'status', input: {} }, { signal })).result,
         toast: (...args) => { if (!signal.aborted) toast(...args); },
         invoke: async (...args) => checked(await call(...args)),
         manage: () => open('device', id, 'access'),
