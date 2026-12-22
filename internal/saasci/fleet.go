@@ -494,6 +494,15 @@ func slotRequest(in request, n int) request {
 }
 func (f *fleet) launch(i *instance) error {
 	if i.Adopted {
+		// Hold the exact bin entry and any versioned target across the last
+		// process check and creation of the adopted listener.
+		if f.classic != nil && f.classic.pinBin != nil {
+			release, ok := f.classic.pinBin(i.dir)
+			if !ok {
+				return errRunnerUnverified
+			}
+			defer release()
+		}
 		if err := f.checkStopped(f.ctx, i); err != nil {
 			return err
 		}

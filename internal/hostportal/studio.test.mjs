@@ -479,7 +479,8 @@ test('CI tasks identify runners, honor server retry restrictions and retain lega
   await expect(row('stale')).toContainText('升级');
   await expect(row('denied')).toContainText('权限');
   await expect(row('denied')).not.toContainText('接管');
-  await expect(row('unverified')).toContainText('无法核验');
+  await expect(row('unverified')).toContainText('无法核验运行器的目录、程序或进程');
+  await expect(row('unverified')).toContainText('目录联接、账户权限');
   await expect(row('unavailable')).toContainText('服务');
   await expect(row('timeout')).toContainText('超时');
   await expect(row('legacy')).toContainText('external-cd');

@@ -86,30 +86,79 @@ func (p principals) dacl(directory bool) (*windows.SECURITY_DESCRIPTOR, *windows
 // Its ACL may be inherited. Open the entry itself and inspect one handle so
 // a junction, application alias or multiply linked file cannot qualify.
 func PrivateChild(path string, directory bool) bool {
+	h, _, ok := openPrivateEntry(path, directory, false)
+	if ok {
+		windows.CloseHandle(h)
+	}
+	return ok
+}
+
+// PinPrivateDirectory holds the entry against writes and replacement while its
+// caller checks and uses it. A nonempty target is the raw destination of an
+// NTFS junction. The caller must separately validate and pin that destination.
+func PinPrivateDirectory(path string) (target string, release func(), ok bool) {
+	h, junction, ok := openPrivateEntry(path, true, true)
+	if !ok {
+		return "", nil, false
+	}
+	release = func() { windows.CloseHandle(h) }
+	if junction {
+		dst, err := os.Readlink(path)
+		if err != nil || dst == "" {
+			release()
+			return "", nil, false
+		}
+		target = dst
+	}
+	return target, release, true
+}
+
+func openPrivateEntry(path string, directory, pin bool) (windows.Handle, bool, bool) {
 	p, err := currentPrincipals()
 	if err != nil {
-		return false
+		return 0, false, false
 	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return false
+		return 0, false, false
 	}
-	h, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
-		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	access := uint32(windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES)
+	share := uint32(windows.FILE_SHARE_READ)
+	if pin {
+		// A metadata-only open does not participate in Windows share checks.
+		access |= windows.FILE_LIST_DIRECTORY
+	} else {
+		share |= windows.FILE_SHARE_WRITE
+	}
+	h, err := windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return false
+		return 0, false, false
 	}
-	defer windows.CloseHandle(h)
+	reject := func() (windows.Handle, bool, bool) {
+		windows.CloseHandle(h)
+		return 0, false, false
+	}
 	var info windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(h, &info) != nil ||
-		info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 ||
+		info.FileAttributes&windows.FILE_ATTRIBUTE_DEVICE != 0 ||
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory ||
 		!directory && info.NumberOfLinks != 1 {
-		return false
+		return reject()
+	}
+	junction := info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+	if junction {
+		var tag struct{ Attributes, ReparseTag uint32 }
+		if !pin || !directory || windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo,
+			(*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))) != nil ||
+			tag.ReparseTag != windows.IO_REPARSE_TAG_MOUNT_POINT {
+			return reject()
+		}
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	return err == nil && p.ownerProblem(sd) == "" && p.daclProblem(sd, false) == ""
+	if err != nil || p.ownerProblem(sd) != "" || p.daclProblem(sd, false) != "" {
+		return reject()
+	}
+	return h, junction, true
 }
 
 // ownerProblem reports an owner who could rewrite the DACL later. Only the

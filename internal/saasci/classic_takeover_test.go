@@ -30,6 +30,7 @@ func TestClassicTakeoverAdmission(t *testing.T) {
 		{"foreign", "classic_source", classicProcesses{}, 0, errRunnerUnverified},
 		{"unsafe", "unverified", classicProcesses{}, 0, errRunnerUnverified},
 		{"started", "classic_ready", classicProcesses{listeners: []int{8}, worker: true}, 8, nil},
+		{"prior-version", "unverified", classicProcesses{listeners: []int{8}, prior: true}, 8, errRunnerUnverified},
 		{"lost", "unverified", classicProcesses{}, 8, errRunnerUnverified},
 		{"replaced", "unverified", classicProcesses{listeners: []int{9}}, 8, errRunnerUnverified},
 		{"duplicate", "unverified", classicProcesses{listeners: []int{8, 9}}, 8, errRunnerUnverified},

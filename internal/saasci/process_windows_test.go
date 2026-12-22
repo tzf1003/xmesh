@@ -75,7 +75,12 @@ func nativeSlot(t *testing.T, root string, n int) string {
 
 func nativePeer(t *testing.T, dir, name string) func() {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "bin", name), "run")
+	return nativePeerIn(t, dir, "bin", name)
+}
+
+func nativePeerIn(t *testing.T, dir, bin, name string) func() {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, bin, name), "run")
 	cmd.Dir = dir
 	cmd.Env = runnerEnv()
 	if err := cmd.Start(); err != nil {
@@ -86,7 +91,83 @@ func nativePeer(t *testing.T, dir, name string) func() {
 	return stop
 }
 
+func makeBinJunction(t *testing.T, link, dst string) {
+	t.Helper()
+	if out, err := exec.Command("cmd", "/d", "/c", "mklink", "/J", link, dst).CombinedOutput(); err != nil {
+		t.Fatalf("create test junction: %v: %s", err, out)
+	}
+}
+
+func TestWindowsVersionedBin(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := filepath.Join(root, "private slot")
+	if err := privdir.Ensure(slot); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(slot, "bin")
+	version := filepath.Join(slot, "bin.2.338.2")
+	if err := os.Mkdir(version, 0700); err != nil {
+		t.Fatal(err)
+	}
+	makeBinJunction(t, bin, version)
+	if privdir.PrivateChild(bin, true) {
+		t.Fatal("junction accepted by ordinary entry checks")
+	}
+	release, ok := pinWindowsBin(slot)
+	if !ok {
+		t.Fatal("versioned bin rejected")
+	}
+	for _, path := range []string{bin, version} {
+		if err := os.Rename(path, path+"-moved"); err == nil {
+			release()
+			t.Fatal("changed pinned entry")
+		}
+	}
+	release()
+	if err := os.Remove(bin); err != nil {
+		t.Fatal(err)
+	}
+	// Valid names in a different slot, redirect chains and unrelated local
+	// directories must not become executable directories for this instance.
+	peer := filepath.Join(root, "peer", "bin.2.338.2")
+	if err := privdir.Ensure(peer); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(slot, "bin.2.337.0")
+	makeBinJunction(t, nested, version)
+	for _, bad := range []string{peer, nested, filepath.Join(slot, "tools"), filepath.Join(slot, "bin.2.x.1"), filepath.Join(slot, "bin.2.338.2.old"), filepath.Join(slot, "bin.2.337.1")} {
+		if bad != peer && bad != nested && filepath.Base(bad) != "bin.2.337.1" {
+			if err := os.Mkdir(bad, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		makeBinJunction(t, bin, bad)
+		if release, ok := pinWindowsBin(slot); ok {
+			release()
+			t.Errorf("unexpected target %s", filepath.Base(bad))
+		}
+		if err := os.Remove(bin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(version, bin); err == nil {
+		if release, ok := pinWindowsBin(slot); ok {
+			release()
+			t.Fatal("accepted symbolic link")
+		}
+	}
+}
+
 func TestWindowsClassicTakeover(t *testing.T) {
+	t.Run("directory", func(t *testing.T) { testWindowsClassicTakeover(t, false) })
+	t.Run("versioned-junction", func(t *testing.T) { testWindowsClassicTakeover(t, true) })
+}
+
+func testWindowsClassicTakeover(t *testing.T, updated bool) {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +199,15 @@ func TestWindowsClassicTakeover(t *testing.T) {
 	}
 	dir := nativeSlot(t, node, 1)
 	other := nativeSlot(t, node, 2)
+	if updated {
+		for _, slot := range []string{dir, other} {
+			bin, next := filepath.Join(slot, "bin"), filepath.Join(slot, "bin.2.338.2")
+			if err := os.Rename(bin, next); err != nil {
+				t.Fatal(err)
+			}
+			makeBinJunction(t, bin, next)
+		}
+	}
 	if _, err := saasmigrate.Import(t.Context(), node, dest, "https://example.test"); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +272,30 @@ func TestWindowsClassicTakeover(t *testing.T) {
 	id := state("classic_ready")
 	in := request{ID: id, Mode: "host", Source: sample("github").Source}
 	args := map[string]string{"id": id}
+	if updated {
+		old := filepath.Join(dir, "bin.2.337.0")
+		if err := os.Mkdir(old, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range []struct{ name, want, code string }{
+			{"Runner.Listener.exe", "windows_active", "ci_runner_unverified"},
+			{"Runner.Worker.exe", "busy", "ci_busy"},
+		} {
+			source := filepath.Join(dir, "bin.2.338.2", entry.name)
+			raw, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(old, entry.name), raw, 0700); err != nil {
+				t.Fatal(err)
+			}
+			stop := nativePeerIn(t, dir, filepath.Base(old), entry.name)
+			state(entry.want)
+			manage(t, m, "takeover", in, entry.code)
+			stop()
+		}
+		state("classic_ready")
+	}
 	marker := filepath.Join(dir, ".service")
 	if err := os.WriteFile(marker, []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)

@@ -13,12 +13,14 @@ import (
 type classicTakeover struct {
 	protects  func(context.Context, string) bool
 	private   func(string, bool) bool
+	pinBin    func(string) (func(), bool)
 	processes func(context.Context, string) (classicProcesses, error)
 }
 
 type classicProcesses struct {
 	listeners       []int
 	worker, service bool
+	prior           bool
 }
 
 func classicNode(dir string) (string, bool) {
@@ -53,10 +55,19 @@ func (c *classicTakeover) probe(ctx context.Context, e external, expectedPID int
 	if e.service || !absent(filepath.Join(dir, ".service")) {
 		return "windows_service", errRunnerUnverified
 	}
-	for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir, filepath.Join(dir, "bin")} {
+	for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir} {
 		if !c.private(path, true) {
 			return "unverified", errRunnerUnverified
 		}
+	}
+	if c.pinBin != nil {
+		release, ok := c.pinBin(dir)
+		if !ok {
+			return "unverified", errRunnerUnverified
+		}
+		defer release()
+	} else if !c.private(filepath.Join(dir, "bin"), true) {
+		return "unverified", errRunnerUnverified
 	}
 	for _, name := range []string{".runner", "bin/Runner.Listener.exe", "bin/Runner.Worker.exe", ".xmesh-manager.lock"} {
 		path := filepath.Join(dir, name)
@@ -76,7 +87,7 @@ func (c *classicTakeover) probe(ctx context.Context, e external, expectedPID int
 	case procs.service:
 		return "windows_service", errRunnerUnverified
 	case expectedPID != 0:
-		if len(procs.listeners) != 1 || procs.listeners[0] != expectedPID {
+		if procs.prior || len(procs.listeners) != 1 || procs.listeners[0] != expectedPID {
 			return "unverified", errRunnerUnverified
 		}
 	case procs.worker:

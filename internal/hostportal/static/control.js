@@ -28,7 +28,7 @@ const failures = new Map(Object.entries({
 }));
 const ciFailures = new Map(Object.entries({
   ci_busy: '运行器忙碌，请等待当前作业结束后刷新状态。',
-  ci_runner_unverified: '无法核验原运行器进程。请检查启动方式和账户权限，再重新发现运行器。',
+  ci_runner_unverified: '无法核验运行器的目录、程序或进程。请检查目录联接、账户权限和启动方式，再重新发现运行器。',
   ci_service_unavailable: '原启动服务不可用，请检查服务配置和设备账户权限。',
   ci_handoff_timeout: '等待原进程退出或 GitHub 释放会话超时。请核对原监听是否已恢复，再刷新设备状态。',
   ci_takeover_pending: '此运行器已有接管任务，请查看任务记录确认进度。',

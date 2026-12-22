@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unsafe"
 
@@ -16,7 +17,45 @@ import (
 )
 
 func (f *fleet) platformTakeover(protects func(context.Context, string) bool) {
-	f.classic = &classicTakeover{protects: protects, private: privdir.PrivateChild, processes: windowsSlotProcesses}
+	f.classic = &classicTakeover{protects: protects, private: privdir.PrivateChild, pinBin: pinWindowsBin, processes: windowsSlotProcesses}
+}
+
+var versionedRunnerBin = regexp.MustCompile("(?i)^bin[.][0-9]+[.][0-9]+[.][0-9]+$")
+
+// GitHub Runner updates can replace bin with a junction to a versioned
+// directory. Accept only a direct, private sibling in this exact slot.
+// Rebuild its path from the slot before opening it, then compare identities.
+func pinWindowsBin(dir string) (func(), bool) {
+	bin := filepath.Join(dir, "bin")
+	target, unpin, ok := privdir.PinPrivateDirectory(bin)
+	if !ok || target == "" {
+		return unpin, ok
+	}
+	base := filepath.Base(target)
+	if !filepath.IsAbs(target) || len(filepath.VolumeName(target)) != 2 ||
+		filepath.Clean(target) != target || !versionedRunnerBin.MatchString(base) ||
+		!strings.EqualFold(filepath.Dir(target), dir) {
+		unpin()
+		return nil, false
+	}
+	local := filepath.Join(dir, base)
+	nested, release, ok := privdir.PinPrivateDirectory(local)
+	if !ok {
+		unpin()
+		return nil, false
+	}
+	closeBoth := func() { release(); unpin() }
+	if nested != "" {
+		closeBoth()
+		return nil, false
+	}
+	actual, err := os.Stat(bin)
+	direct, statErr := os.Lstat(local)
+	if err != nil || statErr != nil || !direct.IsDir() || !os.SameFile(actual, direct) {
+		closeBoth()
+		return nil, false
+	}
+	return closeBoth, true
 }
 
 // Give each native listener its own Job before the first instruction runs.
@@ -69,6 +108,10 @@ func windowsSlotProcesses(ctx context.Context, dir string) (classicProcesses, er
 	if err != nil || !bin.IsDir() {
 		return result, ErrUnavailable
 	}
+	slot, err := os.Stat(dir)
+	if err != nil || !slot.IsDir() {
+		return result, ErrUnavailable
+	}
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return result, ErrUnavailable
@@ -101,7 +144,23 @@ func windowsSlotProcesses(ctx context.Context, dir string) (classicProcesses, er
 			return result, ErrUnavailable
 		}
 		if !os.SameFile(bin, parent) {
-			continue
+			// An update may have moved bin since an older process started.
+			// A sibling version still belongs to this slot, not a new owner.
+			resolved, err := filepath.EvalSymlinks(filepath.Dir(image))
+			if err != nil {
+				return result, ErrUnavailable
+			}
+			if !versionedRunnerBin.MatchString(filepath.Base(resolved)) {
+				continue
+			}
+			root, err := os.Stat(filepath.Dir(resolved))
+			if err != nil {
+				return result, ErrUnavailable
+			}
+			if !os.SameFile(root, slot) {
+				continue
+			}
+			result.prior = true
 		}
 		switch name {
 		case "runner.listener.exe":

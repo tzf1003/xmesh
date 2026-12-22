@@ -10,7 +10,7 @@
 
 [经典版接管与回退](saas.md#从经典版切换到-saas)支持普通安装检测、确认后迁移、后台上线后卸载旧服务和独占程序，以及从私有备份恢复。显式 `switch` 停用旧服务并保留安装。Linux 支持核验并保留单一的 `OOMPolicy=continue` 补充配置。以磁盘根目录为唯一工作区的节点接管时使用独立的 `XMesh Share`，授权范围会在确认前显示。隔离环境使用经典版 `v0.1.0-beta.44`、macOS LaunchAgent 与 Debian 12 systemd 用户服务，验证管理回读、旧程序处理和回退。Windows 原生任务登记与运行、跨登录自启和生产账号接入按目标环境验收。
 
-[运行器发现](contracts/saas-control.md#发现经典版运行器)覆盖 Windows、Linux 和 macOS 的经典版用户节点目录。Windows 支持逐个接管已迁移节点下停止的 GitHub 仓库级编号实例。接管会核对节点锁、目录权限、原服务、实例进程及 GitHub 状态，保留原注册、标签和工作目录。
+[运行器发现](contracts/saas-control.md#发现经典版运行器)覆盖 Windows、Linux 和 macOS 的经典版用户节点目录。Windows 支持逐个接管已迁移节点下停止的 GitHub 仓库级编号实例，兼容普通 `bin` 目录和直接指向同一实例下版本目录的 NTFS 联接。接管会核对节点锁、目录权限、原服务、实例进程及 GitHub 状态，保留原注册、标签和工作目录。
 
 [云端更新](saas.md#在云端更新-agent)支持单台、勾选多台、全部更新、离线排队、实时进度、重试和启动失败回滚。旧版 Agent 通过原有签名通道升级，下载进度与重启健康检查取决于发起更新的 Agent 版本。
 
