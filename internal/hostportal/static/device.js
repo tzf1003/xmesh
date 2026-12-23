@@ -1,4 +1,5 @@
 import { saasVersion } from './launch.js';
+import { choiceInput } from './config.js';
 
 const $ = id => document.getElementById(id);
 export const connectorStates = new Map(Object.entries({
@@ -21,18 +22,43 @@ export function reportLine(device, renderTime) {
 }
 
 const fields = ['name', 'alias', 'group', 'tags', 'notes'];
-export function profile(device) {
+const splitTags = text => [...new Set(text.split(/[,，]/).map(s => s.trim()).filter(Boolean))];
+export function profile(device, devices) {
   const form = $('profile-form');
   const meta = device.metadata;
   $('profile-id').textContent = `设备 ID · ${device.device_id}`;
   $('profile-revision').textContent = `资料版本 ${meta?.revision || 0}`;
   for (const key of fields) form.elements[key].value = key === 'tags' ? meta?.tags?.join('，') || '' : meta?.[key] || '';
+  const groups = new Set(devices.map(d => d.metadata?.group).filter(Boolean));
+  choiceInput(form.elements.group, [['', '未分组'], ...[...groups].sort().map(g => [g, g])], meta?.group || '', '新建分组…');
+  const tags = form.elements.tags;
+  const choices = new Set([...(meta?.tags || []), ...devices.flatMap(d => d.metadata?.tags || [])]);
+  const list = $('profile-tags');
+  list.replaceChildren();
+  for (const tag of choices) {
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = tag;
+    box.onchange = () => {
+      const values = new Set(splitTags(tags.value));
+      if (box.checked) values.add(tag);
+      else values.delete(tag);
+      tags.value = [...values].join('，');
+    };
+    label.append(box, tag);
+    list.append(label);
+  }
+  tags.oninput = () => {
+    const values = new Set(splitTags(tags.value));
+    for (const box of list.querySelectorAll('input')) box.checked = values.has(box.value);
+  };
+  tags.oninput();
 }
 export function profileData() {
   const form = $('profile-form');
   const data = Object.fromEntries(fields.map(key => [key, form.elements[key].value.trim()]));
   const bytes = value => new TextEncoder().encode(value).length;
-  data.tags = [...new Set(data.tags.split(/[,，]/).map(s => s.trim()).filter(Boolean))];
+  data.tags = splitTags(data.tags);
   if (bytes(data.name) > 128 || bytes(data.alias) > 96 || bytes(data.group) > 96 || bytes(data.notes) > 2048) {
     throw new RangeError('显示名称限 128 字节，别名和分组各限 96 字节，备注限 2048 字节。');
   }

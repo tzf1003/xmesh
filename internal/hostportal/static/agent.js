@@ -1,6 +1,7 @@
 import { ciFailure, requestID } from './control.js';
 import { connectorStates, profile, profileData, updateStatus, validUpdate, diagnostic } from './device.js';
-import { editor, validConfig, differences } from './config.js';
+import { editor, validConfig, differences, choiceInput, modelShortcuts } from './config.js';
+import { browseFolders } from './workspace.js';
 
 const $ = id => document.getElementById(id);
 const paths = new Map(Object.entries({
@@ -166,6 +167,11 @@ function renderHealth(info, active, notice) {
 
 export function setupAgent({ api, message, notice, renderTime, bytes, signOut, saveTemplate, tenant, metadataSaved, updates }) {
   const workspace = editor($('config-form'));
+  function legacyModels(model = '') {
+    const examples = modelShortcuts.get($('pi-provider').value) || [];
+    choiceInput($('pi-model'), [['', '选择模型'], ...examples.map(id => [id, id])], model, '自定义模型…');
+  }
+  $('pi-provider').onchange = () => legacyModels();
   const panel = $('agent'), confirmation = $('agent-confirm');
   const tabs = [...$('agent-tabs').querySelectorAll('[role=tab]')];
   const services = new Map([['connector', '连接器'], ['ci', 'GitHub Actions'], ['pi', 'Pi 对话']]);
@@ -398,8 +404,10 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
 
   function renderSettings(status, supported) {
     current.v2 = supported;
+    $('browse-folders').hidden = !supported || !current.device.online || !status.workspace || !Array.isArray(status.tools) || !status.tools.includes('fs.list');
     current.ciBusy = status.runners?.some(r => ['busy', 'running'].includes(r.status)) || false;
-    $('device-settings').hidden = !supported;
+    $('device-settings').hidden = $('device-scope').hidden = !supported;
+    if (supported && status.pending_config) $('device-settings').open = true;
     if (!supported) return;
     $('device-platform').textContent = [status.platform, status.arch].filter(string).join(' · ') || '—';
     $('device-root').textContent = status.workspace || '—';
@@ -449,7 +457,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     if (!previous || current.accepted === 'pi.configure' ||
         ($('pi-provider').value === previous.pi.provider && $('pi-model').value === previous.pi.model)) {
       $('pi-provider').value = pi.provider;
-      $('pi-model').value = pi.model;
+      legacyModels(pi.model);
     }
     if (!previous || current.accepted === 'pi.configure') settings(!configured);
     current.status = status;
@@ -734,12 +742,15 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       device.metadata = item;
       device.name = item.name || session.originalName || session.id;
       $('agent-name').textContent = device.name;
-      profile(device);
+      profile(device, view.devices());
       metadataSaved(device);
       feedback(`已保存资料版本 ${item.revision}。`);
     } catch (error) {
-      if (active(session)) feedback('', error.code === 'revision_conflict' ? '设备资料已更新。请保留草稿，返回列表刷新后重新编辑。'
-        : error instanceof RangeError ? error.message : view.message(error));
+      if (active(session)) {
+        if (error instanceof RangeError) $('profile-form').querySelector('details').open = true;
+        feedback('', error.code === 'revision_conflict' ? '设备资料已更新。请保留草稿，返回列表刷新后重新编辑。'
+          : error instanceof RangeError ? error.message : view.message(error));
+      }
     } finally {
       if (active(session)) lock(false);
     }
@@ -759,6 +770,14 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   $('dismiss-result').addEventListener('click', () => confirmAction('结束结果跟踪？',
     '请先确认设备上的执行记录。结束跟踪后，本页将清除查询编号，已提交的操作可能仍在执行。', '结束跟踪', 'dismiss'));
   $('config-form').addEventListener('input', configControls);
+  $('browse-folders').addEventListener('click', () => {
+    const session = current;
+    browseFolders(session.id, session.status, session.controller.signal, path => {
+      if (!active(session) || session.section !== 'device') return;
+      workspace.chooseDirectory(path, session.status.config.directory);
+      configControls();
+    }, signOut);
+  });
   $('config-revert').addEventListener('click', () => {
     workspace.show(current.status.config);
     current.conflict = false;
@@ -812,7 +831,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     const provider = $('pi-provider').value.trim(), model = $('pi-model').value.trim();
     if (!/^[a-z\d-]{1,64}$/i.test(provider) || provider.startsWith('sk-')) return invalid('pi-provider', '请填写设备支持的提供商标识，如 openai。');
     if (!/^[a-z\d][\w.-]*(?:[/:][a-z\d][\w.-]*)*$/i.test(model) || model.startsWith('sk-') || model.length > 160) {
-      return invalid('pi-model', '请填写有效的模型标识，最多 160 个字符。');
+      return invalid($('pi-model').closest('.custom-value').hidden ? 'pi-model-choice' : 'pi-model', '请选择模型或填写有效的模型标识，最多 160 个字符。');
     }
     void run('pi.configure', { provider, model });
   });
@@ -850,7 +869,9 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-started').removeAttribute('title');
     for (const id of ['profile-id', 'profile-revision', 'log-retention', 'active-tools', 'update-current', 'update-latest', 'update-note', 'update-signature', 'device-changes', 'device-platform', 'device-root', 'device-terminal', 'device-files', 'staged-changes', 'service-note']) $(id).textContent = '';
     clearInterval(currentPoll);
-    for (const details of $('config-form').querySelectorAll('details')) details.open = false;
+    for (const details of panel.querySelectorAll('details')) details.open = false;
+    for (const select of panel.querySelectorAll('select[name$="_choice"]')) select.replaceChildren();
+    $('profile-tags').replaceChildren();
     $('access-help').hidden = true;
     $('config-form').querySelector('[value=developer]').removeAttribute('aria-describedby');
     $('runners').replaceChildren();
@@ -885,7 +906,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
       }
       if (current) close();
       current = { id, device, view, originalName: device.metadata?.name ? null : device.name, controller: new AbortController() };
-      profile(device);
+      profile(device, view.devices());
       showPending(pending.get(id));
       $('agent-name').textContent = name;
       $('agent-id').textContent = shortID;

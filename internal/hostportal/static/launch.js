@@ -125,6 +125,12 @@ export function setupLaunch({ approve, refresh }) {
       : `${distribution.version} · 从当前平台下载并校验 SHA-256，退出后清理临时程序。`;
     $('migration-refresh').hidden = !saas || !($('migrate').checked || automatic);
     $('forget-option').hidden = saas || local || target.value === 'mac' || !$('connect-full').hidden;
+    $('launch-advanced').hidden = $('route-option').hidden && $('forget-option').hidden && $('launch-options').hidden;
+    $('launch-summary').textContent = [
+      !$('route-option').hidden && ($('saas-route').value === 'relay' ? '仅云端中继' : '自动连接'),
+      !$('launch-options').hidden && (background() ? '登录时启动' : '前台运行'),
+      !$('forget-option').hidden && ($('forget').checked ? '清除旧绑定并重新配对' : '重新配对设置'),
+    ].filter(Boolean).join(' · ');
     const command = selected();
     copy.disabled = !command;
     $('launch-command').textContent = command || '';
@@ -205,6 +211,7 @@ export function setupLaunch({ approve, refresh }) {
     autoSelect = mode !== 'connector';
     target.value = autoSelect ? preferred || 'saas' : 'connector';
     $('forget').checked = false;
+    $('launch-advanced').open = false;
     $('launch-background').checked = false;
     $('saas-route').value = 'private-direct';
     const selectedMode = migrationShortcut && !supportsInstall() ? (distribution?.installers ? 'switch' : 'migrate') : 'connect';

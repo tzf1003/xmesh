@@ -164,6 +164,12 @@ async function capture(page, view) {
   }
 }
 
+async function setDirectory(page, path) {
+  const input = page.locator('#agent-directory');
+  if (!await input.isVisible()) await page.selectOption('#config-form [name=directory_choice]', 'custom');
+  await input.fill(path);
+}
+
 test('management selects an online device, validates the full config and restarts separately', async t => {
   const { page, requests, status } = await managed(t);
   const controls = page.locator('#devices .manage');
@@ -184,11 +190,12 @@ test('management selects an online device, validates the full config and restart
   await expect(page.locator('#config-apply')).toBeInViewport({ ratio: 1 });
   await capture(page, 'workspace-mobile');
   for (const path of ['/tmp', 'C:\\src', '../src', 'a/../b', 'a//b', './src', '$HOME', '中'.repeat(171), '']) {
-    await page.fill('#agent-directory', path);
+    await setDirectory(page, path);
     await page.click('#config-apply');
     await expect(page.locator('#agent-error')).toContainText('相对路径');
   }
-  await page.fill('#agent-directory', 'src/api');
+  await setDirectory(page, 'src/api');
+  await page.selectOption('#config-form [name=retention_days_choice]', 'custom');
   for (const days of ['0', '15.5', '366', '']) {
     await page.fill('#agent-retention', days);
     await page.click('#config-apply');
@@ -202,7 +209,7 @@ test('management selects an online device, validates the full config and restart
   await page.click('#config-apply');
   await expect(page.locator('#agent-revision')).toContainText('8');
   await expect(page.locator('#config-apply')).toBeDisabled();
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   await page.click('#agent-restart');
   await page.click('#agent-confirm .close');
   assert.deepEqual(requests, [statusInput('status'), statusInput('config.apply', input), statusInput('status')]);
@@ -219,7 +226,7 @@ test('management selects an online device, validates the full config and restart
 test('GitHub Actions uses repository-only inputs and preserves other unsaved fields', async t => {
   const { page, requests, status, responses } = await managed(t);
   await page.locator('.manage').nth(1).click();
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   await expect(page.locator('#agent-tabs')).toBeVisible();
   await page.click('[data-kind=ci]');
   await expect(page.locator('#runner-empty')).toBeVisible();
@@ -266,17 +273,20 @@ test('Pi config, remote chat and reset keep text literal and private to this dia
   await expect(page.locator('#agent-tabs')).toBeVisible();
   await page.click('[data-kind=pi]');
   await expect(page.locator('#pi-form')).toBeVisible();
-  await expect(page.locator('#pi-provider')).toHaveAttribute('list', 'pi-providers');
+  await expect(page.locator('#pi-form input:visible')).toHaveCount(0);
   for (const provider of ['local', 'openai', 'anthropic', 'deepseek']) {
-    await expect(page.locator(`#pi-providers option[value="${provider}"]`)).toHaveCount(1);
+    await expect(page.locator(`#pi-provider option[value="${provider}"]`)).toHaveCount(1);
   }
   await checkWidths(page);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.fill('#pi-provider', 'invalid name');
+  await page.selectOption('#pi-provider', '');
   await page.click('#pi-form button');
   await expect(page.locator('#agent-error')).toContainText('提供商');
   status.pi = { provider: 'openai', model: 'gpt-5' };
-  await page.fill('#pi-provider', status.pi.provider);
+  await page.selectOption('#pi-provider', status.pi.provider);
+  await page.selectOption('#pi-model-choice', 'gpt-5.4-mini');
+  await expect(page.locator('#pi-model')).toHaveValue('gpt-5.4-mini');
+  await page.selectOption('#pi-model-choice', 'custom');
   await page.fill('#pi-model', status.pi.model);
   await page.click('#pi-form button');
   await expect(page.locator('#pi-current')).toHaveText('openai / gpt-5');
@@ -319,7 +329,7 @@ test('Pi config, remote chat and reset keep text literal and private to this dia
 test('revision conflicts preserve drafts until reload, and an interrupted readback only retries status', async t => {
   const { page, status, requests, responses } = await managed(t);
   await page.locator('.manage').nth(1).click();
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   responses['config.apply'] = { status: 409, json: { error: 'revision_conflict' } };
   await page.click('#config-apply');
   await expect(page.locator('#agent-error')).toContainText('版本冲突');
@@ -330,7 +340,7 @@ test('revision conflicts preserve drafts until reload, and an interrupted readba
   await expect(page.locator('#config-apply')).toBeDisabled();
   await page.click('#config-revert');
   await expect(page.locator('#agent-directory')).toHaveValue('latest');
-  await page.fill('#agent-retention', '365');
+  await page.selectOption('#config-form [name=retention_days_choice]', '365');
   responses['config.apply'] = { json: { result: { ok: false } } };
   responses.lookup = { json: { state: 'complete', error: 'invalid_config' } };
   await page.click('#config-apply');
@@ -448,7 +458,7 @@ test('a timed out config update recovers its new revision by lookup and status r
   const { page, status, responses, requests, ids, lookups } = await managed(t);
   await page.clock.install();
   await page.locator('.manage').nth(1).click();
-  await page.fill('#agent-directory', 'src');
+  await setDirectory(page, 'src');
   responses['config.apply'] = () => {};
   responses.lookup = { json: { state: 'complete', result: { ok: true } } };
   const posted = page.waitForRequest('**/v1/agent');
@@ -632,6 +642,10 @@ test('closing during a pending Pi turn isolates devices and sign-out clears the 
   await expect(page.locator('#devices')).toBeEmpty();
 });
 
+async function openLaunchOptions(page) {
+  if (!await page.locator('#launch-advanced[open]').count()) await page.click('#launch-advanced summary');
+}
+
 test('SaaS connection and quick migration use the current origin, independent of pairing and legacy flags', async t => {
   const { page } = await fixture(t, { manifest: { json: { version: '1.2.3', sha256: { 'linux-arm64': '7'.repeat(64) } } } });
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -639,6 +653,7 @@ test('SaaS connection and quick migration use the current origin, independent of
   await page.click('#launch');
   await expect(page.locator('#client-target')).toHaveValue('saas');
   await expect(page.locator('#forget-option')).toBeHidden();
+  await expect(page.locator('#saas-route')).toBeHidden();
   await capture(page, 'launch');
   const connect = `xmesh-saas connect --server '${origin}' --route private-direct`;
   await expect(page.locator('#saas-route option')).toHaveText(['自动连接（推荐）', '仅云端中继']);
@@ -650,12 +665,14 @@ test('SaaS connection and quick migration use the current origin, independent of
   await page.fill('#device-code', 'ABCDE-FGHJK');
   await page.click('#copy-command');
   assert.equal(await page.evaluate(() => window.copied), `${connect} --migrate`);
+  await openLaunchOptions(page);
   await page.selectOption('#saas-route', 'relay');
   await expect(page.locator('#launch-command')).toHaveText(`xmesh-saas connect --server '${origin}' --route relay --migrate`);
   await checkWidths(page);
   await page.selectOption('#client-target', 'cli');
   await expect(page.locator('#saas-mode')).toBeHidden();
   await expect(page.locator('#saas-route')).toBeHidden();
+  await openLaunchOptions(page);
   await page.check('#forget');
   await expect(page.locator('#launch-command')).toHaveText(`xmesh connect --server '${origin}' --forget`);
   await page.selectOption('#client-target', 'saas');
@@ -676,6 +693,7 @@ test('connector status separates actual path from policy and copies only the loc
   await expect(page.locator('#saas-mode')).toBeHidden();
   await page.click('#copy-command');
   assert.equal(await page.evaluate(() => window.copied), command);
+  await openLaunchOptions(page);
   await page.selectOption('#saas-route', 'relay');
   await expect(page.locator('#launch-command')).toHaveText(`${command} --route relay`);
   await page.click('#connect .close');
@@ -881,7 +899,9 @@ test('ordinary SaaS install detects classic services on all platforms and keeps 
   }
   await expect(page.locator('#launch-readonly')).toHaveCount(0);
   await expect(page.locator('#launch-hint')).toContainText('新工作区默认只读');
+  await openLaunchOptions(page);
   await page.check('#launch-background');
+  await openLaunchOptions(page);
   await page.selectOption('#saas-route', 'relay');
   await expect(page.locator('#launch-command')).toContainText(' -Background -Relay');
   await page.selectOption('#client-target', 'saas-linux-arm64');
@@ -916,6 +936,7 @@ test('classic switch uses a verified persistent install and offers the matching 
   await page.check('#switch-node');
   await expect(page.locator('#launch-readonly')).toHaveCount(0);
   await expect(page.locator('#launch-hint')).toContainText('新工作区默认只读');
+  await openLaunchOptions(page);
   await page.selectOption('#saas-route', 'relay');
   await page.setViewportSize({ width: 1280, height: 940 });
   assert.match(await page.locator('#launch-hint').textContent(), /原用户.*SaaS 管理连接在线/);
@@ -984,6 +1005,7 @@ test('SaaS portable commands select a compatible platform and verify the matchin
     const hash = windows ? 'Get-FileHash -Algorithm SHA256' : key.startsWith('darwin') ? 'shasum -a 256' : 'sha256sum';
     for (const migrate of [false, true]) {
       const route = migrate ? 'relay' : 'private-direct';
+      await openLaunchOptions(page);
       await page.selectOption('#saas-route', route);
       await page.check(`#saas-mode [value=${migrate ? 'migrate' : 'connect'}]`);
       await page.click('#copy-command');
@@ -1037,6 +1059,7 @@ test('pairing explains the console defaults and only installed Agents offer logi
   await page.click('#launch');
   await page.selectOption('#client-target', 'saas');
   await page.check('#migrate');
+  await openLaunchOptions(page);
   await page.check('#launch-background');
   await expect(page.locator('#launch-command')).not.toContainText('--terminal');
   await expect(page.locator('#launch-hint')).toContainText('使用终端');
@@ -1085,6 +1108,7 @@ test('optional SaaS release rejects malformed metadata, keeps manual commands an
   routes.saas = route => { pending = route; };
   await page.click('#launch');
   await page.selectOption('#client-target', 'cli');
+  await openLaunchOptions(page);
   await page.check('#forget');
   await pending.fulfill({ json: release });
   await expect(page.locator('#saas-portable option')).toHaveCount(saasTargets.length);
@@ -1096,7 +1120,10 @@ test('signup, JSON credentials, empty workspace, logout and login errors', async
   let submitted;
   const { page, routes } = await fixture(t, {
     me: anonymous, overview: { json: { ...overview, devices: [] } },
-    signup: (route, data) => { submitted = data; return route.fulfill({ json: identity }); },
+    signup: (route, data) => {
+      submitted = data;
+      return route.fulfill(data.signup_code ? { json: identity } : { status: 403, json: { error: 'invalid_signup_code' } });
+    },
     logout: { status: 204 }, login: { status: 401, json: { error: 'invalid_credentials' } },
   });
   await page.goto(origin);
@@ -1105,6 +1132,10 @@ test('signup, JSON credentials, empty workspace, logout and login errors', async
   await page.click('#switch');
   await page.fill('#email', identity.email);
   await page.fill('#password', 'test-only');
+  await expect(page.locator('#signup-code')).toBeHidden();
+  await page.click('#signin');
+  await expect(page.locator('#signup-code')).toBeFocused();
+  assert.ok(!Object.hasOwn(submitted, 'signup_code'));
   await page.fill('#signup-code', 'demo');
   await page.click('#signin');
   await page.waitForSelector('#empty');
@@ -1444,6 +1475,7 @@ test('launch commands, platform selection, confirmation, retry and refresh', asy
     }
     assert.ok(!copied.includes('--forget'));
     if (target !== 'mac') {
+      await openLaunchOptions(page);
       await page.check('#forget');
       await expect(page.locator('#launch-command')).toContainText('--forget');
     }
@@ -1523,6 +1555,84 @@ async function managedV2(t) {
   return Object.assign(fixture, { commands, open });
 }
 
+const manualFields = 'input:visible:not([type=checkbox]):not([type=radio]), textarea:visible';
+test('workspace choices keep existing values and copy a complete, automatically named template', async t => {
+  const fx = await managedV2(t);
+  const { page, status, commands } = fx;
+  const extra = { disabled_tools: ['fs.read'], max_file_size: '8MiB', log_level: 'warn', route: 'relay', max_rtt_ms: 200 };
+  Object.assign(status.config, extra, { directory: 'custom', retention_days: 23 });
+  let saved;
+  fx.control = body => {
+    if (body.op === 'save') {
+      saved = { ...body.data, id: 'template-a', revision: 1 };
+      return { json: { item: saved } };
+    }
+    return { json: { items: [saved] } };
+  };
+  await fx.open();
+  const form = page.locator('#config-form');
+  const dir = form.locator('[name=directory_choice]');
+  await expect(form.locator(manualFields)).toHaveCount(0);
+  await expect(page.locator('#browse-folders')).toBeHidden();
+  await expect(dir).toHaveValue('custom');
+  await expect(form.locator('[name=retention_days_choice]')).toHaveValue('23');
+  await dir.selectOption({ label: '自定义子目录…' });
+  await page.fill('#agent-directory', 'src/ui');
+  await dir.selectOption('.');
+  await dir.selectOption({ label: '自定义子目录…' });
+  await expect(page.locator('#agent-directory')).toHaveValue('src/ui');
+  await dir.selectOption('.');
+  await form.locator('.advanced > summary').click();
+  await page.click('#config-copy');
+  const template = page.locator('.template-editor');
+  await expect(template).toBeVisible();
+  await expect(template.locator(manualFields)).toHaveCount(0);
+  await expect(template.locator('details[open]')).toHaveCount(0);
+  await template.locator('[name=retention_days_choice]').selectOption('60');
+  await template.locator('[value=developer]').check();
+  const name = '开发 · 根目录 · 60 天';
+  await expect(template.locator('.template-rename summary')).toContainText(name);
+  await capture(page, 'template-default');
+  await page.getByRole('button', { name: '保存模板' }).click();
+  await expect(page.locator('#control-page h1')).toHaveText(name);
+  assert.deepEqual(commands[0], { op: 'save', kind: 'template', data: {
+    name, config: { ...extra, directory: '.', access: 'developer', retention_days: 60 },
+  } });
+  await expect(template.locator('[type=submit], button.primary')).toBeDisabled();
+});
+
+test('device profiles reuse groups and tags, preserve collapsed metadata and clear drafts on close', async t => {
+  const fx = await managedV2(t);
+  const { page, routes, commands } = fx;
+  const data = { name: '构建机', group: '工程', alias: 'builder', notes: '每日构建', tags: ['Linux'] };
+  routes.overview.json.devices = [
+    { ...studio, metadata: { group: '研发', tags: ['构建', 'Linux'] } },
+    { ...build, metadata: { ...data, revision: 9 } },
+  ];
+  fx.control = body => ({ json: { item: { ...body.data, revision: body.revision + 1 } } });
+  await page.click('#refresh');
+  await expect(page.locator('#devices .manage')).toHaveCount(2);
+  await fx.open();
+  await page.click('#tab-profile');
+  const form = page.locator('#profile-form');
+  await expect(form.locator(manualFields)).toHaveCount(1);
+  await form.locator('[name=group_choice]').selectOption('研发');
+  await capture(page, 'profile-default');
+  await form.locator('summary').click();
+  await expect(form.getByRole('checkbox', { name: 'Linux' })).toBeChecked();
+  await form.getByRole('checkbox', { name: '构建' }).check();
+  await form.locator('summary').click();
+  await form.locator('button').click();
+  await expect(page.locator('#profile-revision')).toHaveText('资料版本 10');
+  assert.deepEqual(commands, [{ op: 'metadata', id: build.device_id, revision: 9,
+    data: { ...data, group: '研发', tags: ['Linux', '构建'] } }]);
+  await form.locator('summary').click();
+  await form.locator('textarea').fill('临时备注');
+  await page.click('#agent .close');
+  await expect(form.locator('textarea')).toHaveValue('');
+  await expect(form.locator('option, #profile-tags input, details[open]')).toHaveCount(0);
+});
+
 test('a failed takeover opens the exact runner after the device capability check', async t => {
   const app = await managedV2(t);
   const { page, status, requests, commands, responses, routes } = app;
@@ -1544,7 +1654,7 @@ test('a failed takeover opens the exact runner after the device capability check
   await page.click('[data-kind=tasks]');
   await expect(page.getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '重新选择来源' }).click();
-  await expect(page.locator('.st-root [name=name]')).toHaveValue(runner.name);
+  await expect(page.locator('.st-root h3').filter({ hasText: runner.name })).toBeVisible();
   await expect(page.locator('.st-root [name=source]')).toHaveValue('allowed');
   assert.deepEqual(requests.map(r => [r.action, r.device_id]), [['status', build.device_id], ['ci.list', build.device_id]]);
   assert.deepEqual(commands.map(c => c.op), ['tasks', 'tasks', 'list']);
@@ -1586,7 +1696,7 @@ test('device tabs and service navigation keep the selected device on desktop and
   await page.setViewportSize({ width: 1440, height: 980 });
   await page.click('#tab-config');
   assert.deepEqual(requests, [statusInput('status')]);
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   await service('connector').click();
   await expect(page.locator('#agent-connector')).toBeVisible();
   await expect(page.locator('#agent-tabs')).toBeHidden();
@@ -1642,7 +1752,7 @@ test('device tabs and service navigation keep the selected device on desktop and
 test('legacy services share one device draft and a late Pi reply respects browser history', async t => {
   const { page, requests, responses } = await managed(t);
   await page.locator('.manage').nth(1).click();
-  await page.fill('#agent-directory', 'in-progress');
+  await setDirectory(page, 'in-progress');
   await page.click('[data-kind=connector]');
   await expect(page.locator('[data-kind=pi]')).toHaveAttribute('href', '#pi/' + build.device_id);
   await page.click('[data-kind=pi]');
@@ -1683,7 +1793,7 @@ test('service navigation keeps profile saves and invalidates a pending configura
   await expect(page.locator('#agent-profile')).toBeVisible();
   await page.click('#tab-config');
   responses['config.preview'] = route => { preview = route; };
-  await page.fill('#agent-directory', 'pending');
+  await setDirectory(page, 'pending');
   await page.click('#config-apply');
   await expect.poll(() => Boolean(preview)).toBe(true);
   await page.click('[data-kind=connector]');
@@ -1700,7 +1810,7 @@ test('service navigation keeps profile saves and invalidates a pending configura
 test('a preview belongs to its originating view before and after the device lock', async t => {
   const { page, responses, requests, open } = await managedV2(t);
   await open();
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   await page.evaluate(() => {
     const locks = navigator.locks;
     const request = locks.request.bind(locks);
@@ -1767,7 +1877,7 @@ test('current device drafts survive studio navigation and clear on device change
   const { page, open, responses } = await managedV2(t);
   responses['ci.list'] = { json: { result: { runners: [], external: [], jobs: [] } } };
   await open();
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   await page.click('[data-kind=ci]');
   await expect(page.locator('.st-root h1')).toContainText(build.name);
   await page.click('[data-kind=connector]');
@@ -1829,9 +1939,11 @@ test('control v2 metadata saves independently of config, respects conflicts and 
   await expect(reports.last().locator('time')).toHaveAttribute('datetime', report.reported_at);
   await capture(page, 'control-overview');
   await fx.open();
-  await page.fill('#agent-directory', 'draft');
+  await setDirectory(page, 'draft');
   await page.click('#tab-profile');
   const data = { name: '上海构建机', alias: 'builder', group: '研发', tags: ['linux', '构建'], notes: '工作区每日同步' };
+  await page.selectOption('#profile-form [name=group_choice]', 'custom');
+  await page.click('#profile-form summary');
   for (const [key, value] of Object.entries(data)) await page.fill(`#profile-form [name=${key}]`, Array.isArray(value) ? 'linux, 构建，linux' : value);
   fx.control = body => ({ json: { item: { ...body.data, revision: body.revision + 1 } } });
   await page.click('#profile-form button');
@@ -1951,18 +2063,32 @@ test('control v2 full config preview, staged reboot, rollback and kernel reload 
   await open();
   await expect(page.locator('#config-form [value=developer]')).toBeDisabled();
   await expect(page.locator('#device-root')).toHaveText(status.workspace);
-  await page.click('#config-form .advanced summary');
+  await page.click('#config-form .advanced > summary');
+  await page.getByText('网络与连接器 · 需要重启', { exact: true }).click();
+  await expect(page.locator('#config-form').locator(manualFields)).toHaveCount(0);
+  await page.selectOption('#config-form [name=stun_choice]', 'custom');
   await page.fill('#config-form [name=stun]', '127.0.0.1:3333');
   await page.click('#config-apply');
   await expect(page.locator('#agent-error')).toContainText('STUN');
   assert.equal(requests.length, 1);
+  await page.getByText('允许使用的工具 · 需要重载', { exact: true }).click();
+  await page.getByText('目录与调用限额 · 需要重载', { exact: true }).click();
+  await page.getByText('弱网与超时 · 需要重载', { exact: true }).click();
+  await expect(page.locator('#config-form').locator(manualFields)).toHaveCount(1);
   const settings = { log_level: 'warn', ci_drain_seconds: 42, default_cwd: 'src', max_file_size: '64MiB', max_call_duration: '30s', calls_per_hour: 200, max_concurrent: 3,
     route: 'relay', stun: 'off', connector_port: 8811, disable_udp: true, max_rtt_ms: 500, max_jitter_ms: 125, max_loss_pct: 3,
     backoff_ms: 10000, max_backoff_ms: 90000, signal_timeout_ms: 3000, direct_timeout_ms: 2000, relay_timeout_ms: 5000, stall_timeout_ms: 4500 };
   for (const [key, value] of Object.entries(settings)) {
     const field = page.locator(`#config-form [name=${key}]`);
     if (['route', 'disable_udp', 'log_level'].includes(key)) await field.selectOption(String(value));
-    else await field.fill(String(value));
+    else {
+      const choices = page.locator(`#config-form [name=${key}_choice]`);
+      if (await choices.locator(`option[value="${value}"]`).count()) await choices.selectOption(String(value));
+      else {
+        await choices.selectOption('custom');
+        await field.fill(String(value));
+      }
+    }
   }
   await page.uncheck('#config-form [value="fs.download"]');
   const input = { ...status.config, ...settings, disabled_tools: ['fs.download'] };
@@ -2021,6 +2147,8 @@ test('managed startup toggles next login and refreshes the read-only certificate
     return route.fulfill({ json: { result: status.startup } });
   };
   await open();
+  await expect(page.locator('#service-startup')).toBeHidden();
+  await page.click('#device-settings summary');
   await expect(page.locator('#device-fingerprint')).toHaveText(status.certificate_fingerprint);
   await page.click('#service-startup');
   await page.click('#agent-continue');

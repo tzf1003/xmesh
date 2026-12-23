@@ -1,7 +1,10 @@
 .st-root, .st-stack, .st-panel, .st-thread { display: grid; min-width: 0; gap: 16px; align-content: start; }
 .st-root { gap: 18px; overflow-wrap: anywhere; }
 .st-root * { min-width: 0; }
-.st-root [hidden], .st-stack:empty { display: none !important; }
+.st-root [hidden], .st-stack:empty, .st-root .st-note:empty, .st-stack:has(> :only-child[hidden]) { display: none !important; }
+.st-panel > .st-row:last-child:has(.primary) { justify-content: flex-end; }
+.st-panel .st-bar:has(> .st-field) { align-items: end; }
+.st-panel .st-bar > .st-field { flex: 1 1 180px; max-width: 420px; }
 .st-root > .st-bar:has([role=status]:empty) { display: none; }
 .st-root > .st-bar:has([role=status]:not(:empty)) {
   position: sticky; top: 6px; z-index: 1; background: #f4f7fa; padding: 6px 10px; border-radius: 10px;
@@ -23,7 +26,14 @@
 .st-grid, .st-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .st-grid { align-items: start; }
 .st-grid > .st-row { align-self: center; }
+.st-grid > :only-child, .st-grid > :first-child:has(+ [hidden]), .st-grid > :first-child:has(+ .st-stack:empty) { grid-column: 1/-1; }
+.st-choices { display: flex; flex-wrap: wrap; gap: 8px; max-height: 220px; overflow: auto; }
+.st-choices:empty { display: none; }
+.st-root .st-choices .st-check { padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; }
+.st-root .st-choices .st-check:has(:checked) { background: var(--mint); color: var(--teal); border-color: #5ebbad; }
+.st-choices .st-check:focus-within { outline: 2px solid var(--teal); outline-offset: -2px; }
 .st-root .st-field { display: grid; align-content: start; gap: 6px; color: var(--text); font-size: 14px; font-weight: 550; margin: 0; }
+.st-preset label { display: grid; gap: 6px; }
 .st-root :is(select, textarea, input:not([type=checkbox])) {
   width: 100%; max-width: 100%; margin: 0; min-height: 40px; background: #fff; border: 1px solid #cfdce6;
   color: var(--ink); line-height: 1.5; font-family: inherit; font-weight: 400; font-size: 14px; border-radius: 9px; padding: 9px 11px;
@@ -38,7 +48,7 @@
 .st-empty p { margin-top: 8px; }
 .st-import { border-block-start: 1px solid var(--line); padding-top: 16px; }
 .st-import summary { color: var(--teal); font-weight: 550; cursor: pointer; font-size: 14px; }
-.st-import[open] summary { margin-bottom: 16px; }
+.st-import[open] > summary { margin-bottom: 16px; }
 .st-chat { display: grid; gap: 16px; grid-template-columns: minmax(200px, 24%) minmax(0, 1fr); align-items: start; }
 .st-chat > .st-panel { padding: 18px; gap: 14px; }
 .st-chat > .st-panel:first-child .st-stack { gap: 4px; max-height: 68vh; overflow-y: auto; }

@@ -105,9 +105,102 @@ async function setup(t, route, overrides = {}, agentVersion) {
   return { page, click, field, call, calls, mobile };
 }
 
+const manualFields = page => page.locator('.st-root').locator('input:visible:not([type=checkbox]):not([type=radio]), textarea:visible');
+
+test('Pi uses model choices and a generated name, and isolates drafts between providers', async t => {
+  const { page, click, field, call, calls, mobile } = await setup(t, 'pi');
+  await click('新建模型配置');
+  await expect(manualFields(page)).toHaveCount(1);
+  await expect(field('secret')).toBeVisible();
+  await click('保存');
+  await expect(page.getByRole('alert')).toContainText('至少选择一个模型');
+  const mini = page.getByLabel('gpt-5.4-mini', { exact: true });
+  const other = page.getByLabel('gpt-5.4', { exact: true });
+  await other.check();
+  await expect(field('default_model')).toBeHidden();
+  await expect(other).toBeFocused();
+  await mini.check();
+  await expect(field('default_model')).toBeVisible();
+  await field('default_model').selectOption('gpt-5.4-mini');
+  await field('secret').fill('temporary');
+  await field('provider').selectOption('local');
+  await expect(manualFields(page)).toHaveCount(0);
+  await expect(field('secret')).toHaveValue('');
+  await expect(field('models')).toHaveValue('');
+  await field('provider').selectOption('openai');
+  await expect(mini).toBeChecked();
+  await expect(other).toBeChecked();
+  await expect(field('default_model')).toHaveValue('gpt-5.4-mini');
+  await expect(field('secret')).toHaveValue('');
+  await field('secret').fill('fixture');
+  await mobile();
+  await click('保存');
+  assert.deepEqual((await call('save')).data, { name: 'OpenAI · gpt-5.4-mini', provider: 'openai', base_url: 'https://api.openai.com/v1',
+    protocol: 'openai-completions', models: ['gpt-5.4', 'gpt-5.4-mini'], default_model: 'gpt-5.4-mini', secret: 'fixture' });
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+});
+
+test('Pi preserves custom endpoints, aliases and nested options when editing a saved model', async t => {
+  const extra = { protocol: 'openai-responses', model_names: { beta: '备用' }, temperature: 0, context_window: 8192, stream: false, concurrency: 3 };
+  const { page, click, field, call } = await setup(t, 'pi', {
+    list: r => r.fulfill({ json: { items: [{ ...pi, ...extra }] } }),
+  });
+  await click('编辑');
+  await expect(manualFields(page)).toHaveCount(0);
+  const beta = page.getByRole('checkbox', { name: 'beta' });
+  await beta.uncheck();
+  await beta.check();
+  await field('provider').selectOption('google');
+  await field('secret').fill('another-service');
+  await field('provider').selectOption(pi.provider);
+  await expect(field('secret')).toHaveValue('');
+  await expect(field('base_url')).toHaveValue(pi.base_url);
+  await expect(field('protocol')).toHaveValue(extra.protocol);
+  await page.getByText('自定义模型 ID').click();
+  await field('models').fill('alpha\nbeta\ncustom/chat:2');
+  await field('default_model').selectOption('custom/chat:2');
+  await click('保存');
+  assert.deepEqual((await call('save')).data, { ...extra, provider: pi.provider, name: pi.name, base_url: pi.base_url,
+    models: ['alpha', 'beta', 'custom/chat:2'], default_model: 'custom/chat:2' });
+});
+
+test('Pi custom gateways expose required fields and reveal invalid nested settings on save', async t => {
+  const { page, click, field, call, calls } = await setup(t, 'pi');
+  await click('新建模型配置');
+  await field('provider').selectOption('custom');
+  await field('provider').focus();
+  await page.keyboard.press('Tab');
+  await expect(field('base_url')).toBeFocused();
+  await field('base_url').fill('https://first.invalid/v1');
+  await page.keyboard.press('Tab');
+  await expect(field('secret')).toBeFocused();
+  await field('secret').fill('temporary');
+  await field('base_url').fill('https://gateway.invalid/v1');
+  await expect(field('secret')).toHaveValue('');
+  await field('models').fill('chat');
+  const more = page.locator('.st-root').getByText(/^高级选项/);
+  await more.click();
+  await page.getByText('显示名称、推理参数与请求策略').click();
+  await field('context_window_choice').selectOption('custom');
+  await field('context_window').fill('100');
+  await more.click();
+  await click('保存');
+  await expect(field('context_window')).toBeFocused();
+  await expect(page.getByRole('alert')).toContainText('上下文长度');
+  assert.ok(!calls.some(c => c.op === 'save'));
+  await field('context_window').fill('8192');
+  await field('concurrency').selectOption('4');
+  await click('保存');
+  const { data } = await call('save');
+  assert.equal(data.concurrency, 4);
+  assert.equal(data.default_model, 'chat');
+  assert.equal(data.base_url, 'https://gateway.invalid/v1');
+});
+
 test('Pi edits preserve the credential and reject credential redirection', async t => {
   const { page, click, field, call, calls } = await setup(t, 'pi');
   await click('编辑');
+  await page.locator('.st-root').getByText(/^高级选项/).click();
   await expect(field('secret')).toHaveAttribute('type', 'password');
   await field('base_url').fill('https://other.invalid');
   await click('保存');
@@ -115,7 +208,7 @@ test('Pi edits preserve the credential and reject credential redirection', async
   assert.ok(!calls.some(c => c.op === 'save'));
   await field('base_url').fill(pi.base_url);
   await page.getByText('显示名称、推理参数与请求策略').click();
-  await field('temperature').fill('0');
+  await field('temperature_choice').selectOption('0');
   await field('model_names').fill('beta=备用');
   await field('stream').selectOption('false');
   await field('default_model').selectOption('beta');
@@ -167,6 +260,72 @@ test('Pi history, continuation, regeneration and switching models keep separate 
   await expect.poll(() => calls.filter(c => c.action === 'pi.send').length).toBe(3);
   assert.deepEqual((await call('pi.send')).input, { profile_id: pi.id, model: 'beta', session_id: 'old', text: '新的问题' });
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+});
+
+test('CI creates a GitHub source with one token and keeps the scope explicit', async t => {
+  const { page, click, field, call, calls } = await setup(t, 'ci');
+  await click('新建运行器来源');
+  await expect(manualFields(page)).toHaveCount(1);
+  await field('secret').fill('fixture');
+  await click('保存');
+  assert.deepEqual((await call('save')).data, { provider: 'github', name: 'GitHub Actions', base_url: 'https://github.com',
+    auth_type: 'pat', secret: 'fixture', disabled: false });
+  await expect(page.getByRole('button', { name: '新建运行器来源' })).toBeVisible();
+  assert.ok(!calls.some(c => ['targets', 'deploy', 'validate'].includes(c.op)));
+});
+
+test('CI edits preserve the original expiry, credential and scoped repository in collapsed settings', async t => {
+  const expires_at = '2039-04-06T16:17:47.321Z';
+  const { page, click, field, call } = await setup(t, 'ci', {
+    list: r => r.fulfill({ json: { items: [{ ...ci, expires_at, disabled: true }] } }),
+  });
+  await click('编辑');
+  await expect(manualFields(page)).toHaveCount(0);
+  await expect(page.locator('.st-root')).toContainText(ci.repo);
+  await field('provider').selectOption('gitlab');
+  await field('provider').selectOption('github');
+  await expect(field('repo')).toHaveValue(ci.repo);
+  await click('保存');
+  assert.deepEqual((await call('save')).data, { provider: ci.provider, name: ci.name, base_url: ci.base_url, auth_type: ci.auth_type,
+    scope: 'repo', target: ci.repo, repo: ci.repo, expires_at, disabled: true });
+});
+
+test('CI fixed repositories use a stable generated name through preview and explicit confirmation', async t => {
+  const { page, click, field, calls, call, mobile } = await setup(t, 'ci');
+  await click('添加运行器');
+  await expect(manualFields(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '读取授权目标' })).toBeHidden();
+  await expect(field('target')).toBeHidden();
+  await page.getByLabel(/甲设备/).check();
+  await mobile();
+  await click('预览变更');
+  const summary = page.locator('.st-root h3').filter({ hasText: /^xmesh-/ });
+  await expect(summary).toHaveText(/^xmesh-[a-f0-9]{8} · 隔离环境$/);
+  const name = (await summary.textContent()).split(' ')[0];
+  await click('返回修改');
+  await click('预览变更');
+  await expect(summary).toContainText(name);
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+  await click('确认绑定');
+  assert.deepEqual((await call('deploy')).input, { name, labels: [], scope: 'repo', target: ci.repo,
+    mode: 'isolated', concurrency: 1, autostart: true, keep_awake: true });
+});
+
+test('CI registration tokens stay with the parsed target and scope changes clear the previous selection', async t => {
+  const { page, click, field, calls } = await setup(t, 'ci');
+  await click('新建运行器来源');
+  await page.getByText('从官方注册命令导入').click();
+  await field('command').fill('./config.sh --url https://github.com/owner/project --token fixture');
+  await click('解析命令');
+  await page.locator('.st-root').getByText(/^高级选项/).click();
+  await expect(field('repo')).toHaveValue(ci.repo);
+  await field('scope').selectOption('org');
+  await expect(field('repo')).toHaveValue('');
+  await expect(field('secret')).toHaveValue('');
+  await expect(page.getByText(/已提取凭据/)).toHaveCount(0);
+  await click('保存');
+  await expect(page.getByRole('alert')).toContainText('凭据');
+  assert.ok(!calls.some(c => c.op === 'save'));
 });
 
 test('CI registration import stays local and binds using a source reference', async t => {
@@ -235,8 +394,8 @@ test('CI explains external startup detection and gates unsafe takeovers', async 
   }
   await mobile();
   await card('standalone').getByRole('button', { name: '接管', exact: true }).click();
-  await expect(field('name')).toHaveValue('mac-standalone');
-  await expect(field('name')).toBeDisabled();
+  await expect(page.getByText('mac-standalone', { exact: true })).toBeVisible();
+  await expect(field('name')).toHaveCount(0);
   await expect(page.locator('.st-root')).toContainText('独立运行');
   await click('预览变更');
   const summary = page.locator('.st-root');
@@ -339,8 +498,8 @@ test('CI defaults use eligible repo or owner matches, excluding failed attempts 
       if (calls.some(c => c.op === 'list')) await click('返回');
       await click('接管');
       await expect(field('source')).toHaveValue(c.id);
-      await expect(field('target')).toHaveValue(ci.repo);
-      await expect(field('target')).toBeDisabled();
+      await expect(page.getByText('仓库 · ' + ci.repo + ' · 本机环境')).toBeVisible();
+      await expect(field('target')).toHaveCount(0);
       const preview = page.getByRole('button', { name: '预览变更' });
       if (c.id) await expect(preview).toBeEnabled();
       else await expect(preview).toBeDisabled();
@@ -364,8 +523,8 @@ test('CI folds GitHub service and repository case and preserves the exact runner
   await click('接管');
   await expect(field('source')).toHaveValue(pinned.id);
   await expect(field('source').locator('option')).toHaveText([generic.name, pinned.name]);
-  await expect(field('name')).toHaveValue(external.name);
-  await expect(field('target')).toHaveValue(external.target);
+  await expect(page.getByText(external.name, { exact: true })).toBeVisible();
+  await expect(page.getByText('仓库 · ' + external.target + ' · 本机环境')).toBeVisible();
   await click('预览变更');
   await expect(page.locator('.st-root')).toContainText('仓库 · ' + external.target);
   await expect(page.locator('.st-root')).toContainText(external.name);
@@ -603,7 +762,7 @@ test('CI keeps managed instances available while task history is unavailable and
   await expect(page.getByRole('button', { name: '接管', exact: true })).toBeDisabled();
   await click('发现运行器');
   await click('接管');
-  await expect(field('name')).toHaveValue('ext-1');
+  await expect(page.getByText('ext-1', { exact: true })).toBeVisible();
   await click('预览变更');
   await expect(page.locator('.st-root')).toContainText('已停止');
   await click('确认接管');
@@ -629,11 +788,40 @@ test('CI checks task history after a lost takeover response instead of posting a
   assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
 });
 
+test('CI switches between target choices and manual entry as the source changes', async t => {
+  const { page, click, field, calls, call } = await setup(t, 'ci/a', {
+    list: r => r.fulfill({ json: { items: [{ ...ci, repo: '' }, { ...ci, id: 'manual', repo: '', auth_type: 'registration_token' }] } }),
+    targets: r => r.fulfill({ json: { item: { targets: [{ scope: 'repo', target: ci.repo }] } } }),
+  });
+  await click('添加运行器');
+  await click('读取授权目标');
+  await click('仓库 · owner/project');
+  await expect(manualFields(page)).toHaveCount(0);
+  await expect(field('target')).toHaveValue(ci.repo);
+  await field('source').selectOption('manual');
+  await expect(field('target')).toBeVisible();
+  await expect(field('target')).toHaveValue('');
+  await expect(page.getByRole('button', { name: '读取授权目标' })).toBeHidden();
+  await field('target').fill('owner/next');
+  await field('scope').selectOption('org');
+  await expect(field('target')).toHaveValue('');
+  await field('target').fill('owner');
+  await click('预览变更');
+  await expect(page.locator('.st-root')).toContainText('组织 · owner');
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+  await click('确认绑定');
+  const result = await call('deploy');
+  assert.equal(result.id, 'manual');
+  assert.equal(result.input.scope, 'org');
+  assert.equal(result.input.target, 'owner');
+});
+
 test('CI probes use a versioned source and validate exactly the proposed installation', async t => {
   const { page, click, field, call, calls } = await setup(t, 'ci', {
     list: r => r.fulfill({ json: { items: [{ ...ci, repo: '' }] } }),
     test: r => r.fulfill({ json: { item: { ok: true } } }),
-    targets: r => r.fulfill({ json: { item: { targets: [{ scope: 'repo', target: ci.repo }, { scope: 'repo', target: 'other/repo' }] } } }),
+    targets: r => r.fulfill({ json: { item: { targets: [ci.repo, 'other/repo', 'team/app', 'team/ui', 'team/cli', 'team/api']
+      .map(target => ({ scope: 'repo', target })) } } }),
     validate: r => r.fulfill({ json: { item: { mode: 'host', account: 'builder' } } }),
   });
   const ref = { kind: 'ci', id: ci.id, revision: ci.revision, devices: ['a'] };
@@ -654,6 +842,7 @@ test('CI probes use a versioned source and validate exactly the proposed install
   await field('filter').fill('project');
   await expect(page.getByText('仓库 · other/repo')).toHaveCount(0);
   await click('仓库 · owner/project');
+  await page.locator('.st-root').getByText(/^高级选项/).click();
   await field('name').fill('-invalid');
   await click('验证配置');
   await expect(page.getByRole('alert')).toContainText('运行器名称');
@@ -662,11 +851,9 @@ test('CI probes use a versioned source and validate exactly the proposed install
   await click('验证配置');
   await expect(page.getByRole('alert')).toContainText('标签');
   await field('labels').fill('mac, linux');
-  await field('concurrency').fill('9');
-  await click('验证配置');
-  await expect(page.getByRole('alert')).toContainText('并发');
+  await expect(field('concurrency').locator('option')).toHaveText(['1', '2', '3', '4', '5', '6', '7', '8']);
   assert.ok(!calls.some(c => c.op === 'validate'));
-  await field('concurrency').fill('2');
+  await field('concurrency').selectOption('2');
   await field('mode').selectOption('host');
   await click('验证配置');
   const input = { name: 'build', labels: ['mac', 'linux'], concurrency: 2, mode: 'host', scope: 'repo', target: ci.repo, autostart: true, keep_awake: true };
@@ -826,6 +1013,7 @@ test('CI GitLab, Gitea and Forgejo source fields stay provider-specific', async 
   await click('新建运行器来源');
   await field('provider').selectOption('gitlab');
   await expect(field('uuid')).toBeHidden();
+  await page.locator('.st-root').getByText(/^高级选项/).click();
   await field('name').fill('project');
   await field('scope').selectOption('project');
   await field('repo').fill('owner/project');
@@ -839,6 +1027,7 @@ test('CI GitLab, Gitea and Forgejo source fields stay provider-specific', async 
   await click('新建运行器来源');
   await field('provider').selectOption('gitea');
   await field('auth_type').selectOption('api_token');
+  await page.locator('.st-root').getByText(/^高级选项/).click();
   await field('scope').selectOption('instance');
   await expect(field('repo')).toBeDisabled();
   await field('secret').fill('previous');
@@ -1019,6 +1208,13 @@ if (evidence) test('Studio screenshots in the isolated portal shell', async t =>
   await page.setViewportSize({ width: 1366, height: 900 });
   await expect(page.getByText('本机推理')).toBeVisible();
   await capture('01-pi-center');
+  await click('新建模型配置');
+  await page.getByLabel('gpt-5.4-mini', { exact: true }).check();
+  await capture('pi-config');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('pi-config-mobile');
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await click('取消');
   await page.getByRole('button', { name: '下发', exact: true }).first().click();
   await page.getByLabel('全选').check();
   await page.getByRole('checkbox', { name: 'alpha' }).uncheck();
@@ -1032,11 +1228,23 @@ if (evidence) test('Studio screenshots in the isolated portal shell', async t =>
   await page.getByText('统计成功的作业').click();
   await expect(page.locator('.st-keyword')).toHaveText('const');
   await capture('03-pi-chat');
+  await click('返回Pi 模型中心');
   await page.locator('[data-kind="ci"]').click();
   await expect(page.getByText('内部构建')).toBeVisible();
   await capture('04-ci-center');
+  await click('新建运行器来源');
+  await capture('ci-source');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('ci-source-mobile');
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await click('取消');
   await page.getByRole('button', { name: '添加运行器' }).first().click();
   await page.getByLabel(/甲设备/).check();
+  await capture('05-ci-default');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('ci-binding-mobile');
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.locator('.st-root').getByText(/^高级选项/).click();
   await field('name').fill('build');
   await field('labels').fill('macos, arm64');
   await click('验证配置');
@@ -1054,6 +1262,8 @@ if (evidence) test('Studio screenshots in the isolated portal shell', async t =>
   await capture('08-ci-takeover');
   await page.setViewportSize({ width: 390, height: 844 });
   await capture('09-ci-mobile');
+  await click('返回CI 运行器');
+  await click('更多功能');
   await page.locator('[data-kind="pi"]').click();
   await expect(page.getByText('本机推理')).toBeVisible();
   await capture('10-pi-mobile');

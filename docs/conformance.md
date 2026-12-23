@@ -203,6 +203,8 @@ python3 docs/contracts/schemas/check_examples.py
 
 ### SaaS 管理通道
 
+`internal/hostportal/portal.test.mjs` 核对目录与审计周期选择、模板自动命名、资料复用及折叠配置的保存结果。`studio.test.mjs` 覆盖模型选择、凭据隔离、来源授权范围与运行器预览确认。`workspace.browser.mjs` 使用本地 Agent 验证目录点选、取消、应用与终端起始目录。
+
 `TestSaaSArchivedDownloads` 和 `TestSaaSArchiveIntegrity` 验证历史安装资源、当前更新目标、清单与文件一致性。`internal/hostportal/portal.test.mjs` 核对六平台复制的脚本版本、备用下载地址和校验顺序。
 
 `TestCloudUpdateGuardAndRetry`、`TestUpdateCanaryPauseAndRecovery`、`TestUpdateResumesChecksWithoutReplayingInstall` 与 `TestHealthCommitOrRollback` 覆盖更新去重、回执、暂停恢复、任务持久化和本机回滚。`internal/hostportal/updates.browser.mjs` 使用隔离的签名发行目录和两个实际 Agent 验证关闭网页、启动失败和恢复后的运行版本。

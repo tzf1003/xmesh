@@ -160,6 +160,59 @@ async function workspace(t, scopes, flags, grants = '', initialBinary = SAAS_BIN
   return { page, dir, click, check, screenshot, nav, agent: primary, addReadonly, restart, setAccess, startDevelopment };
 }
 
+test('device settings select a nested workspace directory and keep the current draft until confirmation', options, async t => {
+  const { page, dir, click, check } = await workspace(t, 'devices:read sys:* fs:read:*', []);
+  await mkdir(join(dir, 'src', '子目录'));
+  await page.click('#devices .manage:enabled');
+  const choice = page.locator('#directory-choice');
+  await expect(choice).toHaveValue('.');
+  await check('device-config');
+  await page.selectOption('#config-form [name=retention_days_choice]', '60');
+  await click('浏览');
+  const dialog = page.getByRole('dialog', { name: '选择工作子目录' });
+  await expect(dialog.getByRole('button', { name: 'src' })).toBeVisible();
+  await expect(dialog).not.toContainText('main.go');
+  await check('directory-picker');
+  await click('src');
+  await click('上一级目录');
+  await click('docs');
+  await click('取消');
+  await expect(choice).toHaveValue('.');
+  await click('浏览');
+  await click('src');
+  await click('子目录');
+  await click('选择此目录');
+  await expect(choice).toHaveValue('src/子目录');
+  await expect(page.locator('#agent-directory')).toBeHidden();
+  await expect(page.locator('#agent-retention')).toHaveValue('60');
+  await page.click('#config-apply');
+  await expect(page.locator('#confirm-text')).toContainText('src/子目录');
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-feedback')).toContainText('已确认生效');
+  await expect(choice).toHaveValue('src/子目录');
+});
+
+test('workspace-only folder selection starts inside the active subdirectory and stops at its boundary', options, async t => {
+  const { page, dir, click } = await workspace(t, 'devices:read sys:* fs:read:*', ['--device-files', 'off']);
+  await mkdir(join(dir, 'src', 'module'));
+  await page.click('#devices .manage:enabled');
+  await page.selectOption('#directory-choice', 'custom');
+  await page.fill('#agent-directory', 'src');
+  await page.click('#config-apply');
+  await page.click('#agent-continue');
+  await expect(page.locator('#agent-feedback')).toContainText('已确认生效');
+  await click('浏览');
+  const dialog = page.getByRole('dialog', { name: '选择工作子目录' });
+  await expect(dialog.getByRole('button', { name: 'module' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '上一级目录' })).toHaveCount(0);
+  await expect(dialog).not.toContainText('docs');
+  await click('module');
+  await click('选择此目录');
+  await expect(page.locator('#directory-choice')).toHaveValue('src/module');
+  await page.selectOption('#directory-choice', 'src');
+  await expect(page.locator('#config-apply')).toBeDisabled();
+});
+
 test('account workspace calls local tools, manages files and maintains a real interactive PTY', options, async t => {
   const { page, dir, click, nav, check, screenshot, startDevelopment } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
   await startDevelopment();
@@ -324,6 +377,9 @@ test('account workspace calls local tools, manages files and maintains a real in
   await nav('files');
   await click('在此目录打开终端');
   await expect(page.getByLabel('终端起始目录')).toHaveValue(/\/src$/);
+  await expect(page.getByLabel('终端起始目录')).toBeVisible();
+  await page.locator('.terminal-start summary').click();
+  await expect(page.locator('.terminal-start summary')).toContainText(/\/src$/);
   await expect(page.locator('#toast')).toBeHidden();
   await screenshot('terminal-start');
   await click('打开终端');
@@ -417,6 +473,7 @@ test('switching devices separates file state and a locally withdrawn PTY grant s
   await addReadonly();
   await expect(page.locator('#devices li.online')).toHaveCount(2);
   await nav('terminal');
+  await expect(page.getByLabel('终端起始目录')).toBeHidden();
   await click('打开终端');
   await expect(page.locator('.tty-status')).toHaveText('会话运行中');
   const picker = page.locator('.device-picker');

@@ -126,6 +126,7 @@ function setSignup(enabled) {
   $('password').autocomplete = signup ? 'new-password' : 'current-password';
   $('password').placeholder = signup ? '至少 8 个字符' : '请输入密码';
   $('code-field').hidden = !signup;
+  $('code-field').open = false;
   $('signup-code').disabled = !signup;
   $('signup-code').value = $('password').value = '';
   passwordVisible(false);
@@ -240,8 +241,15 @@ $('credentials').addEventListener('submit', event => {
     const body = { email: $('email').value.trim(), password: $('password').value };
     if (signup && $('signup-code').value) body.signup_code = $('signup-code').value;
     passwordVisible(false);
-    const result = await api(signup ? 'signup' : 'login', body);
-    await signedIn(result);
+    try {
+      await signedIn(await api(signup ? 'signup' : 'login', body));
+    } catch (error) {
+      if (signup && error.code === 'invalid_signup_code') {
+        $('code-field').open = true;
+        $('signup-code').focus();
+      }
+      throw error;
+    }
   });
 });
 $('logout').addEventListener('click', event => perform(event.currentTarget, 'console-error', async () => {

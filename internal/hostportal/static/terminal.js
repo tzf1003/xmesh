@@ -91,7 +91,12 @@ export function mountTerminal(root, client) {
   cwd.spellcheck = false;
   cwd.setAttribute('aria-label', '终端起始目录');
   const start = button('打开终端', 'terminal', launch, 'primary');
-  const help = empty('terminal', '连接 ' + device.name, notice + '终端读写和调整窗口会计入工具用量。', group('terminal-start', cwd, start));
+  const caption = el('summary', '', '自定义起始目录');
+  const directory = el('details', '', caption, cwd);
+  directory.ontoggle = () => {
+    caption.textContent = cwd.value.trim() && !directory.open ? '起始目录 · ' + cwd.value.trim() : '自定义起始目录';
+  };
+  const help = empty('terminal', '连接 ' + device.name, notice + '终端读写和调整窗口会计入工具用量。', group('terminal-start', directory, start));
   const status = el('span', 'tty-status', '未启动');
   const deviceLabel = el('span', 'tty-device', device.name || hello.alias);
   deviceLabel.title = deviceLabel.textContent;
@@ -292,6 +297,7 @@ export function mountTerminal(root, client) {
     chooseDirectory(path) {
       if (session || opening) { toast('已有终端运行，结束会话后可切换起始目录。'); return; }
       cwd.value = path;
+      directory.open = true;
       start.focus();
     },
     warning: () => (session || opening) && '离开将结束终端会话',

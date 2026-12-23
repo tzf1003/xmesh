@@ -1,6 +1,7 @@
 // The portal owns navigation and authentication. Each mount owns its DOM and requests.
 import { ciFailure, recordFailure, requestID, reselectSource, short, takeoverTitle } from './control.js';
 import { agentAtLeast } from './updates.js';
+import { modelShortcuts, presetInput } from './config.js';
 
 const protocols = {
   'openai-completions': 'OpenAI Chat', 'openai-responses': 'OpenAI Responses',
@@ -44,8 +45,16 @@ const errors = new Map(Object.entries({
   interrupted: '回复已中断，请刷新设备会话核对结果。',
 }));
 class Hint extends Error {}
-function check(condition, message) {
-  if (!condition) throw new Hint(message || errors.get('invalid_response'));
+function check(condition, message, field) {
+  if (condition) return;
+  if (field) {
+    for (let d = field.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    const custom = field.closest('.custom-value');
+    if (custom?.hidden) field = custom.parentElement.querySelector('select');
+  }
+  const error = new Hint(message || errors.get('invalid_response'));
+  error.field = field;
+  throw error;
 }
 function failure(err) {
   if (err instanceof Hint) return err.message;
@@ -63,6 +72,7 @@ const stack = (...nodes) => el('div', 'st-stack', ...nodes);
 const panel = (...nodes) => el('section', 'st-panel', ...nodes);
 const grid = (...nodes) => el('div', 'st-grid', ...nodes);
 const bar = (...nodes) => el('div', 'st-bar', ...nodes);
+const disclosure = (label, ...children) => el('details', 'st-import', el('summary', '', label), stack(...children));
 const title = text => el('h3', '', text);
 const note = text => el('p', 'st-note', text);
 const pill = (text, tone = '') => el('span', `st-pill ${tone}`, text);
@@ -284,10 +294,15 @@ function mount({ root, kind, id, api, signal, takeover, rejected }) {
     if (busy || signal.aborted) return;
     busy = page.inert = alert.hidden = true;
     progress.textContent = message;
-    try { await work(); } catch (err) { report(err); }
+    let invalid;
+    try { await work(); } catch (err) {
+      report(err);
+      if (err instanceof Hint) invalid = err.field;
+    }
     finally {
       progress.textContent = '';
       busy = page.inert = false;
+      invalid?.focus();
     }
   }
   const act = (label, work, cls) => button(label, () => run(work), cls);
@@ -357,7 +372,7 @@ function describe(item, pi) {
   else if (source?.expiresAt) badges.push(pill(`到期 · ${time(source.expiresAt)}`));
   return stack(bar(title(item.name), row(...badges)),
     note(`${pi ? protocolName(item.protocol) : vendorName(item.provider)} · ${item.base_url}`),
-    pi ? row(...item.models.map(m => pill(modelName(item, m)))) : note([scopes[item.provider]?.[item.scope] || '绑定时选择目标', item.target || item.repo, credentials[item.provider]?.[item.auth_type]].filter(Boolean).join(' · ')),
+    pi ? row(...item.models.map(m => pill(modelName(item, m)))) : note([scopes[item.provider]?.[item.scope] || (item.repo ? '仓库' : '绑定时选择目标'), item.target || item.repo, credentials[item.provider]?.[item.auth_type]].filter(Boolean).join(' · ')),
     source?.blocked ? note('此来源已禁用或过期，无法新建绑定。') : null,
     note(item.has_secret ? '凭据已保存' : '未设置凭据'));
 }
@@ -382,7 +397,7 @@ async function catalog(v) {
   const cards = el('div', 'st-cards');
   for (const item of items) {
     cards.append(panel(describe(item, pi), row(
-      act('编辑', () => editor(v, item)),
+      act('编辑', () => editor(v, items, item)),
       pi ? act('测试连接', () => testProfile(v, item)) : canProbe(item) ? act('验证连接', () => testSource(v, item)) : null,
       act('关联任务', () => related(v, item)),
       pi ? act('撤销', () => revokeProfile(v, item), 'st-danger') : null,
@@ -401,7 +416,8 @@ async function catalog(v) {
   search.oninput = filter;
   filter();
   const label = pi ? '模型配置' : '运行器来源';
-  page.replaceChildren(bar(title(`${label} · ${items.length}`), act(`新建${label}`, () => editor(v), 'primary')),
+  search.hidden = api.devices().length <= 5;
+  page.replaceChildren(bar(title(`${label} · ${items.length}`), act(`新建${label}`, () => editor(v, items), 'primary')),
     items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。' : '支持 GitHub、GitLab、Gitea 和 Forgejo。')),
     panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices));
 }
@@ -442,7 +458,57 @@ function registration(text, provider) {
   return { base_url: repo ? parsed.origin : url, repo, token, name, labels };
 }
 
-function editor(v, item) {
+function modelPicker(items, provider, url, protocol, models, aliases, preferred, updateSummary) {
+  const defaultField = field('默认模型', preferred);
+  const list = el('div', 'st-choices');
+  const custom = disclosure('自定义模型 ID', field('模型列表', models, '每行一个 ID，最多 32 个。'));
+  const removed = new Map();
+  function updateDefault(current) {
+    const ids = words(models.value);
+    options(preferred, ids.map(m => [m, m]), current);
+    defaultField.hidden = ids.length < 2;
+    updateSummary();
+  }
+  list.onchange = event => {
+    const { checked, value: id } = event.target;
+    const ids = new Set(words(models.value));
+    const key = provider.value + '\n' + id;
+    const lines = aliases.value.split('\n');
+    const matches = line => line.split('=')[0].trim() === id;
+    if (checked) {
+      ids.add(id);
+      if (removed.has(key) && !lines.some(matches)) aliases.value = [...lines, removed.get(key)].filter(Boolean).join('\n');
+    } else {
+      ids.delete(id);
+      if (lines.some(matches)) removed.set(key, lines.find(matches));
+      else removed.delete(key);
+      aliases.value = lines.filter(line => !matches(line)).join('\n');
+    }
+    models.value = [...ids].join('\n');
+    updateDefault(preferred.value);
+  };
+  function refresh(current = preferred.value) {
+    const ids = words(models.value);
+    const saved = items.filter(p => p.provider === provider.value && p.base_url === url.value.trim());
+    const suggestions = modelShortcuts.get(provider.value) || [];
+    const choices = new Set([...saved.flatMap(p => p.models), ...suggestions, ...ids]);
+    list.replaceChildren();
+    for (const id of choices) {
+      if (!validateModel(id, protocol.value)) continue;
+      const { box, label } = toggle(id, ids.includes(id));
+      box.value = id;
+      list.append(label);
+    }
+    if (!list.childElementCount) custom.open = true;
+    updateDefault(current);
+  }
+  models.oninput = () => refresh();
+  preferred.onchange = updateSummary;
+  const node = stack(bar(title('选择模型'), note('可多选，按账号或本机实际可用模型选择。')), list, defaultField, custom);
+  return { node, custom, refresh };
+}
+
+function editor(v, items, item) {
   const { pi, api, act, page, home } = v;
   const noun = pi ? '模型配置' : '运行器来源';
   const choices = pi ? Object.entries(presets).map(([key, [label]]) => [key, label]) : Object.entries(vendors);
@@ -457,8 +523,21 @@ function editor(v, item) {
   const preferred = select('default_model', []);
   const repo = input('repo', item?.repo, 'text', 'owner/repo');
   const settings = pi && piSettings(item, models, protocol);
+  const picker = pi && modelPicker(items, provider, url, protocol, models, settings.aliases, preferred, updateSummary);
+  const storedNames = new Set(items.map(i => i.name));
   const auth = select('auth_type', []);
   const scope = select('scope', []);
+  const repoField = field('授权目标', repo);
+  const endpoint = field('服务地址', url);
+  const address = stack(), customAddress = stack();
+  const endpointHint = note('');
+  const summary = note('');
+  const vendorURLs = { github: 'https://github.com', gitlab: 'https://gitlab.com' };
+  const keyField = field(pi ? 'API Key' : '访问令牌或注册凭据', secret);
+  const rotate = item?.has_secret && disclosure('更换已保存的凭据', keyField);
+  const optionalKey = pi && !rotate && disclosure('API Key（可选）');
+  const keySlot = stack();
+  const providerRow = grid(field('厂商', provider), pi ? null : field('凭据类型', auth));
   const uuid = input('uuid', item?.uuid);
   const disabled = !pi ? toggle('禁用此来源', item?.disabled === true) : null;
   if (disabled) disabled.box.name = 'disabled';
@@ -477,6 +556,7 @@ function editor(v, item) {
   }
   scope.onchange = () => {
     repo.disabled = !scope.value || scope.value === 'instance';
+    repoField.hidden = repo.disabled;
     if (repo.disabled) repo.value = '';
     repo.placeholder = repo.disabled ? '' : scope.value === 'repo' ? 'owner/repo' : provider.value === 'gitlab' ? '数字 ID' : '名称';
   };
@@ -484,33 +564,92 @@ function editor(v, item) {
   command.autocomplete = 'new-password';
   const preview = stack();
   let imported;
-  function defaults() {
+  function clearImport() {
+    imported = null;
+    preview.replaceChildren();
+    command.value = '';
+  }
+  function defaults(draft) {
     const key = provider.value;
     if (pi) {
       const preset = Object.hasOwn(presets, key) ? presets[key] : null;
-      protocol.value = preset?.[2] || 'openai-completions';
-      url.value = preset?.[1] || '';
+      protocol.value = draft?.protocol || preset?.[2] || 'openai-completions';
+      url.value = draft?.base_url ?? preset?.[1] ?? '';
+      models.value = draft?.ids || '';
+      settings.aliases.value = draft?.aliases || '';
+      picker.custom.open = !!draft?.open;
     } else {
-      url.value = { github: 'https://github.com', gitlab: 'https://gitlab.com' }[key] || '';
-      ciOptions();
+      url.value = draft?.base_url ?? vendorURLs[key] ?? '';
+      uuid.value = draft?.uuid || '';
+      ciOptions(draft);
     }
-    secret.value = command.value = '';
-    imported = null;
-    preview.replaceChildren();
+    secret.value = '';
+    clearImport();
   }
   if (!item) defaults();
   else if (!pi) ciOptions(item);
-  provider.onchange = defaults;
-  function modelOptions() {
-    options(preferred, words(models.value).map(m => [m, m]), preferred.value || item?.default_model);
+  function arrangeEndpoint() {
+    const builtin = pi ? Object.hasOwn(presets, provider.value) && presets[provider.value][1] : vendorURLs[provider.value];
+    (builtin ? customAddress : address).append(endpoint);
+    // Enter a custom endpoint before its key. Changing the endpoint clears credentials.
+    if (pi) (builtin ? providerRow : address).append(keySlot);
+    if (optionalKey && provider.value === 'local') {
+      optionalKey.querySelector('.st-stack').append(keyField);
+      keySlot.replaceChildren(optionalKey);
+    } else keySlot.replaceChildren(rotate || keyField);
   }
-  models.oninput = modelOptions;
-  modelOptions();
+  function updateSummary() {
+    const key = provider.value;
+    const vendor = pi ? choices.find(([id]) => id === key)[1] : vendorName(key);
+    const target = pi ? preferred.value : repo.value.trim();
+    let base = target && (!pi || validateModel(target, protocol.value)) ? `${vendor} · ${target}` : vendor;
+    if (bytes(base) > 112) base = vendor;
+    let suggestion = base;
+    for (let n = 2; storedNames.has(suggestion); n++) suggestion = `${base} ${n}`;
+    name.placeholder = suggestion;
+    const extra = pi ? protocolName(protocol.value) : scopes[key][scope.value] || '绑定时选择目标';
+    endpointHint.textContent = [extra, !pi && target, validBaseURL(url.value.trim(), pi) && url.value.trim()].filter(Boolean).join(' · ');
+    summary.textContent = ['名称 · ' + (name.value.trim() || suggestion), disabled?.box.checked && '已禁用', expires?.value && `到期 ${expires.value.replace('T', ' ')}`].filter(Boolean).join(' · ');
+    if (rotate && (key !== item.provider || url.value.trim() !== item.base_url ||
+        (pi ? protocol.value !== item.protocol : auth.value !== item.auth_type || uuid.value !== (item.uuid || '')))) rotate.open = true;
+  }
+  const drafts = new Map();
+  let lastProvider = provider.value;
+  provider.onchange = () => {
+    drafts.set(lastProvider, { base_url: url.value, ...(pi
+      ? { protocol: protocol.value, ids: models.value, aliases: settings.aliases.value, preferred: preferred.value, open: picker.custom.open }
+      : { auth_type: auth.value, scope: scope.value, target: repo.value, uuid: uuid.value }) });
+    lastProvider = provider.value;
+    const draft = drafts.get(lastProvider);
+    defaults(draft);
+    arrangeEndpoint();
+    if (pi) picker.refresh(draft?.preferred);
+    else updateSummary();
+  };
+  url.oninput = protocol.onchange = () => {
+    secret.value = '';
+    if (imported) clearImport();
+    if (pi) picker.refresh();
+    else updateSummary();
+  };
+  for (const field of [name, repo, expires, disabled?.box, uuid]) if (field) field.oninput = updateSummary;
+  scope.addEventListener('change', () => {
+    repo.value = '';
+    updateSummary();
+  });
+  for (const field of [auth, scope, repo]) field.addEventListener('input', () => {
+    if (!imported) return;
+    secret.value = '';
+    clearImport();
+  });
+  auth.addEventListener('change', updateSummary);
+  secret.oninput = () => { if (imported) clearImport(); };
+  arrangeEndpoint();
+  if (pi) picker.refresh(item?.default_model);
+  else updateSummary();
   const parse = act('解析命令', () => {
     const value = command.value;
-    command.value = '';
-    imported = null;
-    preview.replaceChildren();
+    clearImport();
     secret.value = '';
     imported = registration(value, provider.value);
     url.value = imported.base_url;
@@ -522,48 +661,50 @@ function editor(v, item) {
     repo.value = imported.repo.replace(/^enterprises\//, '');
     if (!name.value) name.value = imported.name || imported.repo || new URL(url.value).hostname;
     preview.replaceChildren(note(`已提取凭据 · ${url.value} · ${repo.value || '实例范围'}`),
-      note(`运行器 ${imported.name || '绑定时填写'} · 标签 ${imported.labels || '绑定时填写'}`));
+      note(`运行器 ${imported.name || '自动命名'} · 标签 ${imported.labels || '默认'}`));
     delete imported.token;
+    updateSummary();
   });
   const importBox = el('details', 'st-import', el('summary', '', '从官方注册命令导入'), stack(
     field('注册命令', command, '在本地解析地址、令牌、名称及标签。请核对目标后保存。'), row(parse), preview));
   const save = act('保存', async () => {
-    const data = { name: name.value.trim(), provider: provider.value, base_url: url.value.trim() };
-    check(data.name && bytes(data.name) <= 128 && !/\p{Cc}/u.test(data.name), '请填写有效的名称。');
+    const data = { name: name.value.trim() || name.placeholder, provider: provider.value, base_url: url.value.trim() };
+    check(data.name && bytes(data.name) <= 128 && !/\p{Cc}/u.test(data.name), '请填写有效的名称。', name);
     check(validBaseURL(data.base_url, pi) && bytes(data.base_url) <= (pi ? 1024 : 512),
-      pi ? '请填写 HTTPS 服务地址，本机回环地址也可使用 HTTP。' : '请填写 HTTPS 服务地址。');
+      pi ? '请填写 HTTPS 服务地址，本机回环地址也可使用 HTTP。' : '请填写 HTTPS 服务地址。', url);
     const changed = item && (data.provider !== item.provider || data.base_url !== item.base_url || (pi ? item.protocol !== protocol.value : item.auth_type !== auth.value));
-    check(!changed || !item.has_secret || secret.value, '服务地址、协议或厂商变更后，请重新输入对应凭据。');
+    check(!changed || !item.has_secret || secret.value, '服务地址、协议或厂商变更后，请重新输入对应凭据。', secret);
     if (secret.value) {
-      check(bytes(secret.value) <= (pi ? 4096 : 8192) && /^[!-~]+$/.test(secret.value), '请检查凭据的长度和空白字符。');
+      check(bytes(secret.value) <= (pi ? 4096 : 8192) && /^[!-~]+$/.test(secret.value), '请检查凭据的长度和空白字符。', secret);
       data.secret = secret.value;
     }
     if (pi) {
       const all = words(models.value);
-      check(all.length && all.length <= 32 && all.every(m => validateModel(m, protocol.value)), '请填写 1 至 32 个符合协议的模型 ID。');
+      check(all.length, '请至少选择一个模型，也可自定义模型 ID。');
+      check(all.length <= 32 && all.every(m => validateModel(m, protocol.value)), '请选择 1 至 32 个符合协议的模型 ID。', models);
       data.protocol = protocol.value;
       data.models = all;
       data.default_model = preferred.value;
       settings.read(data);
     } else {
-      check(!command.value, '请先解析注册命令。');
-      check(auth.value && (data.secret || item?.has_secret), '请选择凭据类型并填写凭据。');
+      check(!command.value, '请先解析注册命令。', command);
+      check(auth.value && (data.secret || item?.has_secret), '请选择凭据类型并填写凭据。', secret);
       data.disabled = disabled.box.checked;
+      check(expires.validity.valid, '请检查到期时间。', expires);
       if (expires.value) {
-        check(expires.validity.valid, '请检查到期时间。');
-        data.expires_at = new Date(expires.value).toISOString();
+        data.expires_at = expires.value === localDateTime(item?.expires_at) ? item.expires_at : new Date(expires.value).toISOString();
       } else delete data.expires_at;
-      if (data.provider === 'github') check(new URL(data.base_url).pathname === '/', 'GitHub 服务地址只填写站点根地址，仓库在授权目标中填写。');
+      if (data.provider === 'github') check(new URL(data.base_url).pathname === '/', 'GitHub 服务地址只填写站点根地址，仓库在授权目标中填写。', url);
       data.auth_type = auth.value;
       if (auth.value === 'runner_secret') {
         data.uuid = uuid.value.trim();
         check(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(data.uuid), '请填写有效的运行器 UUID。');
-        check(data.uuid === item?.uuid || data.secret, '更新 UUID 时请重新输入共享密钥。');
+        check(data.uuid === item?.uuid || data.secret, '更新 UUID 时请重新输入共享密钥。', secret);
       }
       if (scope.value) {
         data.scope = scope.value;
         data.target = repo.value.trim();
-        validateTarget(data.scope, data.target);
+        validateTarget(data.scope, data.target, repo);
         if (scope.value === 'repo') data.repo = data.target;
       }
       if (imported) check(data.base_url === imported.base_url, '服务地址已变更，请重新导入匹配的命令。');
@@ -581,17 +722,15 @@ function editor(v, item) {
     api.toast(`已删除${noun}`);
     return home();
   }, 'st-danger');
+  const more = disclosure(pi ? '高级选项 · 名称、接口与模型参数' : '高级选项 · 名称、地址与授权范围',
+    grid(field('名称', name, '留空自动命名。'), customAddress),
+    pi ? field('接口协议', protocol) : grid(field('授权范围', scope), repoField),
+    pi ? settings.node : grid(field('到期时间（本地时间）', expires, '留空表示长期有效。'), row(disabled.label)));
   page.replaceChildren(panel(bar(title(`${item ? '编辑' : '新建'}${noun}`), item && pill(`版本 ${item.revision}`)),
-    grid(field('厂商', provider), field('名称', name)), pi ? null : importBox,
-    grid(field('服务地址', url), pi ? field('接口协议', protocol) : field('凭据类型', auth)),
-    pi ? null : uuidField,
-    pi ? null : grid(field('授权范围', scope), field('授权目标', repo)),
-    pi ? null : stack(disabled.label, field('到期时间（本地时间）', expires, '留空表示不设置到期时间。')),
-    field(pi ? 'API Key' : '访问令牌或注册凭据', secret, item?.has_secret ? '已保存凭据。变更服务地址时请重新填写。' : ''),
-    pi ? grid(field('模型列表', models, '每行一个 ID，最多 32 个。'), field('默认模型', preferred)) : null,
-    pi ? settings.node : null,
-    pi && item ? discovery(v, item, models, modelOptions, settings.aliases) : null,
-    bar(row(act('取消', home), save), remove)));
+    providerRow, address, endpointHint,
+    pi ? picker.node : stack(uuidField, keySlot, importBox),
+    pi && item ? discovery(v, item, models, picker.refresh, settings.aliases) : null,
+    more, bar(summary, row(remove, act('取消', home), save))));
 }
 
 function testProfile(v, item) {
@@ -766,12 +905,12 @@ function takeoverPlan(r) {
     note(`绑定 ${r.id}`));
 }
 const ciWord = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
-function validateTarget(scope, target) {
-  if (scope === 'instance') return check(!target, '实例范围请留空目标。');
+function validateTarget(scope, target, field) {
+  if (scope === 'instance') return check(!target, '实例范围请留空目标。', field);
   if (scope === 'repo') return check(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/.test(target) &&
-    !/\/(?:\.|\.\.)$|\.git$/i.test(target), '请按 owner/repo 填写仓库。');
-  if (['project', 'group'].includes(scope)) return check(/^[1-9][0-9]{0,17}$/.test(target), '请填写项目或群组的数字 ID。');
-  check(ciWord.test(target), '请检查目标名称。');
+    !/\/(?:\.|\.\.)$|\.git$/i.test(target), '请按 owner/repo 填写仓库。', field);
+  if (['project', 'group'].includes(scope)) return check(/^[1-9][0-9]{0,17}$/.test(target), '请填写项目或群组的数字 ID。', field);
+  check(ciWord.test(target), '请检查目标名称。', field);
 }
 async function deploy(v, item, external, imported) {
   const { pi, local, page, act, home, api } = v;
@@ -791,7 +930,8 @@ async function deploy(v, item, external, imported) {
   const source = select('source', items.map(s => [s.id, sourceLabel(s)]), preferredCI?.id);
   const selected = () => items.find(s => s.id === source.value);
   const detail = stack(), modelList = row(), preferred = select('default_model', []);
-  const binding = !pi && bindingSettings(external);
+  const defaultField = field('默认模型', preferred);
+  const binding = !pi && !external && bindingSettings();
   const usage = note('');
   const precheck = external && supportsTakeoverCheck(takeoverDevice(v) || local);
   const legacyHint = '设备将在执行接管时核对仓库权限和原注册。预检需 Agent v0.1.0-saas.27 或更高版本。';
@@ -816,10 +956,10 @@ async function deploy(v, item, external, imported) {
         : `接管将使用「${sourceLabel(s)}」。${legacyHint}`);
       return;
     }
-    detail.replaceChildren(describe(s, pi));
+    detail.replaceChildren(pi ? stack(bar(title(s.name), pill(`版本 ${s.revision}`)), note(`${protocolName(s.protocol)} · ${s.base_url}`)) : describe(s, false));
     if (pi) {
       choices = s.models.map(m => ({ ...toggle(modelName(s, m), true), m }));
-      modelList.replaceChildren(...choices.map(c => c.label));
+      modelList.replaceChildren(...choices.map(c => choices.length === 1 ? pill(modelName(s, c.m)) : c.label));
       updateDefault(s.default_model);
     } else {
       binding.populate(s);
@@ -827,33 +967,45 @@ async function deploy(v, item, external, imported) {
     }
   }
   const picked = () => choices.filter(c => c.box.checked).map(c => c.m);
-  function updateDefault(value) { options(preferred, picked().map(m => [m, m]), value); }
+  function updateDefault(value) {
+    const ids = picked();
+    options(preferred, ids.map(m => [m, m]), value);
+    defaultField.hidden = ids.length < 2;
+  }
   source.onchange = populate;
   modelList.onchange = () => updateDefault(preferred.value);
-  if (external) binding.populate(external);
-  else populate();
-  const name = input('name', external ? external.name || short(external.id) : imported?.name || '');
-  const labels = input('labels', external?.labels?.join(', ') || imported?.labels || '', 'text', external ? '保留原标签' : 'macos, arm64');
-  const mode = select('mode', { isolated: '隔离环境', host: '本机环境' }, external ? 'host' : 'isolated');
-  const host = note('本机作业可以使用运行器账户的文件和工具链。请只绑定受信任的目标。');
-  mode.onchange = () => { host.hidden = mode.value !== 'host'; };
-  mode.onchange();
-  if (external) mode.disabled = name.disabled = labels.disabled = true;
+  if (!external) populate();
+  const externalName = external && (external.name || short(external.id));
   const form = panel(bar(title(pi ? '下发模型' : external ? '接管外部运行器' : '添加运行器'), back),
-    field(noun, source), detail,
-    pi ? stack(title('下发模型'), modelList, field('默认模型', preferred)) : stack(
-      grid(field('运行器名称', name), field('执行环境', mode)), field('标签', labels), binding.node, host,
-      external ? takeoverPlan(external) : note('绑定后将按来源授权接收作业，请核对公开或私有目标的访问范围。')),
-    picker.node);
-  function installInput() {
-    check(selected().has_secret, '请先在来源中设置凭据。');
-    const values = words(labels.value);
-    check(ciWord.test(name.value.trim()), '运行器名称可用字母、数字、下划线、点和短横线，最多 64 个字符。');
-    check(values.length <= 32 && values.every(l => ciWord.test(l)), '最多 32 个标签，每项最多 64 个字母、数字、下划线、点或短横线。');
-    return { name: name.value.trim(), mode: mode.value, labels: values, ...binding.read() };
+    external || items.length > 1 ? field(noun, source) : null, detail);
+  if (pi) form.append(stack(modelList, defaultField));
+  if (external) {
+    form.append(stack(title(externalName), note(`仓库 · ${external.target || external.repo} · 本机环境`),
+      external.account && note(`执行账户 · ${external.account}`), note(`标签 · ${external.labels?.join('、') || '保留原标签'}`),
+      takeoverPlan(external)));
   }
+  form.append(picker.node);
   const validation = note('');
-  if (!pi && !external) {
+  const actions = row();
+  let installInput;
+  if (binding) {
+    const name = input('name', imported?.name || '');
+    name.placeholder = 'xmesh-' + requestID().slice(0, 8);
+    const labels = input('labels', imported?.labels || '', 'text', '如 macos, arm64');
+    const mode = select('mode', { isolated: '隔离环境', host: '本机环境' }, 'isolated');
+    const host = note('本机作业可以使用运行器账户的文件和工具链。请只绑定受信任的目标。');
+    mode.onchange = () => { host.hidden = mode.value !== 'host'; };
+    mode.onchange();
+    const advanced = disclosure('高级选项 · 名称、标签与运行策略',
+      grid(field('运行器名称', name, '留空自动命名。'), field('标签', labels)), binding.advanced);
+    installInput = () => {
+      check(selected().has_secret, '请先在来源中设置凭据。');
+      const values = words(labels.value);
+      const runnerName = name.value.trim() || name.placeholder;
+      check(ciWord.test(runnerName), '运行器名称可用字母、数字、下划线、点和短横线，最多 64 个字符。', name);
+      check(values.length <= 32 && values.every(l => ciWord.test(l)), '最多 32 个标签，每项最多 64 个字母、数字、下划线、点或短横线。', labels);
+      return { name: runnerName, mode: mode.value, labels: values, ...binding.read() };
+    };
     const results = stack();
     const device = () => {
       const devices = picker.selected();
@@ -879,9 +1031,9 @@ async function deploy(v, item, external, imported) {
         if (!choices.childElementCount) choices.append(note('暂无匹配目标，可以手动填写。'));
       };
       search.oninput();
-      results.replaceChildren(field('搜索授权目标', search), choices);
+      results.replaceChildren(choices);
+      if (targets.length > 5) results.prepend(field('搜索授权目标', search));
     });
-    read.hidden = !canProbe(selected());
     const verify = act('验证配置', async () => {
       validation.textContent = '';
       const data = await probe(v, 'validate', selected(), device(), installInput());
@@ -892,8 +1044,15 @@ async function deploy(v, item, external, imported) {
       if (e.target.name !== 'filter') validation.textContent = '';
       if (e.target === source || picker.node.contains(e.target)) results.replaceChildren();
     });
-    source.addEventListener('change', () => { read.hidden = !canProbe(selected()); });
-    form.append(note('选择一台在线设备，可使用来源凭据探测授权目标或验证执行环境。'), row(read, verify), results, validation);
+    const hint = note('');
+    function targetHint() {
+      read.hidden = !binding.canRead();
+      hint.textContent = read.hidden ? '绑定后将按来源授权接收作业，请核对目标范围。' : '选择一台在线设备后，可读取有权限的仓库或项目。';
+    }
+    targetHint();
+    source.addEventListener('change', targetHint);
+    form.append(stack(bar(field('执行环境', mode), read), host, hint, results, binding.node), advanced, validation);
+    actions.append(verify);
   }
   const preview = act('预览变更', async () => {
     const s = selected();
@@ -924,7 +1083,7 @@ async function deploy(v, item, external, imported) {
       }
       const settings = external || input;
       const values = settings.labels || [];
-      summary = stack(title(`${name.value} · ${mode.selectedOptions[0].text}`),
+      summary = stack(title(`${externalName || input.name} · ${input.mode === 'host' ? '本机环境' : '隔离环境'}`),
         note(`${scopes[s.provider][settings.scope || 'repo']} · ${settings.target || settings.repo || s.base_url}`),
         external ? note(plan.checked ? `已使用「${sourceLabel(s)}」通过只读预检，接管时将再次核对。` : legacyHint) : null,
         external?.account ? note(`执行账户 · ${external.account}`) : null,
@@ -941,7 +1100,7 @@ async function deploy(v, item, external, imported) {
       try {
         const result = plan ? await submitTakeover(v, plan) :
           await v.control('deploy', { ...version(s), request_id, devices: devices.map(d => d.device_id), input });
-        api.toast(external ? `已提交「${name.value}」的接管任务。` : '已提交，请查看各设备的任务状态。');
+        api.toast(external ? `已提交「${externalName}」的接管任务。` : '已提交，请查看各设备的任务状态。');
         api.open('tasks', external ? result.items?.[0]?.id : '');
       } catch (error) {
         if (external && reselectSource(error.code)) {
@@ -969,7 +1128,8 @@ async function deploy(v, item, external, imported) {
     else clearSource();
     form.append(usage);
   }
-  form.append(row(preview));
+  actions.append(preview);
+  form.append(actions);
   page.replaceChildren(form);
 }
 
@@ -1221,44 +1381,54 @@ const scopes = {
   gitea: { repo: '仓库', org: '组织', instance: '实例' },
   forgejo: { repo: '仓库', user: '用户', org: '组织', instance: '实例' },
 };
-function bindingSettings(external) {
+function bindingSettings() {
   const scope = select('scope', []);
   const target = input('target');
-  const count = input('concurrency', external?.concurrency || 1, 'number');
-  count.min = '1'; count.max = '8';
+  const targetField = field('目标', target);
+  const count = select('concurrency', Array.from({ length: 8 }, (_, i) => [String(i + 1), String(i + 1)]));
+  const countField = field('并发数量', count);
   const auto = toggle('开机启动', true);
-  const awake = toggle('忙碌时防休眠', external?.keep_awake ?? true);
-  const node = stack(grid(field('绑定类型', scope), field('目标', target)),
-    external ? (external.account && note(`执行账户 · ${external.account}`)) : grid(field('并发数量', count), row(auto.label, awake.label)));
+  const awake = toggle('忙碌时防休眠', true);
+  const advanced = grid(countField, row(auto.label, awake.label));
+  const manual = disclosure('手动指定目标', grid(field('绑定类型', scope), targetField));
+  const chosen = note('');
+  let source;
   function change() {
-    target.disabled = scope.disabled || scope.value === 'instance';
-    if (scope.value === 'instance') target.value = '';
-    target.placeholder = { repo: 'owner/repo', org: '组织名', project: '项目 ID', group: '群组 ID', user: '用户名', enterprise: '企业名' }[scope.value] || '当前实例';
+    targetField.hidden = scope.value === 'instance';
+    if (targetField.hidden) target.value = '';
+    target.placeholder = { repo: 'owner/repo', org: '组织名', project: '项目 ID', group: '群组 ID', user: '用户名', enterprise: '企业名' }[scope.value] || '';
+    const value = target.value.trim();
+    chosen.hidden = manual.hidden || (!value && !targetField.hidden);
+    chosen.textContent = `${scopes[source.provider][scope.value]} · ${value || source.base_url}`;
   }
-  scope.onchange = change;
-  if (external) scope.disabled = count.disabled = auto.box.disabled = awake.box.disabled = true;
+  scope.onchange = () => { target.value = ''; change(); };
+  target.oninput = change;
+  const canRead = () => !manual.hidden && canProbe(source);
   function populate(s) {
-    scope.disabled = !!(external || s.scope || s.repo);
-    count.disabled = !!external || singleRunner(s);
-    if (!external && count.disabled) count.value = '1';
-    target.value = external?.target || external?.repo || s.target || s.repo || '';
-    const type = external?.scope || s.scope || (s.repo ? 'repo' : '');
-    options(scope, Object.entries(scopes[s.provider]), type);
+    source = s;
+    manual.hidden = !!(s.scope || s.repo);
+    manual.open = !manual.hidden && !canRead();
+    countField.hidden = count.disabled = singleRunner(s);
+    if (count.disabled) count.value = '1';
+    target.value = s.target || s.repo || '';
+    options(scope, Object.entries(scopes[s.provider]), s.scope || (s.repo ? 'repo' : ''));
     change();
   }
   function read() {
     const value = target.value.trim();
-    validateTarget(scope.value, value);
-    check(count.validity.valid && +count.value > 0, '并发数量应为 1 至 8 的整数。');
+    check(manual.hidden || value || scope.value === 'instance', '请选择授权目标或手动指定目标。', target);
+    validateTarget(scope.value, value, target);
+    check(Number.isInteger(+count.value) && +count.value >= 1 && +count.value <= 8, '并发数量应为 1 至 8 的整数。', count);
     return { scope: scope.value, target: value, concurrency: +count.value, autostart: auto.box.checked, keep_awake: awake.box.checked };
   }
   function choose(t) {
     validateTarget(t.scope, t.target);
     scope.value = t.scope;
     target.value = t.target;
+    manual.open = false;
     change();
   }
-  return { node, populate, read, choose };
+  return { node: stack(chosen, manual), advanced, populate, read, choose, canRead };
 }
 const states = new Map(Object.entries({
   starting: '启动中', busy: '忙碌', running: '运行中', active: '运行中', online: '在线', idle: '空闲', offline: '离线', paused: '已暂停',
@@ -1469,33 +1639,41 @@ function piSettings(item, models, protocol) {
   const aliases = input('model_names', Object.entries(item?.model_names || {}).map(([id, label]) => `${id}=${label}`).join('\n'),
     'textarea', '模型 ID=显示名称');
   const limits = {
-    temperature: ['温度', 2], max_tokens: ['最大输出 Token', 32768], context_window: ['上下文长度', 2097152],
-    timeout_seconds: ['超时秒数', 75], concurrency: ['并发限制', 8],
+    temperature: ['温度', 2, [0, 0.2, 0.5, 0.7, 1]],
+    max_tokens: ['最大输出 Token', 32768, [1024, 2048, 4096, 8192, 16384, 32768]],
+    context_window: ['上下文长度', 2097152, [8192, 32768, 65536, 131072, 262144, 1048576]],
+    timeout_seconds: ['超时秒数', 75, [15, 30, 45, 60, 75]],
   };
-  const controls = Object.entries(limits).map(([key, [label, max]]) => {
+  const controls = Object.entries(limits).map(([key, [label, max, values]]) => {
     const node = input(key, item?.[key] ?? '', 'number', `最高 ${max}`);
     node.min = '0'; node.max = String(max);
     if (key === 'temperature') node.step = 'any';
-    return { key, label, node };
+    const wrapper = presetInput(node, label, values, '服务默认');
+    wrapper.className = 'st-field st-preset';
+    return { key, label, node, wrapper };
   });
+  const counts = Array.from({ length: 8 }, (_, i) => [String(i + 1), String(i + 1)]);
+  const parallel = select('concurrency', [[item?.concurrency === 0 ? '0' : '', '服务默认'], ...counts], String(item?.concurrency));
   const reasoning = select('reasoning', { '': '服务默认', off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '最高' }, item?.reasoning);
   const stream = select('stream', { '': '服务默认', true: '开启', false: '关闭' }, String(item?.stream));
   const node = el('details', 'st-import', el('summary', '', '显示名称、推理参数与请求策略'), stack(
     field('显示名称', aliases, '每行填写一组模型 ID 和显示名称，用等号分隔。'),
-    grid(...controls.map(c => field(c.label, c.node)), field('推理强度', reasoning), field('流式输出', stream))));
+    grid(...controls.map(c => c.wrapper), field('并发限制', parallel), field('推理强度', reasoning), field('流式输出', stream))));
   function read(data) {
     const names = [];
     for (const line of aliases.value.split('\n').filter(s => s.trim())) {
       const i = line.indexOf('='), id = line.slice(0, i).trim(), label = line.slice(i + 1).trim();
-      check(i > 0 && words(models.value).includes(id) && label && bytes(label) <= 240, '请核对模型 ID 和对应的显示名称。');
+      check(i > 0 && words(models.value).includes(id) && label && bytes(label) <= 240, '请核对模型 ID 和对应的显示名称。', aliases);
       names.push([id, label]);
     }
     if (names.length) data.model_names = Object.fromEntries(names);
     for (const { key, label, node } of controls) {
-      check(node.validity.valid && !(key === 'temperature' && +node.value > 1 && protocol.value === 'anthropic-messages'), `请核对${label}的取值范围。`);
+      check(node.validity.valid && !(key === 'temperature' && +node.value > 1 && protocol.value === 'anthropic-messages'), `请核对${label}的取值范围。`, node);
       if (node.value) data[key] = +node.value;
     }
-    check(!data.context_window || data.context_window > (data.max_tokens || 2048) + 128, '上下文长度需比最大输出多 128 个 Token 以上。');
+    check(!data.context_window || data.context_window > (data.max_tokens || 2048) + 128, '上下文长度需比最大输出多 128 个 Token 以上。',
+      controls.find(c => c.key === 'context_window').node);
+    if (parallel.value) data.concurrency = +parallel.value;
     if (reasoning.value) data.reasoning = reasoning.value;
     if (stream.value) data.stream = stream.value === 'true';
   }

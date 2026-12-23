@@ -103,7 +103,9 @@ button[aria-busy]::before {
 .switch { margin: 6px 0 32px; }
 .switch .link { margin-left: 5px; }
 #credentials label { display: block; color: var(--text); font-size: 14px; font-weight: 550; margin: 20px 0 8px; }
-#credentials label span { margin-left: 4px; color: var(--muted); font-weight: normal; font-size: 12px; }
+#code-field { margin-top: 16px; }
+#code-field summary { cursor: pointer; color: var(--teal); font-size: 14px; font-weight: 550; }
+#credentials #code-field label { margin-top: 10px; }
 input {
   width: 100%; height: 48px; padding: 0 14px; border: 1px solid #cfd9e2; border-radius: 9px;
   background: #fff; transition: border-color .16s, box-shadow .16s;
@@ -331,6 +333,10 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 #client-target, #saas-route { font-size: 14px; font-weight: 400; }
 #connect #route-option { font-size: 13px; margin: 12px 0; gap: 14px; }
 #saas-route { flex: 1; height: 38px; }
+#launch-advanced { margin-block: 12px; }
+#launch-advanced summary { color: var(--teal); font-size: 14px; font-weight: 550; cursor: pointer; }
+#launch-advanced[open] summary { margin-bottom: 14px; }
+#launch-summary { color: var(--muted); font-size: 13px; font-weight: 400; padding-left: 12px; }
 #saas-mode { margin-top: 12px; padding: 4px; display: flex; gap: 4px; background: #eef3f6; border-radius: 10px; }
 #saas-mode label { margin: 0; padding: 8px 2px; flex: 1; justify-content: center; gap: 6px; font-size: 13px; color: var(--muted); border-radius: 7px; cursor: pointer; }
 @media (max-width: 570px) {

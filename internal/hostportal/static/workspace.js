@@ -1,6 +1,7 @@
 import { el, group, icon, button, glyphButton, empty, checked, failure } from './kit.js';
 import { mountTools } from './tools.js';
-import { mountFiles } from './files.js';
+import { devicePath, mountFiles } from './files.js';
+import { validDirectory } from './config.js';
 import { mountTerminal } from './terminal.js';
 
 export const workModes = new Map([
@@ -69,6 +70,73 @@ function connect({ id, signal, ready, disconnected }) {
       abort?.addEventListener('abort', cancel, { once: true });
     });
   }
+}
+
+// The picker only lists children on request. A directory choice is still a draft.
+export function browseFolders(id, status, lifetime, choose, signOut) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const base = status.device_files ? '.' : status.config.directory;
+  const path = el('code');
+  const info = el('p', 'work-note', '正在连接设备…');
+  info.setAttribute('role', 'status');
+  const folders = group('directory-list');
+  const cancel = button('取消', null, () => dialog.close());
+  const confirm = button('选择此目录', null, () => {
+    choose(selected);
+    dialog.close();
+  }, 'primary');
+  confirm.disabled = true;
+  const dialog = el('dialog', 'work-dialog', group('work-prompt', el('h2', '', '选择工作子目录'),
+    path, info, folders, group('work-actions', cancel, confirm)));
+  dialog.setAttribute('aria-label', '选择工作子目录');
+  const close = () => dialog.close();
+  dialog.onclose = () => {
+    controller.abort();
+    dialog.remove();
+  };
+  lifetime.addEventListener('abort', close, { once: true, signal });
+  window.addEventListener('hashchange', close, { signal });
+  document.body.append(dialog);
+  dialog.showModal();
+  let selected;
+  function error(err) {
+    if (signal.aborted || !dialog.open) return;
+    if (err.code === 'login_required') { close(); signOut(err.message); return; }
+    info.textContent = err.message;
+    info.className = 'error';
+    folders.replaceChildren();
+    confirm.disabled = true;
+  }
+  function ready(hello, call) {
+    if (!hello.tools.some(t => t.name === 'fs_list')) return error(failure('tool_unavailable'));
+    async function list(relative) {
+      confirm.disabled = true;
+      folders.replaceChildren();
+      info.textContent = '正在读取目录…';
+      path.textContent = relative === '.' ? '工作区根目录' : relative;
+      try {
+        const root = devicePath(status.workspace);
+        const target = relative === '.' ? root.full : root.child(relative.replaceAll('/', root.sep));
+        const result = checked(await call('fs_list', { path: target, depth: 1, show_hidden: false }));
+        if (signal.aborted || !dialog.open) return;
+        if (!Array.isArray(result.entries) || devicePath(result.resolved_path || '').full !== target) {
+          throw new Error('请刷新设备配置后重新选择目录。');
+        }
+        selected = relative;
+        const paths = result.entries.filter(e => e?.type === 'dir' && typeof e.name === 'string' && !e.name.includes('/'))
+          .map(e => relative === '.' ? e.name : relative + '/' + e.name)
+          .filter(p => p !== '.' && validDirectory(p)).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        if (relative !== base) folders.append(button('上一级目录', 'back', () => list(relative.split('/').slice(0, -1).join('/') || '.')));
+        for (const child of paths) folders.append(button(child.split('/').at(-1), 'folder', () => list(child)));
+        folders.scrollTop = 0;
+        info.textContent = paths.length ? '点击文件夹继续浏览。' : '当前目录下没有可选的子目录。';
+        confirm.disabled = false;
+      } catch (err) { error(err); }
+    }
+    list(base);
+  }
+  connect({ id, signal, ready, disconnected: error });
 }
 
 export function setupWorkspace({ open, api, toast, signOut }) {

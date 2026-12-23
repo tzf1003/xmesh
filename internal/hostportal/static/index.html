@@ -45,10 +45,11 @@
           <input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
           <button type="button" class="quiet" id="toggle-password" aria-label="显示密码"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#eye"/></svg></button>
         </div>
-        <div id="code-field" hidden>
-          <label for="signup-code">注册码 <span>按需填写</span></label>
+        <details id="code-field" hidden>
+          <summary>填写注册码</summary>
+          <label for="signup-code">管理员提供的注册码</label>
           <input id="signup-code" type="password" autocomplete="off" placeholder="填写管理员提供的注册码" disabled>
-        </div>
+        </details>
         <p id="auth-error" class="error" role="alert" hidden></p>
         <button type="submit" class="primary" id="signin"><span>登录</span><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
         <p class="origin"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#shield"/></svg><span id="auth-host"></span></p>
@@ -229,40 +230,38 @@
               <div><span>启动时间</span><time id="agent-started"></time></div>
               <button id="agent-restart"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#restart"/></svg>重载内核</button>
             </div>
-            <div id="device-settings" hidden>
-              <div class="settings-summary">
-                <div><small>系统与架构</small><strong id="device-platform"></strong></div>
-                <div><small>工作区根目录</small><code id="device-root"></code></div>
-                <div><small>平台证书指纹</small><code id="device-fingerprint"></code></div>
-                <div><small>启动与恢复</small><strong id="startup-status"></strong></div>
-                <div><small>交互式终端</small><strong id="device-terminal"></strong></div>
-                <div><small>文件管理范围</small><strong id="device-files"></strong></div>
-              </div>
-              <div class="actions management-actions">
-                <span id="service-note"></span>
-                <button id="service-startup" hidden></button>
-                <button id="device-rollback">回滚配置</button>
-                <button id="service-relaunch">重启进程</button>
-              </div>
-              <p id="staged-changes" class="differences" hidden></p>
-            </div>
             <form id="config-form" method="post" autocomplete="off" novalidate>
               <div class="section-title"><h3>工作区设置</h3><span id="agent-revision"></span></div>
               <div class="config-editor">
                 <div class="config-fields">
-                  <label>工作子目录
-                    <span class="input-group"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg><input id="agent-directory" name="directory" dir="ltr" spellcheck="false" autocapitalize="none" aria-describedby="directory-hint" required></span>
-                  </label>
-                  <label>审计保留天数
-                    <span class="input-group"><input type="number" inputmode="numeric" id="agent-retention" name="retention_days" min="1" max="365" step="1" required><span>天</span></span>
-                  </label>
-                  <p id="directory-hint">填写工作区内已有的相对路径，如 <code>src/api</code>，或用 <code>.</code> 表示根目录。</p>
+                  <div>
+                    <div class="directory-label">
+                      <label for="directory-choice">工作子目录</label>
+                      <button type="button" class="link" id="browse-folders" aria-haspopup="dialog" hidden>浏览</button>
+                    </div>
+                    <select name="directory_choice" id="directory-choice"></select>
+                    <div class="custom-value" hidden>
+                      <span class="input-group"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg><input id="agent-directory" name="directory" dir="ltr" spellcheck="false" autocapitalize="none" aria-label="自定义工作子目录" aria-describedby="directory-hint" required></span>
+                      <p id="directory-hint">填写已有子目录的相对路径，如 <code>src/api</code>。</p>
+                    </div>
+                  </div>
+                  <div>
+                    <label>审计保留天数<select name="retention_days_choice"></select></label>
+                    <div class="custom-value" hidden>
+                      <span class="input-group"><input type="number" inputmode="numeric" id="agent-retention" name="retention_days" min="1" max="365" step="1" aria-label="自定义审计保留天数" required><span>天</span></span>
+                    </div>
+                  </div>
                 </div>
                 <fieldset class="access-options">
                   <legend>访问权限</legend>
                   <label><input type="radio" name="access" value="readonly"><span>只读<small>查看文件和设备信息</small></span></label>
                   <label><input type="radio" name="access" value="developer"><span>开发<small>编辑文件，可按设备授权使用终端</small></span></label>
                 </fieldset>
+                <p id="device-scope" hidden>
+                  <span>工作区根目录 <code id="device-root"></code></span>
+                  <span>文件管理 · <span id="device-files"></span></span>
+                  <span>交互式终端 · <span id="device-terminal"></span></span>
+                </p>
                 <div id="access-help" class="note" hidden>
                   <span>此设备使用旧版权限设置。更新 Agent 后即可在这里切换到「开发」。</span>
                   <button type="button" class="link" id="access-update">前往更新</button>
@@ -276,16 +275,38 @@
                 <button type="submit" id="config-apply" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#check"/></svg>应用配置</button>
               </div>
             </form>
+            <details id="device-settings" hidden>
+              <summary>设备维护 · 启动、回滚与重启</summary>
+              <div class="settings-summary">
+                <div><small>系统与架构</small><strong id="device-platform"></strong></div>
+                <div><small>平台证书指纹</small><code id="device-fingerprint"></code></div>
+                <div><small>启动与恢复</small><strong id="startup-status"></strong></div>
+              </div>
+              <div class="actions management-actions">
+                <span id="service-note"></span>
+                <button id="service-startup" hidden></button>
+                <button id="device-rollback">回滚配置</button>
+                <button id="service-relaunch">重启进程</button>
+              </div>
+              <p id="staged-changes" class="differences" hidden></p>
+            </details>
           </section>
           <section id="agent-profile" role="tabpanel" aria-labelledby="tab-profile" hidden>
             <div class="section-title"><h3>基本资料 · 保存即生效</h3><span id="profile-revision"></span></div>
             <p id="profile-id"></p>
             <form id="profile-form" autocomplete="off" method="post">
               <label>显示名称<input name="name" dir="auto"></label>
-              <label>别名<input name="alias" dir="auto"></label>
-              <label>分组<input name="group" dir="auto"></label>
-              <label>标签（用逗号分隔）<input name="tags" dir="auto"></label>
-              <label>备注<textarea name="notes" rows="4" dir="auto"></textarea></label>
+              <div>
+                <label>分组<select name="group_choice"></select></label>
+                <label class="custom-value" hidden>新分组<input name="group" dir="auto"></label>
+              </div>
+              <details class="profile-more">
+                <summary>更多资料 · 标签、别名和备注</summary>
+                <div id="profile-tags" role="group" aria-label="已有标签"></div>
+                <label>标签（用逗号分隔）<input name="tags" dir="auto"></label>
+                <label>别名<input name="alias" dir="auto"></label>
+                <label>备注<textarea name="notes" rows="3" dir="auto"></textarea></label>
+              </details>
               <div class="actions"><button type="submit" class="primary">保存资料</button></div>
             </form>
           </section>
@@ -377,14 +398,17 @@
               <button id="pi-reset"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>新对话</button>
             </div>
             <form id="pi-form" method="post" autocomplete="off" novalidate hidden>
-              <label>提供商 (Provider)<input id="pi-provider" dir="ltr" list="pi-providers" autocapitalize="none" spellcheck="false" placeholder="如 openai" required></label>
-              <datalist id="pi-providers">
-                <option value="local"></option><option value="openai"></option><option value="anthropic"></option>
-                <option value="deepseek"></option><option value="google"></option><option value="openrouter"></option><option value="xai"></option>
-                <option value="groq"></option><option value="mistral"></option><option value="qwen"></option>
-                <option value="moonshot"></option><option value="openai-compatible"></option>
-              </datalist>
-              <label>模型 (Model)<input id="pi-model" dir="ltr" autocapitalize="none" spellcheck="false" placeholder="模型标识" required></label>
+              <label>提供商<select id="pi-provider" required>
+                <option value="">选择提供商</option><option value="local">本机服务</option><option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic</option><option value="deepseek">DeepSeek</option><option value="google">Gemini</option>
+                <option value="openrouter">OpenRouter</option><option value="xai">xAI</option><option value="groq">Groq</option>
+                <option value="mistral">Mistral</option><option value="qwen">Qwen</option><option value="moonshot">Moonshot</option>
+                <option value="openai-compatible">OpenAI 兼容服务</option>
+              </select></label>
+              <div>
+                <label>模型<select id="pi-model-choice" name="model_choice"></select></label>
+                <label class="custom-value" hidden>模型 ID<input id="pi-model" name="model" dir="ltr" autocapitalize="none" spellcheck="false" required></label>
+              </div>
               <button class="primary" type="submit">保存模型</button>
               <p>切换提供商或模型会开始新对话。请在设备上配置凭据。</p>
             </form>
@@ -439,16 +463,19 @@
         <label id="switch-option"><input type="radio" name="launch-mode" value="switch" id="switch-node"><span id="switch-label">自动切换</span></label>
         <label><input type="radio" name="launch-mode" value="migrate" id="migrate">手动迁移</label>
       </div>
-      <div id="launch-options" hidden>
-        <label id="launch-background-option"><input type="checkbox" id="launch-background">后台运行并在登录时启动</label>
-      </div>
-      <label id="route-option">连接策略
-        <select id="saas-route">
-          <option value="private-direct">自动连接（推荐）</option>
-          <option value="relay">仅云端中继</option>
-        </select>
-      </label>
-      <label id="forget-option" hidden><input type="checkbox" id="forget">已撤销的设备重新配对（本机确认后清除旧绑定）</label>
+      <details id="launch-advanced">
+        <summary>高级选项<span id="launch-summary"></span></summary>
+        <div id="launch-options" hidden>
+          <label id="launch-background-option"><input type="checkbox" id="launch-background">后台运行并在登录时启动</label>
+        </div>
+        <label id="route-option">连接策略
+          <select id="saas-route">
+            <option value="private-direct">自动连接（推荐）</option>
+            <option value="relay">仅云端中继</option>
+          </select>
+        </label>
+        <label id="forget-option" hidden><input type="checkbox" id="forget">已撤销的设备重新配对（本机确认后清除旧绑定）</label>
+      </details>
       <div class="command-box">
         <code id="launch-command" dir="ltr" tabindex="0"></code>
         <button id="copy-rollback" hidden>复制回退命令</button>

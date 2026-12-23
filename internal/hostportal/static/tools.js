@@ -88,7 +88,7 @@ function formFields(tool, args) {
       must ? el('small', 'is-required', '必填') : null), input, spec.description ? el('small', '', spec.description) : null);
     if (input.tagName === 'TEXTAREA') label.classList.add('wide');
     (must ? fields : advanced).append(label);
-    if (!must && Object.hasOwn(args, key)) extra.open = true;
+    if (!must && value !== undefined && value !== spec.default) extra.open = true;
     getters.set(key, partial => {
       if (input.value === '' && (!must || partial && type !== 'string')) return undefined;
       if (!partial && must && !input.value && !['content', 'data', 'new_string'].includes(key)) {

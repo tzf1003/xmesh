@@ -302,12 +302,19 @@ function editTemplate({ root, api }, back, item, config = { directory: '.', acce
   name.id = 'template-name';
   name.value = item?.name || '';
   label.append(name);
+  const rename = node('details', null, 'template-rename');
+  const caption = node('summary');
+  rename.append(caption, label);
   const fields = $('config-form').querySelector('.config-editor').cloneNode(true);
+  fields.querySelector('#browse-folders').remove();
+  fields.querySelector('#device-scope').remove();
+  fields.querySelector('[for=directory-choice]').htmlFor = 'template-directory-choice';
   fields.querySelector('#access-help').remove();
   fields.querySelector('[value=developer]').removeAttribute('aria-describedby');
   for (const field of fields.querySelectorAll('[id]')) field.id = `template-${field.id}`;
   for (const field of fields.querySelectorAll('[aria-describedby]')) field.setAttribute('aria-describedby', `template-${field.getAttribute('aria-describedby')}`);
   fields.querySelector('.advanced').hidden = false;
+  for (const details of fields.querySelectorAll('details')) details.open = false;
   for (const field of fields.querySelectorAll('input, select, textarea')) field.disabled = false;
   const save = node('button', '保存模板', 'primary');
   const remove = button('删除模板', () => {
@@ -317,9 +324,15 @@ function editTemplate({ root, api }, back, item, config = { directory: '.', acce
   const feedback = node('p', '', 'error');
   feedback.setAttribute('role', 'alert');
   feedback.hidden = true;
-  form.append(label, fields, group('actions config-actions', remove, save));
+  form.append(rename, fields, group('actions config-actions', remove, save));
   const workspace = editor(form);
   workspace.show(config);
+  function templateName() {
+    const { directory, access, retention_days } = workspace.read();
+    const path = directory === '.' ? '根目录' : [...directory].slice(0, 20).join('');
+    name.placeholder = `${access === 'developer' ? '开发' : '只读'} · ${path} · ${retention_days || '—'} 天`;
+    return name.value.trim() || name.placeholder;
+  }
   let deploymentID;
   const targets = group('targets');
   const deploy = button('下发模板', () => {
@@ -385,13 +398,15 @@ function editTemplate({ root, api }, back, item, config = { directory: '.', acce
   if (!devices.length) targets.append(node('p', '请先绑定设备。'));
   let busy = false;
   function sync() {
-    const changed = !item || item.name !== name.value.trim() || workspace.changed(config);
+    const title = templateName();
+    caption.textContent = '模板名称 · ' + title;
+    const changed = !item || item.name !== title || workspace.changed(config);
     const count = targets.querySelectorAll(':checked').length;
     save.disabled = busy || !changed;
     preview.hidden = !item || !changed;
     if (!preview.hidden) {
       const changes = differences(config, workspace.read());
-      if (item.name !== name.value.trim()) changes.unshift(`名称  ${item.name} → ${name.value.trim()}`);
+      if (item.name !== title) changes.unshift(`名称  ${item.name} → ${title}`);
       preview.textContent = changes.join('\n');
     }
     if (restore) restore.disabled = busy || changed;
@@ -428,12 +443,14 @@ function editTemplate({ root, api }, back, item, config = { directory: '.', acce
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (save.disabled) return;
-    const problem = new TextEncoder().encode(name.value.trim()).length > 128 ? [name, '模板名称最长 128 字节。'] : name.value.trim() ? workspace.validate() : [name, '请填写模板名称。'];
+    const title = templateName();
+    const problem = new TextEncoder().encode(title).length > 128 ? [name, '模板名称最长 128 字节。'] : workspace.validate();
     if (problem) {
+      if (problem[0] === name) rename.open = true;
       fail(problem[1]);
       return problem[0].focus();
     }
-    submit('save', { data: { name: name.value.trim(), config: workspace.read() } });
+    submit('save', { data: { name: title, config: workspace.read() } });
   });
   targets.addEventListener('change', () => { deploymentID = null; sync(); });
   form.addEventListener('input', sync);

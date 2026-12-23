@@ -292,6 +292,8 @@ body:has(.work-pane:not([hidden]) .terminal-card.expanded) { overflow: hidden; }
 .tty-panel .work-empty p { color: #b5c5d7; font-size: 14px; max-width: 415px; }
 .tty-panel .work-avatar { color: #6fe0c5; background: #153a41; }
 .terminal-start { max-width: 100%; }
+.terminal-start details { min-width: 0; color: #bed4e6; font-size: 14px; text-align: left; }
+.terminal-start summary { cursor: pointer; padding-block: 8px; overflow-wrap: anywhere; }
 .terminal-start input { background: #17283b; color: #eef5fd; border-color: #3e536a; width: 232px; }
 .terminal-start input::placeholder { color: #a0b3c9; }
 .terminal-start button { flex: none; background: #55e0cb; color: #0e2c32; border-color: transparent; }
@@ -399,7 +401,7 @@ body:has(.work-pane:not([hidden]) .terminal-card.expanded) { overflow: hidden; }
   .file-table :is(td, th):last-child { width: 126px; padding-right: 9px; }
   .file-content { max-height: 50dvh; }
   .terminal-start { flex-wrap: wrap; width: 100%; }
-  .terminal-start :is(input,button) { width: 100%; }
+  .terminal-start :is(details,input,button) { width: 100%; }
   .terminal-card .work-empty > .work-actions { width: 100%; }
   .tty-caption { width: 100%; }
   .tty-actions { flex-wrap: wrap; width: 100%; gap: 1px; }
