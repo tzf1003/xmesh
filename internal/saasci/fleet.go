@@ -303,6 +303,16 @@ func ciCode(err error) string {
 		return "ci_service_unavailable"
 	case errors.Is(err, errHandoffTimeout):
 		return "ci_handoff_timeout"
+	case errors.Is(err, errSourceUnauthorized):
+		return "ci_source_unauthorized"
+	case errors.Is(err, errSourceForbidden):
+		return "ci_source_forbidden"
+	case errors.Is(err, errRegistrationMissing):
+		return "ci_registration_missing"
+	case errors.Is(err, errRunnerMismatch):
+		return "ci_runner_mismatch"
+	case errors.Is(err, errProviderLimited):
+		return "ci_provider_limited"
 	case errors.Is(err, ErrNotAllowed):
 		return "ci_not_allowed"
 	case errors.Is(err, ErrUnavailable):
@@ -356,6 +366,11 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 	switch cmd.Action {
 	case "ci.test", "ci.targets":
 		return f.targets(ctx, in.Source)
+	case "ci.takeover_check":
+		if code := f.checkTakeover(ctx, in); code != "" {
+			return nil, code
+		}
+		return map[string]bool{"ok": true}, ""
 	case "ci.validate":
 		if err := preflight(in); err != nil {
 			return nil, ciCode(err)
@@ -380,22 +395,63 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command) (any, string
 	}
 	return out, ""
 }
+
+// Register the spelling used by GitHub locally so the record can also
+// be reopened by Agents which check persisted scopes case-sensitively.
+func takeoverRequest(in request, ext external) request {
+	in.Name, in.Scope, in.Target = ext.Name, "repo", ext.Repo
+	if in.Source.Repo != "" {
+		in.Source.Repo = ext.Repo
+	}
+	if in.Source.Target != "" {
+		in.Source.Target = ext.Repo
+	}
+	in.Concurrency = 1
+	in.PreserveRegistration = nil
+	return in
+}
+
+func samePublicSource(a, b saaswire.CISource) bool {
+	if a.Provider == "github" && b.Provider == "github" && a.Scope != "org" && a.Scope != "enterprise" {
+		a.Repo, a.Target = strings.ToLower(a.Repo), strings.ToLower(a.Target)
+		b.Repo, b.Target = strings.ToLower(b.Repo), strings.ToLower(b.Target)
+	}
+	return a == b
+}
+
+func (f *fleet) checkCapacity(public request) string {
+	if len(f.items) >= 48 {
+		return "agent_busy"
+	}
+	for _, other := range f.items {
+		r := other.Request
+		if r.Source.ID == public.Source.ID && r.Source.Revision == public.Source.Revision && (!samePublicSource(r.Source, public.Source) || r.Source.AuthType == "registration_token" || r.Source.AuthType == "runner_secret") {
+			return "revision_conflict"
+		}
+		if r.Source.ID == public.Source.ID && r.Source.Revision > public.Source.Revision {
+			return "revision_conflict"
+		}
+		sameDestination := r.Source.BaseURL == public.Source.BaseURL && r.Target == public.Target
+		if r.Source.Provider == "github" && public.Source.Provider == "github" && r.Scope == "repo" && public.Scope == "repo" {
+			sameDestination = strings.EqualFold(strings.TrimRight(r.Source.BaseURL, "/"), strings.TrimRight(public.Source.BaseURL, "/")) &&
+				strings.EqualFold(r.Target, public.Target)
+		}
+		if r.Name == public.Name && sameDestination {
+			return "revision_conflict"
+		}
+	}
+	return ""
+}
+
 func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 	var ext external
 	if adopt {
-		var ok bool
-		ext, ok = f.findContext(ctx, in.ID)
-		if ctx.Err() != nil {
-			return ciCode(ctx.Err())
+		var code string
+		ext, code = f.takeoverCandidate(ctx, in)
+		if code != "" {
+			return code
 		}
-		if !ok || !matches(ext, in) {
-			return "ci_not_allowed"
-		}
-		in.Name = ext.Name
-		in.Scope = "repo"
-		in.Target = ext.Repo
-		in.Concurrency = 1
-		in.PreserveRegistration = nil
+		in = takeoverRequest(in, ext)
 	}
 	public := in
 	public.Source.Secret = ""
@@ -417,20 +473,8 @@ func (f *fleet) install(ctx context.Context, in request, adopt bool) string {
 		}
 		return "revision_conflict"
 	}
-	if len(f.items) >= 48 {
-		return "agent_busy"
-	}
-	for _, other := range f.items {
-		r := other.Request
-		if r.Source.ID == in.Source.ID && r.Source.Revision == in.Source.Revision && (r.Source != public.Source || r.Source.AuthType == "registration_token" || r.Source.AuthType == "runner_secret") {
-			return "revision_conflict"
-		}
-		if r.Source.ID == in.Source.ID && r.Source.Revision > in.Source.Revision {
-			return "revision_conflict"
-		}
-		if r.Name == in.Name && r.Source.BaseURL == in.Source.BaseURL && r.Target == in.Target {
-			return "revision_conflict"
-		}
+	if code := f.checkCapacity(public); code != "" {
+		return code
 	}
 	i := &instance{record: record{Request: public, Adopted: adopt}, dir: f.path(in.ID)}
 	if adopt {

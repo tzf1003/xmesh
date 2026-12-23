@@ -256,7 +256,7 @@ func TestExternalHandoff(t *testing.T) {
 			}
 			in := request{ID: id, Source: sample("github").Source, Mode: "host"}
 			in.Source.Repo = "other/build"
-			manage(t, m, "takeover", in, "ci_not_allowed")
+			manage(t, m, "takeover", in, "ci_source_mismatch")
 			in.Source.Repo = "team/build"
 			dir, _ := filepath.EvalSymlinks(filepath.Join(f.roots[0], "3"))
 			original, _ := os.ReadFile(filepath.Join(dir, ".runner"))

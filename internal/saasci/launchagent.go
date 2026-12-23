@@ -107,6 +107,19 @@ type handoff struct {
 }
 
 func takeoverState(ctx context.Context, ext external) string {
+	if runtime.GOOS == "linux" {
+		if ext.service {
+			return "unverified"
+		}
+		active, err := runnerProcess(ctx, ext.dir, false)
+		if err != nil {
+			return "unverified"
+		}
+		if active {
+			return "busy"
+		}
+		return "stopped"
+	}
 	if runtime.GOOS != "darwin" {
 		return ""
 	}

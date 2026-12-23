@@ -84,6 +84,49 @@ func TestCIRejectsUnstructuredAndInvalidInput(t *testing.T) {
 	}
 }
 
+func TestTakeoverCheckUsesDiscoveredIdentity(t *testing.T) {
+	s := CISource{ID: "selected", Name: "CI", Revision: 1, Provider: "github", AuthType: "pat", BaseURL: "https://github.com", Secret: "opaque"}
+	const action = "ci.takeover_check"
+	for _, auth := range []string{"pat", "app_token", "registration_token"} {
+		s.AuthType = auth
+		in := CIRequest{ID: "external-slot", Source: s}
+		p, ok := ciPayload(t, action, in).(CIRequest)
+		if ok != (auth != "registration_token") || ok && (p.Source != s || p.ID != in.ID || p.Mode != "host") {
+			t.Fatal("unexpected admission", auth)
+		}
+	}
+	s.AuthType = "pat"
+	for _, field := range []string{"target", "name", "agent_id", "path", "mode", "preserve_registration"} {
+		if ciPayload(t, action, map[string]any{"id": "external-slot", "source": s, field: "x"}) != nil {
+			t.Fatal("accepted a client override", field)
+		}
+	}
+	s.Secret = ""
+	if ciPayload(t, action, CIRequest{ID: "external-slot", Source: s}) != nil {
+		t.Fatal("accepted a redacted source")
+	}
+}
+
+func TestTakeoverDiagnosticCompatibility(t *testing.T) {
+	for code, legacy := range map[string]string{
+		"ci_source_mismatch": "ci_not_allowed", "ci_source_unauthorized": "ci_not_allowed",
+		"ci_source_forbidden": "ci_not_allowed", "ci_registration_missing": "ci_runner_unverified",
+		"ci_runner_mismatch": "ci_runner_unverified", "ci_provider_limited": "ci_unavailable",
+		"ci_busy": "ci_busy", "agent_unavailable": "agent_unavailable",
+	} {
+		reply := Reply{ID: "example", Error: code}.WithTakeoverDiagnostic()
+		if reply.Error != legacy || reply.TakeoverError() != code || ErrorCode(code) != code {
+			t.Fatal("incompatible failure", code)
+		}
+	}
+	for _, body := range []string{`{"takeover_error":"raw"}`, `{"takeover_error":"ci_source_forbidden"}`, `{"takeover_error":"ci_provider_limited","other":1}`} {
+		r := Reply{Error: "ci_unavailable", Result: json.RawMessage(body)}
+		if r.TakeoverError() != r.Error {
+			t.Fatal("invalid detail accepted")
+		}
+	}
+}
+
 func TestCISourceExpiryAndDisabledAreCatalogMetadata(t *testing.T) {
 	base := CISource{ID: "src", Name: "source", Revision: 1, Provider: "github", AuthType: "pat", BaseURL: "https://github.com"}
 	for _, tc := range []struct {

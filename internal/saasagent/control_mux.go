@@ -96,6 +96,9 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 				})
 			}
 			r := saaswire.Reply{ID: cmd.ID, Error: code}
+			if cmd.Action == "ci.takeover" && code != "" {
+				r = r.WithTakeoverDiagnostic()
+			}
 			if code == "" {
 				raw, err := json.Marshal(result)
 				if err != nil || len(raw) > saaswire.MaxMessage-256 {

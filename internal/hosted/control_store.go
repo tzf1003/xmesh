@@ -250,7 +250,7 @@ func (c *controlStore) handle(t *tenant, w http.ResponseWriter, r *http.Request)
 			req.Op = "tasks"
 		}
 	}
-	if req.Kind == "ci" && (req.Op == "test" || req.Op == "targets" || req.Op == "validate") {
+	if req.Kind == "ci" && (req.Op == "test" || req.Op == "targets" || req.Op == "validate" || req.Op == "takeover_check") {
 		c.probeCI(t, w, r, req)
 		return
 	}
@@ -581,6 +581,17 @@ func (c *controlStore) probeCI(t *tenant, w http.ResponseWriter, r *http.Request
 		return
 	}
 	opts := record{}
+	if req.Op == "takeover_check" {
+		// Only the Agent can resolve a binding to a repository and runner ID.
+		var p struct {
+			ID string `json:"id"`
+		}
+		if !saaswire.Decode(req.Input, &p) || p.ID == "" {
+			reject(w, 400, "invalid_request")
+			return
+		}
+		opts["id"] = p.ID
+	}
 	if req.Op == "validate" {
 		if !saaswire.Decode(req.Input, &opts) || opts == nil || opts["source"] != nil {
 			reject(w, 400, "invalid_request")
@@ -607,13 +618,23 @@ func (c *controlStore) probeCI(t *tenant, w http.ResponseWriter, r *http.Request
 	}
 	reply := t.exchange(r.Context(), id, ch, cmd)
 	v := t.finishCommand(key, false, ch, reply)
+	if v.Error == "" {
+		if secret, _ := source["secret"].(string); secret != "" && bytes.Contains(v.Result, []byte(secret)) {
+			v.Error = "ci_failed"
+		} else if req.Op == "takeover_check" {
+			var check struct {
+				OK bool `json:"ok"`
+			}
+			if !saaswire.Decode(v.Result, &check) || !check.OK {
+				v.Error = "ci_failed"
+			} else {
+				v.Result = asRaw(check)
+			}
+		}
+	}
 	c.audit(t.id, cmd.ID, cmd.Action, id, v.State, v.Error)
 	if v.Error != "" {
 		v.respond(w)
-		return
-	}
-	if secret, _ := source["secret"].(string); secret != "" && bytes.Contains(v.Result, []byte(secret)) {
-		reject(w, 409, "ci_failed")
 		return
 	}
 	respond(w, 200, record{"item": v.Result})

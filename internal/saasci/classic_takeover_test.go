@@ -176,7 +176,7 @@ func TestClassicTakeoverTransaction(t *testing.T) {
 				t.Fatal("missing eligible slot")
 			}
 			in := request{ID: id, Mode: "host", Source: sample("github").Source}
-			want := map[string]string{"late-worker": "ci_busy", "late-service": "ci_runner_unverified", "provider-busy": "ci_busy", "other-session": "ci_runner_unverified", "changed-owner": "ci_runner_unverified", "changed-registration": "ci_not_allowed", "lost-source": "ci_runner_unverified", "unexpected-child": "ci_runner_unverified", "provider-failure": "ci_not_allowed"}[scenario]
+			want := map[string]string{"late-worker": "ci_busy", "late-service": "ci_runner_unverified", "provider-busy": "ci_busy", "other-session": "ci_runner_unverified", "changed-owner": "ci_runner_unverified", "changed-registration": "ci_runner_unverified", "lost-source": "ci_runner_unverified", "unexpected-child": "ci_runner_unverified", "provider-failure": "ci_source_forbidden"}[scenario]
 			res := manage(t, m, "takeover", in, want)
 			if want != "" {
 				if len(f.items) != 0 || !absent(filepath.Join(f.dir, fleetFile)) {

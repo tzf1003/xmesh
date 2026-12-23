@@ -1,5 +1,6 @@
 // The portal owns navigation and authentication. Each mount owns its DOM and requests.
-import { ciFailure, recordFailure, requestID, short, takeoverTitle } from './control.js';
+import { ciFailure, recordFailure, requestID, reselectSource, short, takeoverTitle } from './control.js';
+import { agentAtLeast } from './updates.js';
 
 const protocols = {
   'openai-completions': 'OpenAI Chat', 'openai-responses': 'OpenAI Responses',
@@ -37,7 +38,7 @@ const errors = new Map(Object.entries({
   agent_busy: '设备正在处理其他操作，请稍后再试。', agent_unavailable: '设备管理通道暂不可用，请检查连接和客户端版本。',
   readonly_device: '请更新设备上的 Agent，再切换到开发模式。', pi_failed: 'Pi 请求失败，请检查模型地址、凭据和设备运行环境。',
   pi_not_configured: '请先向这台设备下发可用的 Pi 配置。', quota_unavailable: '请检查本月 Pi 用量和套餐。',
-  source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。', ci_unavailable: '运行器服务暂不可用，请检查设备环境。',
+  source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。',
   ci_failed: '请检查来源授权、目标和运行器状态。', invalid_response: '服务返回的数据不完整，请刷新核对结果。',
   in_use: '此配置仍有设备或任务在使用。', credential_required: '请重新输入凭据。', unknown_device: '设备列表已变更，请刷新。',
   interrupted: '回复已中断，请刷新设备会话核对结果。',
@@ -248,7 +249,7 @@ async function agent(device_id, action, input, signal) {
   }
 }
 
-function mount({ root, kind, id, api, signal }) {
+function mount({ root, kind, id, api, signal, takeover, rejected }) {
   if (signal.aborted) return;
   const pi = kind === 'pi';
   const center = pi ? 'Pi 模型中心' : 'CI 运行器';
@@ -315,7 +316,8 @@ function mount({ root, kind, id, api, signal }) {
       throw error;
     } finally { stream = null; stop.hidden = true; }
   }
-  const view = { pi, api, local, signal, page, run, act, control, list, send, chat, report };
+  const view = { pi, api, local, signal, page, run, act, control, list, send, chat, report, rejected,
+    clearError: () => { alert.hidden = true; } };
   function home() {
     delete page.dataset.editor;
     if (!local) return catalog(view);
@@ -324,7 +326,10 @@ function mount({ root, kind, id, api, signal }) {
         act(pi ? '下发配置' : '添加运行器', () => deploy(view), 'primary')));
       return;
     }
-    return pi ? conversations(view) : runners(view);
+    if (pi) return conversations(view);
+    const target = takeover;
+    takeover = null;
+    return runners(view, target);
   }
   view.home = home;
   const poll = local && setInterval(() => {
@@ -648,14 +653,86 @@ function testSource(v, source) {
     note('所选设备将使用此来源的凭据访问厂商服务。'), result, row(v.act('返回', v.home), test)));
 }
 function sameSource(binding, source) {
-  const target = binding.target || binding.repo;
-  return binding.provider === 'github' && (!binding.scope || binding.scope === 'repo') && source.provider === 'github' && ['pat', 'app_token'].includes(source.auth_type) &&
-    source.has_secret && !sourceStatus(source).blocked && !!binding.base_url && !!target &&
-    binding.base_url.replace(/\/$/, '') === source.base_url.replace(/\/$/, '') &&
-    (!source.scope || source.scope === (binding.scope || 'repo')) &&
-    (!(source.target || source.repo) || (source.target || source.repo) === target);
+  const repo = (binding.target || binding.repo)?.toLowerCase();
+  const service = url => url?.replace(/\/+$/, '').toLowerCase();
+  return binding.provider === 'github' && (!binding.scope || binding.scope === 'repo') &&
+    source?.provider === 'github' && ['pat', 'app_token'].includes(source.auth_type) &&
+    !!source.id && Number.isSafeInteger(source.revision) && source.revision > 0 &&
+    source.has_secret === true && !sourceStatus(source).blocked &&
+    !!binding.base_url && service(binding.base_url) === service(source.base_url) &&
+    !!repo && (!source.scope || source.scope === 'repo') &&
+    [binding.repo, source.target, source.repo].every(value => !value || value.toLowerCase() === repo);
+}
+function takeoverSources(sources, runner) {
+  const ids = new Map();
+  for (const s of sources) ids.set(s.id, (ids.get(s.id) || 0) + 1);
+  return sources.filter(s => ids.get(s.id) === 1 && sameSource(runner, s));
+}
+function preferredSource(sources, runner, rejected) {
+  if (!sources.length) return;
+  const owner = (runner.target || runner.repo).split('/')[0].toLowerCase();
+  const candidates = [], successes = [];
+  for (const s of sources) {
+    if (rejected.has(`${runner.id}:${s.id}`)) continue;
+    const attempts = (runner.history || []).filter(t => t.ref === s.id &&
+      (!t.runner_name || t.runner_name === runner.name) && (t.revision == null || t.revision === s.revision));
+    const success = Math.max(...attempts.filter(t => t.state === 'succeeded' && !t.error)
+      .map(t => Date.parse(t.updated_at) || 0));
+    if (attempts.some(t => t.state === 'failed' && reselectSource(t.error) &&
+      (Date.parse(t.updated_at) || Infinity) >= success)) continue;
+    candidates.push(s);
+    if (success > -Infinity) successes.push({ id: s.id, time: success });
+  }
+  const latest = Math.max(...successes.map(s => s.time));
+  const recent = successes.filter(s => s.time === latest);
+  if (recent.length === 1) return { id: recent[0].id, reason: '此实例曾用该来源成功接管。' };
+  const scoped = candidates.filter(s => s.target || s.repo);
+  if (scoped.length === 1) return { id: scoped[0].id, reason: '来源限定到此仓库。' };
+  const named = (scoped.length ? scoped : candidates).filter(s => s.name.trim().toLowerCase() === owner);
+  if (named.length === 1) return { id: named[0].id, reason: '来源名与仓库所有者相同。' };
+  if (candidates.length === 1 && sources.length === 1) return { id: candidates[0].id, reason: '' };
+}
+const supportsTakeoverCheck = device => agentAtLeast(device, 'v0.1.0-saas.27');
+const takeoverDevice = v => v.api.devices().find(d => d.device_id === v.local?.device_id);
+function verifyTakeover(v, runner, source, checked) {
+  const device = takeoverDevice(v);
+  check(device?.online, '请等待设备上线后重新发现运行器。');
+  check(checked === supportsTakeoverCheck(device), '设备版本已变化，请重新发现运行器。');
+  check(runner.id && !takeoverStatus(runner).blocked, '请核对原实例的接管状态。');
+  check(sameSource(runner, source), '请核对来源是否可用，并确认服务地址和仓库匹配。');
+}
+async function previewTakeover(v, runner, source, checked = supportsTakeoverCheck(takeoverDevice(v) || v.local)) {
+  verifyTakeover(v, runner, source, checked);
+  const device_id = v.local.device_id;
+  const input = { id: runner.id, mode: 'host', preserve_registration: true };
+  if (runner.name && ciWord.test(runner.name)) input.runner_name = runner.name;
+  if (checked) {
+    try {
+      const result = await v.control('takeover_check', { ...version(source), devices: [device_id], input: { id: input.id } });
+      const code = result?.error || result?.item?.error;
+      if (code) throw { code };
+      check(result?.item?.ok === true && Object.keys(result.item).length === 1, '只读预检未通过，请核对来源权限和原注册后重新预览。');
+    } catch (error) {
+      if (reselectSource(error.code)) v.rejected.add(`${input.id}:${source.id}`);
+      throw error;
+    }
+    verifyTakeover(v, runner, source, checked);
+  }
+  return { runner, source, checked, device_id, input, request_id: requestID() };
+}
+async function submitTakeover(v, plan) {
+  const { runner, source, checked, device_id, input, request_id } = plan;
+  check(device_id === v.local?.device_id && input.id === runner.id, '目标已变化，请重新预览。');
+  verifyTakeover(v, runner, source, checked);
+  try {
+    return await v.control('deploy', { ...version(source), request_id, takeover: true, devices: [device_id], input });
+  } catch (error) {
+    if (reselectSource(error.code)) v.rejected.add(`${input.id}:${source.id}`);
+    throw error;
+  }
 }
 function takeoverStatus(r) {
+  if (r.managed || r.adopted) return { label: '已托管', blocked: true, hint: '请在托管实例中查看运行状态。' };
   if (r.busy || ['busy', 'draining'].includes(r.status) || r.takeover_state === 'busy') {
     return { label: '忙碌', blocked: true, hint: ciFailure('ci_busy') };
   }
@@ -680,11 +757,11 @@ function takeoverStatus(r) {
 function takeoverPlan(r) {
   const { label, hint, step } = takeoverStatus(r);
   if (r.takeover_state === 'classic_ready') {
-    return stack(row(title('接管预检'), pill(label)), note(hint),
+    return stack(row(title('云端接管步骤'), pill(label)), note(hint),
       note(`设备将${step}，确认 GitHub 端空闲且离线后，在原目录启动此实例。监听进程就绪且 GitHub 确认在线后，SaaS 将保存托管记录并随 Agent 启动。`),
       note('若接管失败，设备会等已接收的作业完成，再恢复到停止状态。'), note(`绑定 ${r.id}`));
   }
-  return stack(row(title('接管预检'), pill(label)), note(hint),
+  return stack(row(title('云端接管步骤'), pill(label)), note(hint),
     note(`设备会核对运行器身份和作业状态。确认空闲后，设备将${step}，再由 SaaS 启动并接管。保留原注册和工作目录。等待 GitHub 释放会话可能需要几分钟。`),
     note(`绑定 ${r.id}`));
 }
@@ -698,7 +775,7 @@ function validateTarget(scope, target) {
 }
 async function deploy(v, item, external, imported) {
   const { pi, local, page, act, home, api } = v;
-  const items = item ? [item] : (await v.list()).filter(x => !external || sameSource(external, x));
+  const items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
   const noun = pi ? '模型配置' : '运行器来源';
   const back = act('返回', home);
   if (!items.length) {
@@ -708,15 +785,37 @@ async function deploy(v, item, external, imported) {
   }
   page.dataset.editor = 'true';
   const picker = devicePicker(api.devices(), local);
-  // Only reuse the most recent source from this device and binding. A
-  // matching provider domain alone does not select the right account.
-  const source = select('source', items.map(s => [s.id, s.name]), external?.previousSource);
+  const preferredCI = external && preferredSource(items, external, v.rejected);
+  const sourceLabel = s => external && items.some(other => other !== s && other.name === s.name)
+    ? `${s.name} · ${short(s.id)}` : s.name;
+  const source = select('source', items.map(s => [s.id, sourceLabel(s)]), preferredCI?.id);
   const selected = () => items.find(s => s.id === source.value);
   const detail = stack(), modelList = row(), preferred = select('default_model', []);
   const binding = !pi && bindingSettings(external);
+  const usage = note('');
+  const precheck = external && supportsTakeoverCheck(takeoverDevice(v) || local);
+  const legacyHint = '设备将在执行接管时核对仓库权限和原注册。预检需 Agent v0.1.0-saas.27 或更高版本。';
+  function clearSource() {
+    if (source.options[0].value) source.prepend(new Option('请选择 GitHub 来源', ''));
+    source.value = '';
+    populate();
+  }
   let choices;
   function populate() {
     const s = selected();
+    if (external) {
+      v.clearError();
+      preview.disabled = !s;
+      detail.replaceChildren();
+      usage.textContent = '请选择有权读取此仓库运行器列表的 GitHub 来源。';
+      if (!s) return;
+      const reason = s.id === preferredCI?.id && !v.rejected.has(`${external.id}:${s.id}`) ? preferredCI.reason : '';
+      detail.append(note(`${s.base_url} · ${credentials.github[s.auth_type]} · 版本 ${s.revision}`));
+      usage.textContent = reason + (precheck
+        ? `点击预览后，设备将仅使用「${sourceLabel(s)}」的凭据，只读核对仓库权限和原注册。`
+        : `接管将使用「${sourceLabel(s)}」。${legacyHint}`);
+      return;
+    }
     detail.replaceChildren(describe(s, pi));
     if (pi) {
       choices = s.models.map(m => ({ ...toggle(modelName(s, m), true), m }));
@@ -731,9 +830,10 @@ async function deploy(v, item, external, imported) {
   function updateDefault(value) { options(preferred, picked().map(m => [m, m]), value); }
   source.onchange = populate;
   modelList.onchange = () => updateDefault(preferred.value);
-  populate();
+  if (external) binding.populate(external);
+  else populate();
   const name = input('name', external ? external.name || short(external.id) : imported?.name || '');
-  const labels = input('labels', external?.labels?.join(', ') || imported?.labels || '', 'text', 'macos, arm64');
+  const labels = input('labels', external?.labels?.join(', ') || imported?.labels || '', 'text', external ? '保留原标签' : 'macos, arm64');
   const mode = select('mode', { isolated: '隔离环境', host: '本机环境' }, external ? 'host' : 'isolated');
   const host = note('本机作业可以使用运行器账户的文件和工具链。请只绑定受信任的目标。');
   mode.onchange = () => { host.hidden = mode.value !== 'host'; };
@@ -795,21 +895,29 @@ async function deploy(v, item, external, imported) {
     source.addEventListener('change', () => { read.hidden = !canProbe(selected()); });
     form.append(note('选择一台在线设备，可使用来源凭据探测授权目标或验证执行环境。'), row(read, verify), results, validation);
   }
-  const preview = act('预览变更', () => {
+  const preview = act('预览变更', async () => {
     const s = selected();
     const devices = picker.selected();
     check(devices.length && devices.length <= 256, '请选择 1 至 256 台设备。');
-    let input, summary;
+    let input, summary, plan;
     if (pi) {
       check(picked().includes(preferred.value), '请至少选择一个模型并指定默认模型。');
       input = { models: picked(), default_model: preferred.value };
       summary = stack(note(`下发 ${input.models.join('、')}`), title(`默认模型 · ${input.default_model}`));
     } else {
-      check(s.has_secret, '请先在来源中设置凭据。');
+      check(s?.has_secret, '请选择已设置凭据的来源。');
       if (external) {
-        check(local && devices.length === 1 && external.id && sameSource(external, s), '请核对原实例、目标和来源。');
-        input = { id: external.id, mode: 'host', preserve_registration: true };
-        if (external.name && ciWord.test(external.name)) input.runner_name = external.name;
+        check(local && devices.length === 1 && devices[0].device_id === local.device_id && external.id, '请核对原实例和目标设备。');
+        try {
+          plan = await previewTakeover(v, external, s, precheck);
+        } catch (error) {
+          if (reselectSource(error.code)) clearSource();
+          if (error.status === 401 || error instanceof Hint) throw error;
+          const reason = ciFailure(error.code, 'ci.takeover') || errors.get(error.code);
+          throw new Hint(reason ? `「${sourceLabel(s)}」预检未通过。${reason}` : '只读预检未完成，请核对设备连接、来源权限和原注册后重新预览。');
+        }
+        check(s === selected(), '来源已变化，请重新预览。');
+        input = plan.input;
       } else {
         check(!singleRunner(s) || devices.length === 1, '此凭据仅支持一台设备。');
         input = installInput();
@@ -818,25 +926,28 @@ async function deploy(v, item, external, imported) {
       const values = settings.labels || [];
       summary = stack(title(`${name.value} · ${mode.selectedOptions[0].text}`),
         note(`${scopes[s.provider][settings.scope || 'repo']} · ${settings.target || settings.repo || s.base_url}`),
+        external ? note(plan.checked ? `已使用「${sourceLabel(s)}」通过只读预检，接管时将再次核对。` : legacyHint) : null,
+        external?.account ? note(`执行账户 · ${external.account}`) : null,
         note(`标签 · ${values.join('、') || (external ? '保留原标签' : '默认')}`), external ? takeoverPlan(external) :
           note(`并发 ${settings.concurrency} · 开机启动${settings.autostart ? '开启' : '关闭'} · 忙碌防休眠${settings.keep_awake ? '开启' : '关闭'}`),
         validation.textContent ? note(validation.textContent) : null,
         input.mode === 'host' ? note('作业将使用本机账户权限。') : null);
     }
-    const request_id = requestID();
+    const request_id = plan?.request_id || requestID();
     const modify = act('返回修改', () => page.replaceChildren(form));
     const submit = act(external ? '确认接管' : pi ? '确认下发' : '确认绑定', async () => {
       if (submit.disabled) return;
       submit.disabled = true;
       try {
-        if (external) {
-          check(api.devices().some(d => d.device_id === local.device_id && d.online), '请等待设备上线后重新发现运行器。');
-          check(sameSource(external, s), errors.get('source_unavailable'));
-        }
-        const result = await v.control('deploy', { ...version(s), request_id, ...(external && { takeover: true }), devices: devices.map(d => d.device_id), input });
+        const result = plan ? await submitTakeover(v, plan) :
+          await v.control('deploy', { ...version(s), request_id, devices: devices.map(d => d.device_id), input });
         api.toast(external ? `已提交「${name.value}」的接管任务。` : '已提交，请查看各设备的任务状态。');
         api.open('tasks', external ? result.items?.[0]?.id : '');
       } catch (error) {
+        if (external && reselectSource(error.code)) {
+          modify.replaceWith(act('重新选择来源', () => deploy(v, null, external)));
+          throw new Hint(ciFailure(error.code, 'ci.takeover') || failure(error));
+        }
         const reason = external && ciFailure(error.code, 'ci.takeover');
         const unknown = external && !(error instanceof Hint) && (!error.status || error.status >= 500 || error.status === 408 ||
           ['request_running', 'result_unknown'].includes(error.code));
@@ -849,10 +960,15 @@ async function deploy(v, item, external, imported) {
         throw error;
       }
     }, 'primary');
-    page.replaceChildren(panel(title(`确认变更 · ${devices.length} 台设备`), title(`${s.name} · 版本 ${s.revision}`),
-      note(`${s.base_url} ${s.repo || ''}`), summary, ...devices.map(d => bar(note(`${deviceName(d)} · ${d.device_id}`),
+    page.replaceChildren(panel(title(`确认变更 · ${devices.length} 台设备`), title(`${sourceLabel(s)} · 版本 ${s.revision}`),
+      note(external ? s.base_url : `${s.base_url} ${s.repo || ''}`), summary, ...devices.map(d => bar(note(`${deviceName(d)} · ${d.device_id}`),
         pill(d.online ? '在线' : '等待上线'))), row(modify, submit)));
   }, 'primary');
+  if (external) {
+    if (preferredCI) populate();
+    else clearSource();
+    form.append(usage);
+  }
   form.append(row(preview));
   page.replaceChildren(form);
 }
@@ -1113,7 +1229,7 @@ function bindingSettings(external) {
   const auto = toggle('开机启动', true);
   const awake = toggle('忙碌时防休眠', external?.keep_awake ?? true);
   const node = stack(grid(field('绑定类型', scope), field('目标', target)),
-    grid(field('并发数量', count), row(auto.label, awake.label)));
+    external ? (external.account && note(`执行账户 · ${external.account}`)) : grid(field('并发数量', count), row(auto.label, awake.label)));
   function change() {
     target.disabled = scope.disabled || scope.value === 'instance';
     if (scope.value === 'instance') target.value = '';
@@ -1165,29 +1281,118 @@ function jobRow(job) {
     note([job.source_name || vendorName(job.provider) || job.source_id, job.target || job.repo, job.runner_name || job.runner_id].filter(Boolean).join(' · ')),
     row(note(time(job.started_at || job.created_at)), job.duration_ms != null ? note(`${job.duration_ms / 1000} 秒`) : null, logs));
 }
-async function runners(v) {
+async function batchTakeover(v, entries) {
+  const { act, api, page, local } = v;
+  const sources = await v.list();
+  page.dataset.editor = 'true';
+  const fields = entries.map(r => {
+    const available = takeoverSources(sources, r);
+    const preferred = preferredSource(available, r, v.rejected);
+    const { box, label } = toggle(r.name || short(r.id), !!preferred);
+    const choice = select('source-' + r.id, [['', '选择 GitHub 来源'], ...available.map(s =>
+      [s.id, `${s.name} · 版本 ${s.revision} · ${short(s.id)}`])], preferred?.id);
+    const selected = () => available.find(s => s.id === choice.value);
+    choice.disabled = !available.length;
+    box.disabled = !selected();
+    choice.onchange = () => {
+      box.checked = !!selected();
+      box.disabled = !box.checked;
+    };
+    return { r, box, selected, node: grid(stack(label, note([r.target || r.repo, r.account].filter(Boolean).join(' · '))),
+      available.length ? field('运行器来源', choice) : note('请先添加匹配此仓库的 GitHub 来源。')) };
+  });
+  const form = panel(bar(title('批量接管 · ' + deviceName(local)), act('返回设备', v.home)),
+    note('已勾选有推荐来源的停止实例。请核对仓库和来源。预检时，设备会逐项使用所选来源读取 GitHub 注册和作业状态。'),
+    ...fields.map(f => f.node));
+  const preview = act('批量预检', async () => {
+    const selected = fields.filter(f => f.box.checked).map(f => ({ r: f.r, source: f.selected() }));
+    check(selected.length, '请勾选至少一个实例。');
+    const ready = [], rows = [], progress = note('');
+    form.append(progress);
+    for (const { r, source: s } of selected) {
+      v.signal.throwIfAborted();
+      progress.textContent = `正在预检 ${rows.length + 1} / ${selected.length}`;
+      let state;
+      try {
+        ready.push(await previewTakeover(v, r, s, true));
+        state = pill('可接管', 'st-good');
+      } catch (error) {
+        if (v.signal.aborted || error.status === 401) throw error;
+        state = note(ciFailure(error.code, 'ci.takeover') || failure(error));
+      }
+      rows.push(stack(title(r.name || short(r.id)), note([r.target || r.repo, r.account, s.name, short(s.id)].filter(Boolean).join(' · ')), state));
+    }
+    progress.remove();
+    const confirm = act('确认批量接管', async () => {
+      if (confirm.disabled) return;
+      confirm.disabled = true;
+      const summary = note('正在提交…'), receipts = stack();
+      page.replaceChildren(panel(title('批量接管 · ' + deviceName(local)), summary, receipts));
+      let submitted = 0;
+      for (const plan of ready) {
+        v.signal.throwIfAborted();
+        const label = plan.runner.name || short(plan.runner.id);
+        try {
+          const result = await submitTakeover(v, plan);
+          const task = result.items?.[0];
+          if (!task?.id || task.binding !== plan.input.id || task.device_id !== plan.device_id || task.action !== 'ci.takeover') {
+            throw { code: 'result_unknown' };
+          }
+          submitted++;
+          receipts.append(bar(note(label), button('查看任务', () => api.open('tasks', task.id))));
+        } catch (error) {
+          if (v.signal.aborted || error.status === 401) throw error;
+          const uncertain = !(error instanceof Hint) && (!error.status || error.status >= 500 || error.status === 408 ||
+            ['request_running', 'result_unknown'].includes(error.code));
+          receipts.append(note(label + ' · ' + (uncertain ? '结果待核对，请在下发任务中查看。' : failure(error))));
+          if (uncertain) break;
+        }
+      }
+      summary.textContent = `已收到 ${submitted} / ${ready.length} 个任务回执。请在下发任务中核对执行结果。`;
+      receipts.append(row(act('返回设备', v.home), button('下发任务', () => api.open('tasks'))));
+    }, 'primary');
+    confirm.disabled = !ready.length;
+    page.replaceChildren(panel(title(`预检通过 ${ready.length} / ${rows.length} · ${deviceName(local)}`),
+      note('仅提交通过预检的实例。设备将依次接管，保留原注册、标签和工作目录。GitHub 作业将使用本机账户权限。'),
+      ...rows, row(act('返回修改', () => page.replaceChildren(form)), confirm)));
+  }, 'primary');
+  form.append(row(preview));
+  page.replaceChildren(form);
+}
+
+async function runners(v, requested) {
   const { act, send, api, page, home } = v;
   const data = await send('ci.list');
   const all = data.runners || data.bindings || [];
   const managed = all.filter(r => r.managed !== false);
+  const managedIDs = new Set(managed.map(r => r.id));
   const external = stack(), jobs = stack();
+  let resume;
   async function showExternal(list) {
+    list = list.filter(r => !managedIDs.has(r.id));
     const pending = new Map();
-    const lastSource = new Map();
+    const history = new Map();
     if (!list.length) return external.replaceChildren(note('暂无已发现的外部实例。'));
     try {
       const tasks = arrayField(await v.control('tasks'), 'items');
       for (const task of tasks) {
         if (task.action !== 'ci.takeover' || task.device_id !== v.local.device_id || !task.binding) continue;
-        if (!lastSource.has(task.binding)) lastSource.set(task.binding, task.ref);
-        if (['queued', 'running', 'unknown'].includes(task.state)) pending.set(task.binding, task);
+        if (!history.has(task.binding)) history.set(task.binding, []);
+        history.get(task.binding).push(task);
+        if (['queued', 'running', 'unknown'].includes(task.state) || task.error === 'result_unknown') pending.set(task.binding, task);
       }
     } catch (error) {
       if (v.signal.aborted || error.status === 401) throw error;
       external.replaceChildren(note('暂时无法核对已有接管任务，请重新发现运行器。'), ...list.map(r => card(r, { unchecked: true })));
       return;
     }
-    external.replaceChildren(...list.map(r => card(r, { pending: pending.get(r.id), previousSource: lastSource.get(r.id) })));
+    external.replaceChildren(...list.map(r => card(r, { pending: pending.get(r.id), history: history.get(r.id) || [] })));
+    if (supportsTakeoverCheck(v.local)) {
+      const eligible = list.filter(r => r.id && !pending.has(r.id) && !takeoverStatus(r).blocked &&
+        ['classic_ready', 'stopped'].includes(r.takeover_state) && r.provider === 'github');
+      const entries = Array.from(new Map(eligible.map(r => [r.id, { ...r, history: history.get(r.id) || [] }])).values());
+      if (entries.length > 1) external.prepend(row(act('批量接管', () => batchTakeover(v, entries)), note(`可预检 ${entries.length} 个实例`)));
+    }
   }
   function showJobs(list) {
     jobs.replaceChildren(...list.map(jobRow));
@@ -1199,8 +1404,10 @@ async function runners(v) {
     const actions = row();
     if (discovery) {
       const { pending, unchecked } = discovery;
-      const takeover = act('接管', () => deploy(v, null, { ...r, previousSource: discovery.previousSource }), 'primary');
+      const start = () => deploy(v, null, { ...r, history: discovery.history });
+      const takeover = act('接管', start, 'primary');
       takeover.disabled = !!(status.blocked || pending || unchecked || !r.id);
+      if (!takeover.disabled && requested?.binding === r.id) resume = start;
       actions.append(takeover);
       if (pending) actions.append(stateBadge(pending.state), button('查看接管任务', () => api.open('tasks', pending.id)));
     } else {
@@ -1251,6 +1458,11 @@ async function runners(v) {
     managed.length ? el('div', 'st-cards', ...managed.map(r => card(r))) :
       panel(empty('此设备暂无 SaaS 托管实例', '选择已保存的来源添加实例，或发现设备上已有的运行器。')),
     panel(bar(title('外部运行器'), scan), external), panel(bar(title('作业记录'), refreshJobs), jobs));
+  if (requested?.binding) {
+    if (requested.ref) v.rejected.add(`${requested.binding}:${requested.ref}`);
+    if (resume) return resume();
+    external.prepend(note(`绑定 ${short(requested.binding)} 暂不可接管，请核对实例状态或重新发现运行器。`));
+  }
 }
 
 function piSettings(item, models, protocol) {

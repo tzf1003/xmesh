@@ -212,7 +212,10 @@ func (f *fleet) findContext(ctx context.Context, id string) (external, bool) {
 }
 func matches(ext external, in request) bool {
 	s := in.Source
-	return s.Provider == "github" && (s.AuthType == "pat" || s.AuthType == "app_token") && strings.EqualFold(strings.TrimRight(s.BaseURL, "/"), ext.BaseURL) && (s.Scope == "" || s.Scope == "repo") && (s.Repo == "" || s.Repo == ext.Repo) && (s.Target == "" || s.Target == ext.Repo) && (in.Target == "" || in.Target == ext.Repo) && (in.Name == "" || in.Name == ext.Name)
+	return s.Provider == "github" && (s.AuthType == "pat" || s.AuthType == "app_token") &&
+		strings.EqualFold(strings.TrimRight(s.BaseURL, "/"), ext.BaseURL) && (s.Scope == "" || s.Scope == "repo") &&
+		(s.Repo == "" || strings.EqualFold(s.Repo, ext.Repo)) && (s.Target == "" || strings.EqualFold(s.Target, ext.Repo)) &&
+		(in.Target == "" || strings.EqualFold(in.Target, ext.Repo)) && (in.Name == "" || in.Name == ext.Name)
 }
 func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
 	// Restoration and a fresh takeover share the same local admission check.
@@ -223,18 +226,18 @@ func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
 	}
 	path := filepath.Join(ext.dir, ".xmesh-manager.lock")
 	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ErrNotAllowed
+		return errRunnerUnverified
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	lock, err := filelock.Acquire(ctx, path)
 	if err != nil {
-		return ErrNotAllowed
+		return errRunnerUnverified
 	}
 	current, ok := inspect(ext.dir)
 	if !ok || current.ID != ext.ID || current.service != ext.service || !matches(current, i.Request) {
 		lock.Close()
-		return ErrNotAllowed
+		return errRunnerUnverified
 	}
 	i.lease = lock
 	i.dir = ext.dir
@@ -242,14 +245,16 @@ func (f *fleet) claim(ctx context.Context, i *instance, ext external) error {
 }
 func (f *fleet) checkStopped(ctx context.Context, i *instance) error {
 	if !i.ownsRegistration() {
-		return ErrNotAllowed
+		return errRunnerUnverified
 	}
 	if f.classic != nil {
 		_, err := f.classic.probe(ctx, external{dir: i.dir}, 0)
 		return err
 	}
-	if active, err := f.running(ctx, i.dir, false); err != nil || active {
-		return ErrNotAllowed
+	if active, err := f.running(ctx, i.dir, false); err != nil {
+		return errRunnerUnverified
+	} else if active {
+		return ErrBusy
 	}
 	return nil
 }
@@ -305,10 +310,13 @@ func (f *fleet) externalActivity(ctx context.Context, in request, ext external) 
 	}
 	path := fmt.Sprintf("/repos/%s/actions/runners/%d", ext.Repo, ext.agentID)
 	if err := f.api(ctx, in.Source, "GET", path, nil, &r); err != nil {
-		return runnerActivity{}, err
+		return runnerActivity{}, f.runnerAccessError(ctx, in, ext, err)
 	}
-	if r.ID != ext.agentID || r.Name != ext.Name || r.Status != "online" && r.Status != "offline" || r.Busy == nil {
-		return runnerActivity{}, ErrNotAllowed
+	if r.ID != ext.agentID || r.Name != ext.Name {
+		return runnerActivity{}, errRunnerMismatch
+	}
+	if r.Status != "online" && r.Status != "offline" || r.Busy == nil {
+		return runnerActivity{}, errRunnerUnverified
 	}
 	return runnerActivity{ID: r.ID, Name: r.Name, Status: r.Status, Busy: *r.Busy}, nil
 }

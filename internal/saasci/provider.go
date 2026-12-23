@@ -27,6 +27,16 @@ func apiBase(s saaswire.CISource) string {
 	return base + "/api/v1"
 }
 
+// Keep status information for admission checks. Never propagate provider
+// headers, response bodies or URLs into jobs and audit records.
+type providerRejection struct {
+	status  int
+	limited bool
+}
+
+func (e *providerRejection) Error() string { return ErrNotAllowed.Error() }
+func (e *providerRejection) Unwrap() error { return ErrNotAllowed }
+
 // Only API credentials enter this client. The origin is pinned for the entire
 // request, including self-hosted installations. No provider response is echoed.
 func (f *fleet) api(ctx context.Context, s saaswire.CISource, method, path string, form url.Values, out any) error {
@@ -56,7 +66,11 @@ func (f *fleet) api(ctx context.Context, s saaswire.CISource, method, path strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ErrNotAllowed
+		return &providerRejection{
+			status: resp.StatusCode,
+			limited: resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden &&
+				(resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"),
+		}
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out) != nil {
 		return ErrUnavailable

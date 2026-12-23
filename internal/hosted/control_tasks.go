@@ -28,7 +28,7 @@ const currentTakeover = `j.binding IS NOT NULL AND j.released=0 AND NOT EXISTS (
 // The list and the conditional retry write use the same eligibility test.
 // Source rotation can race with an in-flight attempt's failure.
 const retryTakeover = `j.state='failed' AND j.payload IS NOT NULL AND j.error IN (
-	'ci_busy','ci_not_allowed','ci_runner_unverified','ci_service_unavailable','ci_handoff_timeout',
+	'ci_busy','ci_not_allowed','ci_runner_unverified','ci_service_unavailable','ci_handoff_timeout','ci_provider_limited',
 	'ci_unavailable','agent_busy','revision_conflict','readonly_device','upgrade_required',
 	'authorization_required','quota_unavailable')
 	AND EXISTS (SELECT 1 FROM catalog s WHERE s.tenant=j.tenant AND s.kind='ci' AND s.id=j.ref AND s.rev=j.rev)
@@ -533,6 +533,9 @@ func (c *controlStore) dispatchJob(ctx context.Context, t *tenant, j controlJob)
 	reply := t.exchange(ctx, j.device, ch, cmd)
 	if reply.Error != "" {
 		state, code := "failed", saaswire.ErrorCode(reply.Error)
+		if j.action == "ci.takeover" {
+			code = reply.TakeoverError()
+		}
 		// The acknowledgement, final audit entry or Pi credential cleanup
 		// can fail after the write commits. Resolve these by readback only.
 		switch code {

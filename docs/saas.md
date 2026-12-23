@@ -55,7 +55,7 @@ rtk xmesh-saas approve --server https://xs2api.com --terminal on --device-files 
 
 ## 持久安装和本地 MCP
 
-从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.26) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
+从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.27) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。
 
 ```sh
 rtk xmesh-saas connect --server https://xs2api.com
@@ -91,7 +91,7 @@ rtk xmesh-saas connector disable
 - **仅云端中继**使用 `--route relay`，关闭本机设备直连和 STUN。HTTP 代理由 Go 的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 环境变量控制。企业网络需允许平台 HTTPS、OAuth 回调和本机回环通信。
 - `connector status` 和控制台连接详情显示上一次协商路径、握手时间、计数与 trace。云端 URL 由 SaaS 解析 MCP 请求。使用本地连接器时，设备之间的工具帧在直连和中继路径都由端点加密。浏览器配置、CI 和 Pi 对话会经过管理服务。详见[私有连接契约](contracts/saas-private.md)。
 - 只读模式允许查看文件和系统信息。开发模式可按设备授权管理文件和使用终端。实际权限还受平台配置、工具禁用列表和客户端授权范围限制。服务端默认 `devices:read sys:* fs:read:*`。确需写入时在专用部署配置 `--scopes 'devices:read sys:* fs:*'`，控制台重新连接，OAuth 客户端重新授权。控制台专用权限见上文。
-- 在「CI 运行器」保存 GitHub、GitLab、Gitea 或 Forgejo 来源，再选择目标设备、来源和范围。先验证配置，再绑定。隔离运行需要设备预置可信镜像。本机模式下，工作流拥有当前执行账户的权限。只绑定可信目标。已有运行器需逐一确认接管。
+- 在「CI 运行器」保存 GitHub、GitLab、Gitea 或 Forgejo 来源，再选择目标设备、来源和范围。先验证配置，再绑定。隔离运行需要设备预置可信镜像。本机模式下，工作流拥有当前执行账户的权限。只绑定可信目标。已有的 GitHub 运行器可以单个或批量接管。
 - 在「Pi 模型与对话」保存网关、凭据和多个模型，选择目标设备和模型子集，再确认下发。点击目标设备旁的「打开对话」，选择已生效的配置与模型。设备需要 Node.js 22.19 或更高版本和可用的系统凭据存储。详见 [Pi 配置](../packages/saas-pi/README.md)。
 - 在「配置模板」预览模板，在「下发任务」核对各设备回执。上线、备份与撤销流程见[管理契约](contracts/saas-control.md)。
 
@@ -129,7 +129,11 @@ xmesh-saas switch
 
 升级设备上的 SaaS Agent 后，打开该设备的「CI 运行器」，点击「发现运行器」。原来的 GitHub 仓库级注册会出现在「外部运行器」中。自定义目录见[运行器发现范围](contracts/saas-control.md#发现经典版运行器)。
 
-Windows 上，从经典节点切换到 SaaS 后，找到标记为「可接管」的实例，点击「接管」。选择有权读取该仓库运行器状态的 GitHub 来源，核对名称、仓库和本机执行账户，点击「预览变更」和「确认接管」。看到「已接管」且状态为在线或忙碌，表示交接完成。每个实例单独确认，保留原注册、标签、工作目录和缓存。
+在设备上选择「接管」。控制台会按此前成功记录、仓库范围和仓库所有者推荐来源。核对仓库、运行器名称和本机执行账户后，点击「预览变更」。新版 Agent 会使用选中的来源只读核验 GitHub 注册和作业状态。若来源无权访问，请重新选择能读取该仓库运行器的来源。具体要求见 [GitHub 运行器权限](https://docs.github.com/en/rest/actions/self-hosted-runners#get-a-self-hosted-runner-for-a-repository)。
+
+点击「确认接管」后，看到「已接管」且状态为在线或忙碌，表示交接完成。原注册、标签、工作目录和缓存会保留。Linux 可以在同一台设备上接管多个编号实例。Windows 支持从已迁移的经典节点接管停止的编号实例。详见[来源核验与接管条件](contracts/saas-control.md#核对-github-来源和原注册)。
+
+同一设备有多个停止的候选实例时，选择「批量接管」。核对勾选范围和每项的 GitHub 来源，点击「批量预检」。确认后，设备将依次接管通过预检的实例。执行结果见「下发任务」。
 
 GitHub Runner 更新后，Windows 的 `bin` 可以是指向本实例内 `bin.2.338.2` 这类版本目录的联接。请保留原有目录结构。
 

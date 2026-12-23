@@ -332,7 +332,7 @@ func testWindowsClassicTakeover(t *testing.T, updated bool) {
 		t.Fatal("early admission touched the slot")
 	}
 	reject.Store(true)
-	manage(t, m, "takeover", in, "ci_not_allowed")
+	manage(t, m, "takeover", in, "ci_source_forbidden")
 	state("classic_ready")
 	if !absent(filepath.Join(m.dir, fleetFile)) {
 		t.Fatal("rollback saved ownership")

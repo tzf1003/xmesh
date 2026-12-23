@@ -1523,6 +1523,37 @@ async function managedV2(t) {
   return Object.assign(fixture, { commands, open });
 }
 
+test('a failed takeover opens the exact runner after the device capability check', async t => {
+  const app = await managedV2(t);
+  const { page, status, requests, commands, responses, routes } = app;
+  status.version = 'v0.1.0-saas.27';
+  const target = { ...build, report: { version: status.version, reported_at: build.last_seen }, last_agent_version: 'v0.1.0-saas.24' };
+  routes.overview.json.devices = [studio, target];
+  const source = { id: 'denied', name: '旧来源', revision: 2, provider: 'github', auth_type: 'pat', has_secret: true, base_url: 'https://github.com' };
+  const runner = { id: 'external-two', name: 'builder-2', provider: 'github', target: 'team/project', scope: 'repo',
+    base_url: source.base_url, takeover_state: 'standalone', managed: false, status: 'external' };
+  const task = { id: 'failed-adoption', kind: 'ci', action: 'ci.takeover', device_id: build.device_id, binding: runner.id,
+    ref: source.id, name: source.name, revision: source.revision, runner_name: runner.name, state: 'failed', error: 'ci_source_forbidden', can_retry: true };
+  responses['ci.list'] = { json: { result: { external: [{ ...runner, name: 'builder-1', id: 'external-one' }, runner] } } };
+  app.control = ({ op }) => ({
+    tasks: { json: { items: [task] } },
+    list: { json: { items: [source, { ...source, id: 'allowed', name: 'TEAM', revision: 3 }] } },
+    takeover_check: { json: { item: { ok: true } } },
+  })[op];
+  await page.reload();
+  await page.click('[data-kind=tasks]');
+  await expect(page.getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '重新选择来源' }).click();
+  await expect(page.locator('.st-root [name=name]')).toHaveValue(runner.name);
+  await expect(page.locator('.st-root [name=source]')).toHaveValue('allowed');
+  assert.deepEqual(requests.map(r => [r.action, r.device_id]), [['status', build.device_id], ['ci.list', build.device_id]]);
+  assert.deepEqual(commands.map(c => c.op), ['tasks', 'tasks', 'list']);
+  await page.getByRole('button', { name: '预览变更' }).click();
+  await expect(page.getByRole('button', { name: '确认接管' })).toBeEnabled();
+  assert.deepEqual(commands.slice(3), [{ op: 'takeover_check', kind: 'ci', id: 'allowed', revision: 3,
+    devices: [build.device_id], input: { id: runner.id } }]);
+});
+
 test('device tabs and service navigation keep the selected device on desktop and mobile', async t => {
   const { page, status, requests, responses, open } = await managedV2(t);
   status.readonly_lock = true;

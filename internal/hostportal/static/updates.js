@@ -27,11 +27,16 @@ const reasons = new Map(Object.entries({
 export const updateFailure = code => reasons.get(code);
 export const updateLabel = job => job.phase === 'downloading' ? `正在下载 ${job.percent}%` : phases.get(job.phase) || '正在核对';
 
+const installed = d => valid(d.report?.version) ? d.report.version : valid(d.last_agent_version) ? d.last_agent_version : '';
 function newer(a, b) {
   if (!valid(a) || !valid(b)) return false;
   const x = a.match(/\d+/g), y = b.match(/\d+/g);
   const i = x.findIndex((part, n) => part !== y[n]);
   return i >= 0 && BigInt(x[i]) > BigInt(y[i]);
+}
+export function agentAtLeast(device, minimum) {
+  const version = installed(device);
+  return version === minimum || newer(version, minimum);
 }
 
 export function setupUpdates({ api, notice, toast, message, requestID, tasks, check, busy, signOut }) {
@@ -40,7 +45,6 @@ export function setupUpdates({ api, notice, toast, message, requestID, tasks, ch
   let connectionTimer;
   let jobs = new Map(), version, plan, timer, generation = 0, sending = false, detailSession;
   const online = d => !!d.report?.reported_at;
-  const installed = d => valid(d.report?.version) ? d.report.version : valid(d.last_agent_version) ? d.last_agent_version : '';
   const retryable = d => {
     const job = jobs.get(d.device_id);
     return job?.state === 'failed' && job.name === version && job.can_retry !== false && installed(d) !== version;

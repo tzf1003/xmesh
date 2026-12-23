@@ -1,6 +1,7 @@
 package saaswire
 
 import (
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"strings"
@@ -227,6 +228,14 @@ func ParseCI(cmd Command) any {
 		if Decode(cmd.Input, &p) && p.Source.Valid() && p.Source.Secret != "" {
 			return CIRequest{Source: p.Source}
 		}
+	case "ci.takeover_check":
+		var p struct {
+			ID     string   `json:"id"`
+			Source CISource `json:"source"`
+		}
+		if Decode(cmd.Input, &p) && ciID.MatchString(p.ID) && takeoverSource(p.Source) {
+			return CIRequest{ID: p.ID, Source: p.Source, Mode: "host"}
+		}
 	case "ci.takeover":
 		var p struct {
 			ID       string   `json:"id"`
@@ -234,7 +243,7 @@ func ParseCI(cmd Command) any {
 			Mode     string   `json:"mode"`
 			Preserve *bool    `json:"preserve_registration"`
 		}
-		if Decode(cmd.Input, &p) && ciID.MatchString(p.ID) && p.Mode == "host" && p.Source.Valid() && p.Source.Provider == "github" && p.Source.AuthType != "registration_token" && p.Source.Secret != "" && (p.Preserve == nil || *p.Preserve) {
+		if Decode(cmd.Input, &p) && ciID.MatchString(p.ID) && p.Mode == "host" && takeoverSource(p.Source) && (p.Preserve == nil || *p.Preserve) {
 			return CIRequest{ID: p.ID, Source: p.Source, Mode: p.Mode, PreserveRegistration: p.Preserve}
 		}
 	case "ci.install", "ci.bind", "ci.validate":
@@ -251,4 +260,43 @@ func ParseCI(cmd Command) any {
 		}
 	}
 	return nil
+}
+
+func takeoverSource(s CISource) bool {
+	return s.Valid() && s.Provider == "github" && (s.AuthType == "pat" || s.AuthType == "app_token") && s.Secret != ""
+}
+
+// Older v2 servers reconcile unknown error codes as possibly committed
+// mutations. Keep a recognized failure on the wire and carry only a
+// whitelisted diagnostic in the existing result field.
+func takeoverFallback(code string) string {
+	switch code {
+	case "ci_source_mismatch", "ci_source_unauthorized", "ci_source_forbidden":
+		return "ci_not_allowed"
+	case "ci_registration_missing", "ci_runner_mismatch":
+		return "ci_runner_unverified"
+	case "ci_provider_limited":
+		return "ci_unavailable"
+	}
+	return ""
+}
+
+type takeoverDiagnostic struct {
+	Reason string `json:"takeover_error"`
+}
+
+func (r Reply) WithTakeoverDiagnostic() Reply {
+	if fallback := takeoverFallback(r.Error); fallback != "" {
+		r.Result, _ = json.Marshal(takeoverDiagnostic{Reason: r.Error})
+		r.Error = fallback
+	}
+	return r
+}
+
+func (r Reply) TakeoverError() string {
+	var d takeoverDiagnostic
+	if r.Error != "" && Decode(r.Result, &d) && takeoverFallback(d.Reason) == r.Error {
+		return d.Reason
+	}
+	return ErrorCode(r.Error)
 }

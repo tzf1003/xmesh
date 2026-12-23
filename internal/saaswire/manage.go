@@ -152,6 +152,9 @@ func (cmd Command) Parse() any {
 }
 
 func ErrorCode(code string) string {
+	if takeoverFallback(code) != "" {
+		return code
+	}
 	switch code {
 	case "ci_runner_unverified", "ci_service_unavailable", "ci_handoff_timeout", "ci_takeover_pending":
 		return code

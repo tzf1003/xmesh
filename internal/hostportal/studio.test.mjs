@@ -20,13 +20,14 @@ const session = { id: 'old', title: '原会话', profile_id: pi.id, model: 'alph
 const origin = 'https://console.invalid';
 const shell = (await readFile(new URL('./static/index.html', import.meta.url), 'utf8'))
   .replace('/portal/portal.js', '/portal/boot.js');
-const boot = `
+const boot = agentVersion => `
   import { setupControl } from './control.js';
   document.getElementById('startup').hidden = true;
   document.getElementById('console').hidden = false;
   document.getElementById('avatar').textContent = '测';
   document.getElementById('account-email').textContent = '隔离测试 · 模拟设备';
-  const devices = [{ device_id: 'a', name: '甲设备', online: true }, { device_id: 'b', name: '乙设备', online: false }];
+  const devices = [{ device_id: 'a', name: '甲设备', online: true, last_agent_version: ${JSON.stringify(agentVersion)} },
+    { device_id: 'b', name: '乙设备', online: false }];
   const control = setupControl({
     api: async (path, body, opts) => {
       const res = await fetch('/v1/' + path, { method: 'POST', body: JSON.stringify(body), signal: opts.signal });
@@ -37,9 +38,10 @@ const boot = `
   });
   await import('./studio.js');
   window.connect = online => { devices[1].online = online; control.update(devices); };
+  window.reportVersion = version => { devices[0].report = { version }; control.update(devices); };
   control.update(devices);
 `;
-async function setup(t, route, overrides = {}) {
+async function setup(t, route, overrides = {}, agentVersion) {
   const page = await browser.newPage({ serviceWorkers: 'block', locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
   const calls = [], errors = [];
   page.setDefaultTimeout(8000);
@@ -55,7 +57,7 @@ async function setup(t, route, overrides = {}) {
     if (host !== origin) { errors.push('unexpected host'); return r.abort(); }
     if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'" },
       body: shell });
-    if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot });
+    if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot(agentVersion) });
     if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
       body: await readFile(new URL(`./static/${pathname.slice(8)}`, import.meta.url)),
       contentType: pathname.endsWith('svg') ? 'image/svg+xml' : pathname.endsWith('js') ? 'text/javascript' : 'text/css' });
@@ -64,6 +66,7 @@ async function setup(t, route, overrides = {}) {
     }
     const body = req.postDataJSON();
     calls.push(body);
+    if (body.op === 'takeover_check' && pathname !== '/v1/control') errors.push('unexpected preflight route');
     if ((body.action || ['deploy', 'revoke'].includes(body.op)) && (!/^[a-f0-9]{32}$/.test(body.request_id) || req.headers().origin !== origin)) errors.push('invalid agent request');
     const key = body.action || body.op;
     if (overrides[key]) return overrides[key](r, body);
@@ -87,6 +90,8 @@ async function setup(t, route, overrides = {}) {
     return r.fulfill({ json: { result } });
   });
   await page.goto(`${origin}/#${route}`);
+  // The fixture imports Studio asynchronously before exposing its device hooks.
+  await page.waitForFunction(() => typeof window.reportVersion === 'function');
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const field = name => page.locator(`.st-root [name="${name}"]`);
   const call = async key => {
@@ -229,7 +234,7 @@ test('CI explains external startup detection and gates unsafe takeovers', async 
     else await expect(takeover).toBeDisabled();
   }
   await mobile();
-  await card('standalone').getByRole('button', { name: '接管' }).click();
+  await card('standalone').getByRole('button', { name: '接管', exact: true }).click();
   await expect(field('name')).toHaveValue('mac-standalone');
   await expect(field('name')).toBeDisabled();
   await expect(page.locator('.st-root')).toContainText('独立运行');
@@ -270,22 +275,290 @@ test('Windows classic takeover verifies one slot and preserves the registration'
   assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
 });
 
-test('CI prefers the last matching source on this device without changing the binding', async t => {
-  const other = { ...ci, name: '另一个账号', id: 'other' };
+test('CI prefers a successful takeover of this exact device and binding on a legacy Agent', async t => {
+  const other = { ...ci, name: 'owner', id: 'other' };
+  const prior = { ...ci, repo: '' };
   const external = [{ ...runner, managed: false, status: 'external', takeover_state: 'standalone' }];
-  const task = { action: 'ci.takeover', kind: 'ci', device_id: 'a', binding: runner.id, state: 'failed', ref: ci.id };
-  const { field, click, call } = await setup(t, 'ci/a', {
+  const task = { action: 'ci.takeover', kind: 'ci', device_id: 'a', binding: runner.id, state: 'succeeded', ref: ci.id, revision: ci.revision };
+  const { page, field, click, call, calls } = await setup(t, 'ci/a', {
     'ci.list': r => r.fulfill({ json: { result: { external } } }),
-    tasks: r => r.fulfill({ json: { items: [{ ...task, device_id: 'b', ref: other.id }, { ...task, binding: 'unrelated', ref: other.id }, task, { ...task, ref: other.id }] } }),
-    list: r => r.fulfill({ json: { items: [other, ci] } }),
-  });
+    tasks: r => r.fulfill({ json: { items: [{ ...task, device_id: 'b', ref: other.id }, { ...task, binding: 'unrelated', ref: other.id },
+      { ...task, ref: other.id, updated_at: '2026-01-01T00:00:00Z' }, { ...task, updated_at: '2026-01-02T00:00:00Z' }] } }),
+    list: r => r.fulfill({ json: { items: [other, prior] } }),
+  }, 'v0.1.0-saas.26');
   await click('接管');
   await expect(field('source')).toHaveValue(ci.id);
+  await expect(page.locator('.st-root')).toContainText('成功接管');
   await click('预览变更');
+  await expect(page.locator('.st-root')).toContainText('执行接管时核对仓库权限和原注册');
+  assert.ok(!calls.some(c => c.op === 'takeover_check' || c.op === 'deploy'));
   await click('确认接管');
   const request = await call('deploy');
   assert.equal(request.id, ci.id);
   assert.equal(request.input.id, runner.id);
+});
+
+const externalRunner = { ...runner, managed: false, status: 'external', takeover_state: 'standalone' };
+const generic = { ...ci, id: 'general', name: '通用来源', repo: '' };
+const ownerSource = { ...generic, id: 'owner-token', name: 'OwNeR', auth_type: 'app_token', revision: 2 };
+const takeoverTask = { id: 'attempt', action: 'ci.takeover', kind: 'ci', device_id: 'a', binding: runner.id,
+  ref: ci.id, name: ci.name, revision: ci.revision, state: 'failed', error: 'ci_source_forbidden' };
+const foundRunner = r => r.fulfill({ json: { result: { external: [externalRunner] } } });
+const checkPayload = s => ({ op: 'takeover_check', kind: 'ci', id: s.id, revision: s.revision, devices: ['a'], input: { id: runner.id } });
+
+test('CI defaults use eligible repo or owner matches, excluding failed attempts in either list order', async t => {
+  const pinned = { ...ci, scope: 'repo', target: ci.repo, repo: '', base_url: 'https://GitHub.com/' };
+  const duplicate = { ...generic, id: 'second', name: '第二个来源' };
+  const succeeded = { ...takeoverTask, state: 'succeeded', error: '', updated_at: '2026-01-01T00:00:00Z' };
+  const cases = [
+    { sources: [generic, ownerSource, pinned], id: pinned.id },
+    { sources: [generic, ownerSource, { ...pinned, target: 'other/project' }], id: ownerSource.id },
+    { sources: [pinned, ownerSource], tasks: [succeeded, { ...takeoverTask, updated_at: '2026-01-02T00:00:00Z' }], id: ownerSource.id },
+    { sources: [pinned, ownerSource], tasks: [{ ...takeoverTask, error: 'ci_not_allowed' }], id: ownerSource.id },
+    { sources: [pinned], tasks: [takeoverTask], id: '' },
+    { sources: [generic, ownerSource], tasks: [{ ...takeoverTask, ref: ownerSource.id, revision: 2 }], id: '' },
+    { sources: [generic, ownerSource], tasks: [{ ...takeoverTask, ref: ownerSource.id, revision: 2, error: 'ci_busy' }], id: ownerSource.id },
+    { sources: [generic, ownerSource], tasks: [{ ...takeoverTask, ref: ownerSource.id, revision: 1 }], id: ownerSource.id },
+    { sources: [generic, duplicate], tasks: [{ ...succeeded, ref: generic.id, revision: 1 }], id: '' },
+    { sources: [generic, duplicate], tasks: [{ ...succeeded, ref: generic.id, runner_name: 'BUILD' }], id: '' },
+    { sources: [generic, duplicate], tasks: [generic, duplicate].map(s => ({ ...succeeded, ref: s.id })), id: '' },
+    { sources: [generic, duplicate], tasks: [{ ...takeoverTask, ref: generic.id }, { ...takeoverTask, ref: duplicate.id }], id: '' },
+    { sources: [ownerSource, { ...duplicate, name: 'OWNER' }], id: '' },
+    { sources: [ci, { ...duplicate, repo: ci.repo }], id: '' },
+    { sources: [generic, { ...duplicate, name: 'owner-dev' }], id: '' },
+  ];
+  let sources, tasks = [];
+  const { page, field, click, calls } = await setup(t, 'ci/a', {
+    'ci.list': foundRunner,
+    tasks: r => r.fulfill({ json: { items: tasks } }),
+    list: r => r.fulfill({ json: { items: sources } }),
+  }, 'v0.1.0-saas.27');
+  for (const c of cases) {
+    tasks = c.tasks || [];
+    for (sources of [c.sources, [...c.sources].reverse()]) {
+      if (calls.some(c => c.op === 'list')) await click('返回');
+      await click('接管');
+      await expect(field('source')).toHaveValue(c.id);
+      await expect(field('target')).toHaveValue(ci.repo);
+      await expect(field('target')).toBeDisabled();
+      const preview = page.getByRole('button', { name: '预览变更' });
+      if (c.id) await expect(preview).toBeEnabled();
+      else await expect(preview).toBeDisabled();
+      if (c.id === ownerSource.id) await expect(page.locator('.st-root')).toContainText('来源名与仓库所有者相同');
+      if (!c.id) await expect(page.locator('.st-root')).toContainText('请选择有权读取');
+    }
+  }
+  assert.ok(calls.every(c => ['ci.list', 'tasks', 'list'].includes(c.action || c.op)));
+});
+
+test('CI folds GitHub service and repository case and preserves the exact runner name', async t => {
+  const external = { ...externalRunner, target: 'OwnER/ProJect', name: 'Mac-Build_01' };
+  const pinned = { ...ci, scope: 'repo', repo: 'OWNER/PROJECT', target: 'OWNER/PROJECT', base_url: 'https://GitHub.com/' };
+  const { page, field, click, call, calls } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external: [external] } } }),
+    list: r => r.fulfill({ json: { items: [generic, pinned,
+      { ...pinned, id: 'repo-mismatch', repo: 'owner/other' }, { ...pinned, id: 'target-mismatch', target: 'other/project' },
+      { ...pinned, id: 'org', scope: 'org', target: 'owner', repo: '' }, { ...pinned, id: 'missing', has_secret: false }] } }),
+    takeover_check: r => r.fulfill({ json: { item: { ok: true } } }),
+  }, 'v0.1.0-saas.27');
+  await click('接管');
+  await expect(field('source')).toHaveValue(pinned.id);
+  await expect(field('source').locator('option')).toHaveText([generic.name, pinned.name]);
+  await expect(field('name')).toHaveValue(external.name);
+  await expect(field('target')).toHaveValue(external.target);
+  await click('预览变更');
+  await expect(page.locator('.st-root')).toContainText('仓库 · ' + external.target);
+  await expect(page.locator('.st-root')).toContainText(external.name);
+  assert.deepEqual(calls.filter(c => c.op === 'takeover_check'), [checkPayload(pinned)]);
+  await click('确认接管');
+  assert.deepEqual((await call('deploy')).input, { id: external.id, mode: 'host', preserve_registration: true, runner_name: external.name });
+});
+
+test('CI checks exactly the selected source on preview and confirms the same original registration', async t => {
+  const alternative = { ...generic, id: 'second', name: '发布来源', revision: 9 };
+  const { page, field, click, calls, call, mobile } = await setup(t, 'ci/a', {
+    'ci.list': foundRunner,
+    list: r => r.fulfill({ json: { items: [generic, alternative] } }),
+    takeover_check: r => r.fulfill({ json: { item: { ok: true } } }),
+  }, 'v0.1.0-saas.27');
+  await click('接管');
+  await expect(field('source')).toHaveValue('');
+  await expect(page.getByRole('button', { name: '预览变更' })).toBeDisabled();
+  await field('source').selectOption(alternative.id);
+  const view = page.locator('.st-root');
+  await expect(view).toContainText('仅使用「发布来源」');
+  await expect(view).toContainText('只读核对仓库权限和原注册');
+  assert.deepEqual(calls.map(c => c.op || c.action), ['ci.list', 'tasks', 'list']);
+  await click('预览变更');
+  await expect(view).toContainText('已使用「发布来源」通过只读预检');
+  assert.deepEqual(calls.slice(3), [checkPayload(alternative)]);
+  await click('返回修改');
+  await field('source').selectOption(generic.id);
+  await expect(view).toContainText('仅使用「通用来源」');
+  await click('预览变更');
+  for (const text of ['通用来源 · 版本 4', '执行账户 · builder', ci.repo, runner.name, '保留原注册', '甲设备']) await expect(view).toContainText(text);
+  await expect(view).not.toContainText('发布来源');
+  assert.deepEqual(calls.slice(3), [checkPayload(alternative), checkPayload(generic)]);
+  await mobile();
+  await click('确认接管');
+  const { request_id, ...deploy } = await call('deploy');
+  assert.deepEqual(deploy, { ...checkPayload(generic), op: 'deploy', takeover: true,
+    input: { id: runner.id, mode: 'host', preserve_registration: true, runner_name: runner.name } });
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
+});
+
+const takeoverErrors = {
+  ci_source_mismatch: '来源与目标不符', ci_source_unauthorized: 'GitHub 凭据已失效',
+  ci_source_forbidden: '无权读取该仓库的运行器列表', ci_registration_missing: '原注册已失效',
+  ci_runner_mismatch: '注册编号或名称不符', ci_provider_limited: '限流', ci_busy: '忙碌',
+  ci_unavailable: '运行器服务暂不可用', ci_not_allowed: '来源的仓库权限',
+};
+
+test('CI preflight explains each failure and requires a positive item receipt on newer Agents', async t => {
+  let reply;
+  const { page, field, click, calls } = await setup(t, 'ci/a', {
+    'ci.list': foundRunner,
+    list: r => r.fulfill({ json: { items: [generic, ci] } }),
+    takeover_check: r => reply ? r.fulfill(reply) : r.abort('failed'),
+  }, 'v0.1.0-saas.100');
+  await click('接管');
+  const alert = page.getByRole('alert');
+  const preview = page.getByRole('button', { name: '预览变更' });
+  const confirm = page.getByRole('button', { name: '确认接管' });
+  async function reject(response, hint) {
+    reply = response;
+    await field('source').selectOption(ci.id);
+    await expect(alert).toBeHidden();
+    const before = calls.length;
+    await click('预览变更');
+    await expect(alert).toContainText(hint);
+    await expect(confirm).toHaveCount(0);
+    assert.deepEqual(calls.slice(before), [checkPayload(ci)]);
+  }
+  for (const [error, hint] of Object.entries(takeoverErrors)) {
+    await reject({ status: 409, json: { error } }, hint);
+    if (error.startsWith('ci_source_') || error === 'ci_not_allowed') {
+      await expect(field('source')).toHaveValue('');
+      await expect(preview).toBeDisabled();
+      await expect(alert).not.toContainText('升级');
+    }
+  }
+  for (const json of [{}, { ok: true }, { item: {} }, { item: { ok: false } }, { item: { ok: 'true' } },
+    { item: { ok: 1 } }, { item: { ok: true, extra: 'unexpected' } }]) {
+    await reject({ json }, '只读预检未通过');
+  }
+  await reject({ json: { item: { ok: true, error: 'ci_registration_missing' } } }, '原注册已失效');
+  await reject(null, '只读预检未完成');
+  await click('刷新');
+  await click('接管');
+  await expect(field('source')).toHaveValue('');
+  await expect(preview).toBeDisabled();
+  await field('source').selectOption(generic.id);
+  reply = { json: { item: { ok: true } } };
+  await click('预览变更');
+  await expect(confirm).toBeEnabled();
+  assert.deepEqual(calls.at(-1), checkPayload(generic));
+  assert.ok(!calls.some(c => c.op === 'deploy' || c.op === 'retry'));
+});
+
+test('CI disambiguates identical source names and ignores repeated preview clicks during preflight', async t => {
+  const other = { ...generic, id: 'second' };
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { page, field, click, call, calls } = await setup(t, 'ci/a', {
+    'ci.list': foundRunner,
+    list: r => r.fulfill({ json: { items: [generic, other] } }),
+    takeover_check: async r => { await pending; return r.fulfill({ json: { item: { ok: true } } }); },
+  }, 'v0.1.0-saas.27');
+  await click('接管');
+  await expect(field('source').locator('option')).toHaveText(['请选择 GitHub 来源', '通用来源 · general', '通用来源 · second']);
+  await field('source').selectOption(other.id);
+  await expect(page.locator('.st-root')).toContainText('仅使用「通用来源 · second」');
+  await page.getByRole('button', { name: '预览变更' }).evaluate(b => { b.click(); b.click(); });
+  assert.deepEqual(await call('takeover_check'), checkPayload(other));
+  const submit = page.getByRole('button', { name: '确认接管' });
+  await expect(submit).toHaveCount(0);
+  finish();
+  await expect(submit).toBeEnabled();
+  await expect(page.locator('.st-root')).toContainText('通用来源 · second · 版本 4');
+  assert.deepEqual(calls.filter(c => c.op === 'takeover_check'), [checkPayload(other)]);
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+});
+
+test('CI uses the live Agent report first and falls back only for absent or invalid versions', async t => {
+  for (const [last, reported, supported] of [
+    ['v0.1.0-saas.24', 'v0.1.0-saas.27', true],
+    ['v0.1.0-saas.27', 'v0.1.0-saas.26', false],
+    ['v0.1.0-saas.27', 'dev', true],
+    ['v0.1.0-saas.25', 'v0.1.0-saas.027', false],
+    ['dev', 'v0.1.0-saas.30', true],
+  ]) {
+    const { page, field, calls, click } = await setup(t, 'ci/a', {
+      'ci.list': foundRunner,
+      takeover_check: r => r.fulfill({ json: { item: { ok: true } } }),
+    }, last);
+    await page.evaluate(version => window.reportVersion(version), reported);
+    await click('接管');
+    await expect(field('source')).toHaveValue(ci.id);
+    await expect(page.locator('.st-root')).toContainText(supported ? '仅使用「工作来源」' : '执行接管时核对');
+    await click('预览变更');
+    await expect(page.getByRole('button', { name: '确认接管' })).toBeEnabled();
+    await expect(page.locator('.st-root')).toContainText(supported ? '通过只读预检' : '执行接管时核对');
+    assert.deepEqual(calls.filter(c => c.op === 'takeover_check'), supported ? [checkPayload(ci)] : []);
+    assert.ok(!calls.some(c => c.op === 'deploy'));
+  }
+});
+
+test('CI rechecks the Agent version before confirmation and keeps a failed source out of the default', async t => {
+  const { page, click, field, calls } = await setup(t, 'ci/a', {
+    'ci.list': foundRunner,
+    takeover_check: r => r.fulfill({ json: { item: { ok: true } } }),
+    deploy: r => r.fulfill({ status: 409, json: { error: 'ci_source_unauthorized' } }),
+  }, 'v0.1.0-saas.26');
+  await click('接管');
+  await click('预览变更');
+  await page.evaluate(() => window.reportVersion('v0.1.1-saas.1'));
+  await click('确认接管');
+  await expect(page.getByRole('alert')).toContainText('设备版本已变化');
+  assert.ok(!calls.some(c => ['deploy', 'takeover_check'].includes(c.op)));
+  await click('返回修改');
+  await click('返回');
+  await click('接管');
+  await click('预览变更');
+  await click('确认接管');
+  await expect(page.getByRole('alert')).toContainText('GitHub 凭据已失效');
+  await expect(page.getByRole('button', { name: '确认接管' })).toBeDisabled();
+  await click('重新选择来源');
+  await expect(field('source')).toHaveValue('');
+  await expect(page.getByRole('button', { name: '预览变更' })).toBeDisabled();
+  assert.deepEqual(calls.filter(c => c.op === 'takeover_check'), [checkPayload(ci)]);
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
+});
+
+test('CI failed takeover tasks distinguish provider, permission, and registration errors', async t => {
+  const items = Object.keys(takeoverErrors).map(error => ({ ...takeoverTask, id: error, error, can_retry: true }));
+  const { page, calls, click, field } = await setup(t, 'tasks', {
+    tasks: r => r.fulfill({ json: { items } }),
+    list: r => r.fulfill({ json: { items: [ci, ownerSource] } }),
+    'ci.list': foundRunner,
+    takeover_check: r => r.fulfill({ json: { item: { ok: true } } }),
+  }, 'v0.1.0-saas.27');
+  const row = error => page.locator('.event-row').filter({ has: page.getByText(error, { exact: true }) });
+  for (const [error, hint] of Object.entries(takeoverErrors)) {
+    await expect(row(error)).toContainText(hint);
+    if (error.startsWith('ci_source_') || error === 'ci_not_allowed') {
+      await expect(row(error).getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
+      await expect(row(error).getByRole('button', { name: '重新选择来源' })).toBeEnabled();
+    }
+  }
+  await row('ci_not_allowed').getByRole('button', { name: '重新选择来源' }).click();
+  await expect(field('source')).toHaveValue(ownerSource.id);
+  await expect(page.locator('.st-root h1')).toContainText('甲设备');
+  assert.ok(!calls.some(c => c.op === 'takeover_check'));
+  await click('预览变更');
+  await expect(page.getByRole('button', { name: '确认接管' })).toBeEnabled();
+  assert.deepEqual(calls.filter(c => c.op === 'takeover_check'), [checkPayload(ownerSource)]);
+  assert.ok(!calls.some(c => c.op === 'retry' || c.op === 'deploy'));
 });
 
 test('CI isolates active takeovers by device and binding and blocks repeated confirmation', async t => {
@@ -409,7 +682,7 @@ test('CI probes use a versioned source and validate exactly the proposed install
 test('CI restricts takeover to eligible GitHub sources and respects adopted lifecycle', async t => {
   const { page, click, field, call } = await setup(t, 'ci/a', {
     'ci.list': r => r.fulfill({ json: { result: { runners: [{ ...runner, status: 'starting', adopted: true }],
-      external: [{ ...runner, status: 'busy' }, { ...runner, status: 'idle' }] } } }),
+      external: [{ ...externalRunner, id: 'busy', status: 'busy' }, { ...externalRunner, id: 'idle', status: 'idle' }] } } }),
     list: r => r.fulfill({ json: { items: [ci, { ...ci, id: 'app', auth_type: 'app_token', repo: '' },
       { ...ci, id: 'wrong', repo: 'different/repo' }, { ...ci, id: 'token', auth_type: 'registration_token' },
       { ...ci, id: 'disabled', disabled: true }, { ...ci, id: 'expired', expires_at: '2020-01-01T00:00:00Z' },
@@ -417,8 +690,8 @@ test('CI restricts takeover to eligible GitHub sources and respects adopted life
   });
   await expect(page.getByText('启动中')).toBeVisible();
   await expect(page.getByRole('button', { name: '升级' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '接管' }).first()).toBeDisabled();
-  await page.getByRole('button', { name: '接管' }).last().click();
+  await expect(page.getByRole('button', { name: '接管', exact: true }).first()).toBeDisabled();
+  await page.getByRole('button', { name: '接管', exact: true }).last().click();
   await expect(field('source').locator('option')).toHaveCount(2);
   assert.deepEqual(await field('source').locator('option').evaluateAll(nodes => nodes.map(n => n.value)), [ci.id, 'app']);
   await click('返回');
@@ -476,7 +749,9 @@ test('CI tasks identify runners, honor server retry restrictions and retain lega
   const row = id => rows.filter({ has: page.getByText(id, { exact: true }) });
   await expect(row('stale')).toContainText('mac-release');
   await expect(row('stale')).toContainText(ci.name);
-  await expect(row('stale')).toContainText('升级');
+  await expect(row('stale')).toContainText('来源的仓库权限');
+  await expect(row('stale')).not.toContainText('升级');
+  await expect(row('stale').getByRole('button', { name: '重新选择来源' })).toBeEnabled();
   await expect(row('denied')).toContainText('权限');
   await expect(row('denied')).not.toContainText('接管');
   await expect(row('unverified')).toContainText('无法核验运行器的目录、程序或进程');
@@ -783,4 +1058,61 @@ if (evidence) test('Studio screenshots in the isolated portal shell', async t =>
   await expect(page.getByText('本机推理')).toBeVisible();
   await capture('10-pi-mobile');
   assert.ok(!calls.some(c => ['save', 'deploy', 'revoke'].includes(c.op)));
+});
+
+test('CI batch prechecks idle slots on one device and queues only verified selections', async t => {
+  const external = ['classic_ready', 'stopped', 'stopped', 'busy', 'stopped', 'standalone', 'stopped'].map((state, i) =>
+    ({ ...externalRunner, id: 'slot-' + i, name: 'build-' + i, takeover_state: state }));
+  const { page, click, field, calls, mobile } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { runners: [runner], external: [...external, external[0],
+      { ...external[0], id: 'managed', managed: true }, { ...external[0], id: 'adopted', adopted: true },
+      { ...external[0], id: runner.id }] } } }),
+    list: r => r.fulfill({ json: { items: [generic, ownerSource, { ...generic, revision: 9 }] } }),
+    tasks: r => r.fulfill({ json: { items: [{ ...takeoverTask, state: 'running', binding: 'slot-4', error: '' }] } }),
+    takeover_check: (r, b) => b.input.id === 'slot-1' ? r.fulfill({ status: 409, json: { error: 'ci_source_forbidden' } }) :
+      r.fulfill({ json: { item: { ok: true } } }),
+    deploy: (r, b) => r.fulfill({ json: { items: [{ action: 'ci.takeover', id: 'job-' + b.input.id, device_id: 'a', binding: b.input.id }] } }),
+  }, 'v0.1.0-saas.27');
+  await click('批量接管');
+  await expect(field('source-slot-0')).toHaveValue(ownerSource.id);
+  await expect(field('source-slot-0').locator('option')).toHaveCount(2);
+  await expect(page.locator('.st-root select')).toHaveCount(4);
+  await page.getByRole('checkbox', { name: 'build-6' }).uncheck();
+  await mobile();
+  assert.ok(!calls.some(c => c.op === 'takeover_check'));
+  await click('批量预检');
+  await expect(page.locator('.st-root')).toContainText('预检通过 2 / 3');
+  assert.deepEqual(calls.filter(c => c.op === 'takeover_check').map(c => [c.input.id, c.id]),
+    [0, 1, 2].map(i => ['slot-' + i, ownerSource.id]));
+  assert.ok(!calls.some(c => c.op === 'deploy'));
+  await click('确认批量接管');
+  await expect(page.locator('.st-root')).toContainText('已收到 2 / 2 个任务回执');
+  const sent = calls.filter(c => c.op === 'deploy');
+  assert.equal(new Set(sent.map(c => c.request_id)).size, 2);
+  assert.deepEqual(sent.map(c => c.input.id), ['slot-0', 'slot-2']);
+  assert.ok(sent.every(c => c.takeover && c.id === ownerSource.id && c.revision === ownerSource.revision &&
+    c.devices.length === 1 && c.devices[0] === 'a' && c.input.preserve_registration && c.input.mode === 'host'));
+  await mobile();
+});
+
+test('CI batch leaves ambiguous entries unselected and stops on a lost receipt', async t => {
+  const external = ['slot-a', 'slot-b'].map(id => ({ ...externalRunner, id, name: id, takeover_state: 'stopped' }));
+  const { page, click, field, calls } = await setup(t, 'ci/a', {
+    'ci.list': r => r.fulfill({ json: { result: { external } } }),
+    list: r => r.fulfill({ json: { items: [generic, { ...generic, id: 'another', name: '另一个来源' }] } }),
+    takeover_check: r => r.fulfill({ json: { item: { ok: true } } }),
+    deploy: r => r.abort('failed'),
+  }, 'v0.1.0-saas.27');
+  await click('批量接管');
+  await expect(field('source-slot-a')).toHaveValue('');
+  await click('批量预检');
+  await expect(page.getByRole('alert')).toContainText('请勾选');
+  assert.ok(!calls.some(c => c.op === 'takeover_check'));
+  await field('source-slot-a').selectOption(generic.id);
+  await field('source-slot-b').selectOption('another');
+  await click('批量预检');
+  await click('确认批量接管');
+  await expect(page.locator('.st-root')).toContainText('结果待核对');
+  assert.equal(calls.filter(c => c.op === 'deploy').length, 1);
+  await expect(page.getByRole('button', { name: '确认批量接管' })).toHaveCount(0);
 });

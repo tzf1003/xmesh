@@ -28,6 +28,13 @@ const failures = new Map(Object.entries({
 }));
 const ciFailures = new Map(Object.entries({
   ci_busy: '运行器忙碌，请等待当前作业结束后刷新状态。',
+  ci_unavailable: '运行器服务暂不可用，请检查设备环境和网络连接后重试。',
+  ci_source_mismatch: '来源与目标不符，请选择匹配 GitHub 服务和仓库的来源。',
+  ci_source_unauthorized: 'GitHub 凭据已失效，请更新凭据或更换来源。',
+  ci_source_forbidden: '此来源无权读取该仓库的运行器列表，请更换来源或核对仓库权限。',
+  ci_registration_missing: '已读取运行器列表，原注册已失效。请在 GitHub 核对注册后重新发现运行器。',
+  ci_runner_mismatch: '运行器注册编号或名称不符，请核对原注册后重新发现运行器。',
+  ci_provider_limited: 'GitHub 请求已限流，请稍后重试。',
   ci_runner_unverified: '无法核验运行器的目录、程序或进程。请检查目录联接、账户权限和启动方式，再重新发现运行器。',
   ci_service_unavailable: '原启动服务不可用，请检查服务配置和设备账户权限。',
   ci_handoff_timeout: '等待原进程退出或 GitHub 释放会话超时。请核对原监听是否已恢复，再刷新设备状态。',
@@ -35,9 +42,13 @@ const ciFailures = new Map(Object.entries({
 }));
 export function ciFailure(code, action) {
   if (code !== 'ci_not_allowed') return ciFailures.get(code);
-  if (action === 'ci.takeover') return '接管未获允许，请核对来源权限、仓库范围和原启动方式。若 Runner 独立运行，请先升级旧版设备客户端，再重新发现运行器。';
+  if (action === 'ci.takeover') return '接管未获允许，请核对来源的仓库权限、原注册和启动方式。';
   if (action === 'ci.bind') return '绑定未授权，请核对私有仓库名称和设备上的允许列表。';
   return '运行器操作未获允许，请核对来源权限、目标范围和设备策略。';
+}
+export function reselectSource(code) {
+  return ['ci_not_allowed', 'ci_source_mismatch', 'ci_source_unauthorized', 'ci_source_forbidden',
+    'source_unavailable', 'credential_required', 'revision_conflict'].includes(code);
 }
 export function recordFailure(item) {
   return updateFailure(item.error) || ciFailure(item.error, item.action) || failures.get(item.error) || '操作异常，请核对设备记录。';
@@ -114,12 +125,15 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
   }
   const workspace = setupWorkspace({ open, api, toast, signOut });
   const renderers = new Map();
+  // Read-only checks have no task record. Keep rejected choices scoped to this account and device.
+  const rejectedSources = new Map();
   let devices = [], active, seed;
   function reset() {
     collapse();
     workspace.reset();
     active?.controller.abort();
     active = seed = undefined;
+    rejectedSources.clear();
     devices = [];
     linkDevice();
     agent.close();
@@ -170,6 +184,8 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     if (kind && !links.some(link => link.dataset.kind === selected)) return open('overview');
     const work = workModes.has(kind);
     const previous = active?.kind;
+    // The Agent panel may read capabilities and then reopen this same device in Studio.
+    const takeover = kind === 'ci' && (focus?.binding ? focus : active?.id === id && active?.takeover);
     if (!workspace.navigate(kind, id, devices)) return;
     linkDevice(scoped ? device : null, kind);
     for (const link of links) {
@@ -202,6 +218,7 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
         toast('请在设备上线后打开详情。', 'error');
         return open('overview');
       }
+      view.takeover = takeover;
       agent.open(id, device.name || id, short(id), canManage(device), kind, device, api, focus);
       return;
     }
@@ -209,7 +226,11 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     root.append(node('p', '正在加载…', 'control-empty'));
     const render = renderers.get(kind) || { template: templates, connector: connectors, tasks: records, audit: records }[kind];
     if (!render) return root.replaceChildren(node('p', '正在加载工作区…', 'control-empty'));
-    const context = { root, kind, id, api, signal, draft, renderTime, reportLine };
+    const context = { root, kind, id, api, signal, draft, renderTime, reportLine, takeover };
+    if (kind === 'ci' && device) {
+      if (!rejectedSources.has(id)) rejectedSources.set(id, new Set());
+      context.rejected = rejectedSources.get(id);
+    }
     if (renderers.has(kind)) root.replaceChildren();
     Promise.resolve().then(() => render(context)).catch(error => {
       if (!signal.aborted) root.replaceChildren(group('card control-empty', node('p', describe(error), 'error'), button('重新加载', route)));
@@ -502,8 +523,13 @@ async function records({ root, kind, id, api, signal, renderTime }) {
       if (tasks && kinds.has(item.kind)) {
         const cancel = item.state === 'queued';
         const uncertain = ['ci.install', 'ci.takeover'].includes(action) && ['ci_failed', 'result_unknown'].includes(item.error);
-        if (item.state === 'failed' && item.can_retry === false) status.append(node('small', '此任务不可重试，请核对最新任务和设备状态。'));
-        if (cancel || (item.state === 'failed' && item.can_retry !== false && !uncertain)) {
+        const reselect = takeover && item.state === 'failed' && reselectSource(item.error);
+        if (reselect && devices.has(device_id)) {
+          controls.append(button('重新选择来源', () => api.open('ci', device_id, { binding: item.binding, ref: item.ref })));
+        } else if (item.state === 'failed' && item.can_retry === false) {
+          status.append(node('small', '此任务不可重试，请核对最新任务和设备状态。'));
+        }
+        if (cancel || (item.state === 'failed' && !reselect && item.can_retry !== false && !uncertain)) {
           const text = cancel ? '取消' : '重试';
           controls.append(button(text, () => {
             if (rows.inert) return;
