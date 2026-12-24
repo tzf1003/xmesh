@@ -153,7 +153,7 @@ func internalAction(cmd saaswire.Command) bool {
 }
 
 // Match the selected account workspace, including its per-alias terminal grant.
-// A command runs as one confirmed argv invocation instead of owning a PTY.
+// Each command has one argv invocation and does not own a PTY.
 func (t *tenant) piTools(key commandKey, mode string) []string {
 	grant, ok := t.trust.Find(key.device)
 	tools := []string{}
@@ -161,7 +161,7 @@ func (t *tenant) piTools(key commandKey, mode string) []string {
 		return tools
 	}
 	c := saaswire.Config{Access: "readonly"}
-	if mode == "ask" {
+	if saaswire.PiExecutionMode(mode) {
 		c.Access = "developer"
 	}
 	for _, name := range c.PiTools(true) {
@@ -198,6 +198,10 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.DeviceMode != "" {
+		if !t.currentPiMode(key, input) {
+			reject(w, 409, "pi_mode_changed")
+			return
+		}
 		input.Tools = t.piTools(key, input.DeviceMode)
 		if len(input.Tools) == 0 {
 			reject(w, 403, "pi_tools_unavailable")
@@ -258,6 +262,7 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 		sent += len(frame.Delta)
 		packet := record{"delta": frame.Delta}
 		var permit string
+		var pending *UsageEvent
 		if e := frame.PiTool; e != nil {
 			if !slices.Contains(input.Tools, e.Name) || e.Bytes < 0 {
 				return http.ErrAbortHandler
@@ -281,8 +286,11 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 					admissionError = "quota_unavailable"
 					return http.ErrAbortHandler
 				}
-				meter = &UsageEvent{TenantContext: info, ToolGroup: toolGroup(e.Name, ""), RxBytes: int64(e.Bytes)}
-				started, activeTool = time.Now(), e.Name
+				if !t.currentPiMode(key, input) {
+					admissionError = "pi_mode_changed"
+					return http.ErrAbortHandler
+				}
+				pending = &UsageEvent{TenantContext: info, ToolGroup: toolGroup(e.Name, ""), RxBytes: int64(e.Bytes)}
 				permit, e.CallID = e.CallID, ""
 			case "done", "error":
 				if meter == nil || activeTool != e.Name {
@@ -302,7 +310,20 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if permit != "" {
-			return saaswire.Send(r.Context(), ch.conn, saaswire.Command{ID: permit, Action: "control.received", Input: json.RawMessage(`{}`)})
+			// A slow HTTP flush may outlive a mode change. Serialize just the
+			// final check and bounded Agent write with switching back to ask.
+			if input.DeviceMode == "full" {
+				t.piModeMu.RLock()
+				defer t.piModeMu.RUnlock()
+				if !t.currentPiMode(key, input) {
+					admissionError = "pi_mode_changed"
+					return http.ErrAbortHandler
+				}
+			}
+			if err := saaswire.Send(r.Context(), ch.conn, saaswire.Command{ID: permit, Action: "control.received", Input: json.RawMessage(`{}`)}); err != nil {
+				return err
+			}
+			meter, started, activeTool = pending, time.Now(), frame.PiTool.Name
 		}
 		return nil
 	})

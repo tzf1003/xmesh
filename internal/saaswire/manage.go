@@ -157,7 +157,7 @@ func ErrorCode(code string) string {
 		return code
 	}
 	switch code {
-	case "pi_tools_unavailable", "pi_approval_expired", "pi_tool_limit":
+	case "pi_tools_unavailable", "pi_approval_expired", "pi_tool_limit", "pi_mode_changed":
 		return code
 	case "ci_runner_unverified", "ci_service_unavailable", "ci_handoff_timeout", "ci_takeover_pending":
 		return code

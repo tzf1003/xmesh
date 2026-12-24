@@ -95,7 +95,7 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 					if (frame.Delta != "" || frame.PiTool != nil) && call.Err() == nil {
 						frame.ID = cmd.ID
 						// A separate one-use receipt gates each local invocation on
-						// current platform admission, even for automatic reads.
+						// current platform admission in every execution mode.
 						if e := frame.PiTool; e != nil && e.State == "running" {
 							e.CallID = rand.Text()
 							ready := make(chan struct{})

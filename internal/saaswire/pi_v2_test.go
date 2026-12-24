@@ -23,6 +23,17 @@ func TestPiDeviceModes(t *testing.T) {
 	check("pi.send", `{"profile_id":"p","device_mode":"read","text":"query"}`, false)
 	check("pi.send", `{"profile_id":"p","profile_revision":1,"device_mode":"read","text":"query"}`, true)
 	check("pi.send", `{"profile_id":"p","profile_revision":1,"device_mode":"ask","device_tools":["exec_run"],"text":"query"}`, true)
+	for _, test := range []struct {
+		mode, revision string
+		valid          bool
+	}{
+		{"full", "", false}, {"full", "oops", false}, {"full", strings.Repeat("b", 32), true},
+		{"ask", strings.Repeat("b", 32), false}, {"other", strings.Repeat("b", 32), false},
+	} {
+		data, _ := json.Marshal(PiSend{ProfileID: "p", ProfileRevision: 1, DeviceMode: test.mode, ModeRevision: test.revision, Text: "build", Tools: []string{"fs_read", "fs_write", "exec_run"}})
+		check("pi.send", string(data), test.valid)
+	}
+	check("pi.send", `{"profile_id":"p","profile_revision":1,"session_id":"s","device_mode":"full","mode_revision":"00112233445566778899aabbccddeeff","regenerate":true}`, false)
 	check("pi.send", `{"profile_id":"p","profile_revision":1,"session_id":"s","device_mode":"ask","regenerate":true}`, false)
 	prefix := `{"request_id":"00112233445566778899aabbccddeeff","call_id":"abc"`
 	check("pi.approve", prefix+`}`, false)

@@ -264,11 +264,21 @@ test('Pi history, continuation, regeneration and switching models keep separate 
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
 });
 
-test('Pi limits device access to the selected turn, displays receipts and confirms immutable actions', async t => {
+test('Pi remembers the selected execution mode on this device and confirms individual actions in ask mode', async t => {
+  let saved = { device_mode: 'ask', mode_revision: 'a'.repeat(32) };
   const args = { path: 'demo.txt', content: '<b>device text</b>\u202e' };
   const { page, click, field, calls, mobile } = await setup(t, 'pi/a', {
-    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi],
+    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi], ...saved,
       device_tools: ['sys_info', 'fs_read', 'fs_write', 'exec_run'], device_files: true } } }),
+    pi_mode: (r, body) => {
+      assert.equal(r.request().url(), origin + '/v1/control');
+      assert.match(body.request_id, /^[0-9a-f]{32}$/);
+      assert.equal(body.kind, 'pi');
+      assert.equal(body.id, 'a');
+      assert.equal(body.data.mode_revision, saved.mode_revision);
+      saved = { device_mode: body.data.device_mode, mode_revision: body.request_id };
+      return r.fulfill({ json: { item: saved } });
+    },
     'pi.history': r => r.fulfill({ json: { result: { messages: [
       { role: 'user', text: '查询' }, { role: 'assistant', text: '结果', calls: [{ name: 'sys_info', state: 'done' }] },
     ] } } }),
@@ -286,21 +296,52 @@ test('Pi limits device access to the selected turn, displays receipts and confir
     },
   });
   const mode = field('device_mode');
-  await expect(mode).toHaveValue('');
-  await mode.selectOption('ask');
+  await expect(mode).toHaveValue('ask');
+  assert.deepEqual(await mode.locator('option').allTextContents(), ['逐次确认执行', '完整访问']);
+  const dialog = page.getByRole('dialog', { name: '开启完整访问' });
+  await mode.selectOption('full');
+  await expect(dialog).toContainText('甲设备');
+  await expect(dialog).toContainText('可运行命令');
+  await expect(dialog).toContainText('所有 Pi 对话');
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  if (evidence) await page.screenshot({ path: join(evidence, 'pi-enable-full.png') });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog.st-approval')).toHaveCount(0);
+  await expect(page.locator('.st-root [inert]')).toHaveCount(0);
+  await expect(mode).toHaveValue('ask');
+  assert.ok(!calls.some(c => c.op === 'pi_mode'));
+  await mode.selectOption('full');
+  await click('开启完整访问');
+  await expect(mode).toHaveValue('full');
   await page.getByText('原会话').click();
   await expect(page.locator('.st-receipts')).toHaveText('查询系统信息 · 已完成');
-  await expect(mode).toHaveValue('');
-  await mode.selectOption('read');
-  await expect(page.getByText(/自动查询已授权的系统信息或工作区文件/)).toBeVisible();
+  await expect(mode).toHaveValue('full');
+  await expect(page.locator('.st-permissions')).toContainText('自动执行');
   await field('text').fill('check');
   await click('发送');
   await expect(page.locator('.st-receipts')).toHaveCount(2);
-  await expect(mode).toHaveValue('');
-  assert.equal(calls.findLast(c => c.action === 'pi.send').input.device_mode, 'read');
+  await expect(mode).toHaveValue('full');
+  const request = calls.findLast(c => c.action === 'pi.send');
+  assert.equal(request.input.device_mode, 'full');
+  assert.equal(request.input.mode_revision, saved.mode_revision);
+  assert.equal(request.input.profile_revision, pi.revision);
+  assert.ok(!Object.hasOwn(request.input, 'device_tools'));
   assert.ok(!calls.some(c => c.action === 'pi.approve'));
+  if (evidence) await page.screenshot({ path: join(evidence, 'pi-full.png'), fullPage: true });
+  await click('重新生成');
+  await expect.poll(() => calls.findLast(c => c.action === 'pi.send').input.regenerate).toBe(true);
+  assert.ok(!Object.hasOwn(calls.findLast(c => c.action === 'pi.send').input, 'device_mode'));
+  await click('新建对话');
+  await field('model').selectOption('beta');
+  await expect(mode).toHaveValue('full');
+  await page.reload();
+  await expect(mode).toHaveValue('full');
+  await page.getByText('原会话').click();
+  await expect(page.locator('.st-receipts')).toHaveText('查询系统信息 · 已完成');
+  await mode.selectOption('ask');
+  await expect(page.locator('.st-permissions')).toContainText('每次操作由你确认');
+  await expect(mode).toHaveValue('ask');
   for (const decision of ['approve', 'decline', 'stop']) {
-    await mode.selectOption('ask');
     await expect(page.getByText(/可运行命令/)).toBeVisible();
     await field('text').fill(decision);
     await click('发送');
@@ -313,6 +354,7 @@ test('Pi limits device access to the selected turn, displays receipts and confir
     await expect(dialog.getByRole('button', { name: '拒绝' })).toBeFocused();
     const request = calls.findLast(c => c.action === 'pi.send');
     assert.equal(request.input.device_mode, 'ask');
+    assert.ok(!Object.hasOwn(request.input, 'mode_revision'));
     assert.equal(request.input.profile_revision, pi.revision);
     assert.ok(!Object.hasOwn(request.input, 'device_tools'));
     assert.ok(!calls.some(c => c.action === 'pi.approve' && c.input.request_id === request.request_id));
@@ -332,16 +374,45 @@ test('Pi limits device access to the selected turn, displays receipts and confir
       assert.deepEqual(ack.input, { request_id: request.request_id, call_id: 'confirm-id', allow: decision === 'approve' });
     }
     await expect(dialog).toHaveCount(0);
-    await expect(mode).toHaveValue('');
+    await expect(mode).toHaveValue('ask');
   }
-  await mode.selectOption('ask');
-  await click('重新生成');
-  await expect.poll(() => calls.findLast(c => c.action === 'pi.send').input.regenerate).toBe(true);
-  assert.ok(!Object.hasOwn(calls.findLast(c => c.action === 'pi.send').input, 'device_mode'));
-  await mode.selectOption('read');
-  await field('model').selectOption('beta');
-  await expect(mode).toHaveValue('');
+  await page.reload();
+  await expect(mode).toHaveValue('ask');
+  assert.deepEqual(calls.filter(c => c.op === 'pi_mode').map(c => c.data.device_mode), ['full', 'ask']);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+});
+
+test('Pi waits for a confirmed mode change and stops a stale tab from sending automatic requests', async t => {
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi], device_mode: 'full',
+      mode_revision: 'c'.repeat(32), device_tools: ['fs_write'] } } }),
+    'pi.send': r => r.fulfill({ status: 409, json: { error: 'pi_mode_changed' } }),
+    pi_mode: r => r.abort(),
+  });
+  await field('text').fill('示例消息');
+  await click('发送');
+  await expect(page.getByRole('alert')).toContainText('执行模式已变更');
+  await expect(field('text')).toHaveValue('示例消息');
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
+  await page.reload();
+  await field('device_mode').selectOption('ask');
+  await expect(page.locator('.st-permissions')).toContainText('刷新');
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
+  assert.equal(calls.filter(c => c.action === 'pi.send').length, 1);
+});
+
+test('Pi can disable an existing automatic grant while device tools are unavailable', async t => {
+  const { page, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi], device_mode: 'full',
+      mode_revision: 'd'.repeat(32), device_tools: [] } } }),
+    pi_mode: r => r.fulfill({ json: { item: { device_mode: 'ask', mode_revision: 'e'.repeat(32) } } }),
+  });
+  await expect(page.locator('.st-permissions')).toContainText('恢复授权后将自动执行');
+  await expect(field('text')).toBeDisabled();
+  await field('device_mode').selectOption('ask');
+  await expect(field('device_mode')).toHaveValue('ask');
+  await expect(field('device_mode')).toBeDisabled();
+  assert.deepEqual(calls.filter(c => c.op === 'pi_mode').map(c => c.data.device_mode), ['ask']);
 });
 
 test('Pi closes expired prompts without authorizing or resending operations', async t => {
@@ -351,12 +422,12 @@ test('Pi closes expired prompts without authorizing or resending operations', as
       tool: { name: 'fs_write', state: 'approval', arguments: { path: 'example.txt' }, call_id: 'expire', timeout_ms: 1100 },
     }) + '\n' }),
   });
-  await field('device_mode').selectOption('ask');
+  await expect(field('device_mode')).toHaveValue('ask');
   await field('text').fill('查询');
   await click('发送');
   await expect(page.getByRole('alert')).toContainText('确认已过期');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(field('device_mode')).toHaveValue('');
+  await expect(field('device_mode')).toHaveValue('ask');
   assert.equal(calls.filter(c => c.action === 'pi.send').length, 1);
   assert.ok(!calls.some(c => c.action === 'pi.approve'));
 });
@@ -367,9 +438,10 @@ test('Pi distinguishes a model reply from actual tool activity', async t => {
     'pi.send': r => r.fulfill({ contentType: 'application/x-ndjson',
       body: JSON.stringify({ result: { text: '回复', session_id: 'new', calls: [] } }) }),
   });
-  await field('device_mode').selectOption('ask');
+  await expect(field('device_mode')).toBeDisabled();
+  await expect(field('device_mode')).toHaveValue('ask');
+  await expect(field('device_mode').locator('option')).toHaveCount(1);
   await expect(page.getByText(/命令未授权/)).toBeVisible();
-  await field('device_mode').selectOption('read');
   await field('text').fill('检查设备');
   await click('发送');
   await expect(page.locator('.st-receipts')).toHaveText('本轮模型未调用设备工具。');

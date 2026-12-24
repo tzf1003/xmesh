@@ -211,6 +211,19 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(reply.Result, &fields) == nil && json.Unmarshal(fields["device_tools"], &names) == nil {
 			allowed := t.piTools(key, "ask")
 			fields["device_tools"] = asRaw(slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(allowed, name) }))
+			// Only the platform supplies the saved choice and revision.
+			delete(fields, "device_mode")
+			delete(fields, "mode_revision")
+			if string(fields["supports_full_access"]) == "true" && t.control != nil {
+				mode, err := t.control.readPiMode(t.control.db, t.id, key)
+				if err != nil {
+					reply.Error = "pi_tools_unavailable"
+				} else {
+					fields["device_mode"] = asRaw(mode.Mode)
+					fields["mode_revision"] = asRaw(mode.Revision)
+				}
+			}
+			delete(fields, "supports_full_access")
 			reply.Result = asRaw(fields)
 		}
 	}

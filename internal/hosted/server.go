@@ -64,6 +64,7 @@ type attempt struct {
 }
 
 type tenant struct {
+	piModeMu    sync.RWMutex // serializes preference changes with full-access permits
 	piScopes    []string
 	control     *controlStore
 	results     commandResults

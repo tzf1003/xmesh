@@ -64,6 +64,7 @@ type PiRename struct {
 type PiSend struct {
 	ProfileRevision uint64 `json:"profile_revision,omitempty"`
 	DeviceMode      string `json:"device_mode,omitempty"`
+	ModeRevision    string `json:"mode_revision,omitempty"`
 	// The platform fills Tools after checking the owner's grant for this device.
 	Tools      []string `json:"device_tools,omitempty"`
 	Regenerate bool     `json:"regenerate,omitempty"`
@@ -109,6 +110,15 @@ func PiToolKind(name string) string {
 		return "terminal"
 	}
 	return ""
+}
+
+// Both execution modes have the same ceiling. The mode only selects how
+// the owner authorizes calls. Older clients can still request read access.
+func PiExecutionMode(mode string) bool { return mode == "ask" || mode == "full" }
+
+func PiModeAllows(mode, name string) bool {
+	kind := PiToolKind(name)
+	return kind != "" && (PiExecutionMode(mode) || mode == "read" && kind == "read")
 }
 
 func (c Config) PiTools(terminal bool) []string {
@@ -290,7 +300,9 @@ func ParsePi(cmd Command) any {
 	case "pi.send":
 		var p PiSend
 		if !Decode(cmd.Input, &p) || !piID.MatchString(p.ProfileID) ||
-			(p.DeviceMode != "" && p.DeviceMode != "read" && p.DeviceMode != "ask") ||
+			(p.DeviceMode != "" && p.DeviceMode != "read" && !PiExecutionMode(p.DeviceMode)) ||
+			(p.DeviceMode == "full") != (p.ModeRevision != "") ||
+			(p.ModeRevision != "" && (len(p.ModeRevision) != 32 || !piID.MatchString(p.ModeRevision))) ||
 			(p.DeviceMode != "") != (p.ProfileRevision != 0) || p.ProfileRevision >= 1<<53 ||
 			(p.DeviceMode == "" && len(p.Tools) > 0) || len(p.Tools) > 32 ||
 			(p.Model != "" && !PiModelValid(p.Model)) || (p.SessionID != "" && !piID.MatchString(p.SessionID)) ||
@@ -299,8 +311,7 @@ func ParsePi(cmd Command) any {
 		}
 		seen := map[string]bool{}
 		for _, name := range p.Tools {
-			kind := PiToolKind(name)
-			if seen[name] || kind == "" || p.DeviceMode == "read" && kind != "read" {
+			if seen[name] || !PiModeAllows(p.DeviceMode, name) {
 				return nil
 			}
 			seen[name] = true

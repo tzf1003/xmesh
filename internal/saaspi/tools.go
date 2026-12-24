@@ -87,8 +87,7 @@ func (m *Manager) toolTurn(id string, in saaswire.PiSend, device *DeviceTools) *
 		return nil
 	}
 	for _, spec := range device.Specs {
-		if !slices.Contains(in.Tools, spec.Name) || saaswire.PiToolKind(spec.Name) == "" ||
-			in.DeviceMode == "read" && saaswire.PiToolKind(spec.Name) != "read" {
+		if !slices.Contains(in.Tools, spec.Name) || !saaswire.PiModeAllows(in.DeviceMode, spec.Name) {
 			return nil
 		}
 	}

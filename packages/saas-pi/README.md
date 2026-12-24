@@ -35,12 +35,12 @@ request identifier and is used by `pi.stop` to identify a running `pi.send`.
 | `pi.public_key` | `{}` | `{ "public_key": "base64-encoded 32 bytes" }` |
 | `pi.deploy` | `{ "sealed": "base64-encoded sealed bytes" }` | `{ "profile": profile }` |
 | `pi.remove` | `profile_id`, `revision` | `{ "ok": true }` |
-| `pi.profiles` | `{}` | `profiles`, optional `device_tools` and `device_files` |
+| `pi.profiles` | `{}` | `profiles`, optional `device_tools`, `device_files` and `supports_full_access` |
 | `pi.presets` | `{}` | `{ "presets": [...] }` |
 | `pi.runtime` | `{}` | Node and worker availability fields |
 | `pi.discover` or `pi.models` | `profile_id` | `models`, `model_names`, `truncated` |
 | `pi.test` | `profile_id`, optional `model` | `ok`, `latency_ms`, `model` |
-| `pi.send` | `profile_id`, `text`, optional `model`, `session_id`, `device_mode` with `profile_revision` | `session_id`, `session`, `text`, optional `calls` |
+| `pi.send` | `profile_id`, `text`, optional `model` and `session_id`. Device turns use `device_mode` and `profile_revision`. Only `full` also requires `mode_revision`. | `session_id`, `session`, `text`, optional `calls` |
 | `pi.send` regeneration | `profile_id`, `session_id`, `regenerate: true`, optional `model` | Updated text and session with original tool receipts |
 | `pi.approve` | `request_id`, `call_id`, boolean `allow` | `{ "ok": true }` |
 | `pi.stop` | `request_id` | `{ "stopped": boolean }` |
@@ -88,20 +88,39 @@ the device.
 
 ## Device tools
 
-Send `pi.send` to `/v1/pi/chat`. Omit `input.device_mode` for the default
-text-only turn. For a device turn, include the selected `input.profile_revision`
-from `pi.profiles`. An outdated revision returns `revision_conflict` before any
-provider request. The console resets the mode after each send. Older Pi agents
-that omit `device_tools` in `pi.profiles` continue to support text chat.
+The owner requests `pi.profiles` through `POST /v1/agent` for the selected
+device. The result lists the available `device_tools` and the local
+`device_files` grant. The platform consumes the agent's `supports_full_access`
+flag. When both sides support a saved execution mode, the platform returns
+`device_mode` and an opaque string `mode_revision` to the browser.
 
-- `read` allows automatic system queries and read-only file operations inside
-  the workspace, even when the device grants broader file access.
-- `ask` requires a separate decision for every call, including reads. File
-  tools can use device paths when `device_files` is enabled. Writes require
-  developer access and a platform write grant. A one-shot `exec_run` requires
-  developer access, local terminal approval and a platform `pty` grant for
-  the device. Commands run as the current OS user and can access resources
-  outside the workspace.
+- `ask` is the default. The owner reviews the exact arguments and decides
+  separately for every call, including reads.
+- `full` requires explicit confirmation when enabled. Pi then runs any
+  authorized Pi tool automatically until the owner switches back to `ask`.
+
+To change the mode, send `POST /v1/control` with `op: "pi_mode"`, `kind: "pi"`,
+the device ID in `id`, a unique `request_id` and the desired `data.device_mode`.
+Copy the current revision into `data.mode_revision` unchanged. Read the saved
+mode and revision from `item.device_mode` and `item.mode_revision`. The platform
+stores the selection per account, device and registration generation. It
+persists across messages, new conversations, model changes, browser sessions,
+page reloads and restarts. Binding the device again restores `ask`.
+
+Send `pi.send` to `POST /v1/pi/chat` with `input.device_mode` and the selected
+profile's `input.profile_revision`. Include `input.mode_revision` only for
+`full`. A mode conflict returns `pi_mode_changed`. Fetch `pi.profiles` again
+before continuing. Switching back to `ask` blocks stale `full` requests and
+any subsequent calls awaiting admission on an active `full` turn. Calls
+already admitted may have taken effect. A stale profile revision returns
+`revision_conflict` before any provider request.
+
+Both modes use the same permissions. File tools can use device paths when
+`device_files` is enabled and otherwise stay within the workspace. Writes
+require developer access and a platform write grant. A one-shot `exec_run`
+requires developer access, local terminal approval and a platform `pty` grant
+for the device. Commands run as the current OS user and can access resources
+outside the workspace.
 
 The platform supplies `device_tools` for the selected device and rejects
 client-supplied lists. The agent intersects that grant with local policy and
@@ -123,6 +142,12 @@ Each turn accepts up to eight calls, including declined calls. The agent
 truncates serialized tool results above 12 KiB and adds a truncation marker
 before sending them to the model. Results can contain file contents or command
 output. Approval time counts toward the turn timeout.
+
+For compatibility, the console offers only `ask` on `v0.1.0-saas.29` agents.
+If `pi.profiles` omits `device_tools`, the console offers text chat and prompts
+the owner to update the agent. Older clients can still omit `device_mode` for
+a text-only turn or send `read` for automatic system queries and read-only
+file operations within the workspace.
 
 ## Deployment and credentials
 
@@ -218,9 +243,12 @@ Tests use temporary state directories, a mocked credential service and local
 HTTP test servers to verify model discovery, session migration and management
 actions. `TestPiToolRoundTrip` exercises tool calls and result
 delivery in both streaming and non-streaming modes for all four protocols.
-`TestPiDeviceOwnerChannel` uses a real test agent to verify file reads,
-approved and declined writes, single-use decisions, history and regeneration.
-Local end-to-end checks also covered the console and test agent. Production
+`TestPiDeviceModes`, `TestPiDeviceSession` and `TestPiDevicePaths` check mode
+validation, effective grants and directory boundaries. `TestPiDeviceOwnerChannel`
+uses a real test agent to verify file reads, approved and declined writes,
+single-use decisions, history and regeneration. `TestPiDeviceModePersistence`
+checks the saved mode and revision across registrations. The console checks
+are in `internal/hostportal/studio.test.mjs`. Production
 deployment, the system credential service and live model providers require
 separate verification. The platform remains responsible for encrypted cloud
 storage, scheduling and dispatch.

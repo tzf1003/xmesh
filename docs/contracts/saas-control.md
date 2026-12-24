@@ -62,16 +62,26 @@ CI 绑定使用已保存的来源和结构化字段。粘贴的厂商命令仅�
 
 ### Pi 设备工具
 
-账号所有者向 `/v1/pi/chat` 提交 `action=pi.send`、`device_id`、唯一的 `request_id` 和 `input`。`input.device_mode` 只对本轮有效，省略时为纯对话。设备模式需要同时提交所选模型配置的 `input.profile_revision`。版本已变化时，Agent 在联系模型前返回 `revision_conflict`。`pi.profiles` 返回可用的 `device_tools` 和本机目录授权 `device_files`。支持 Pi 的旧 Agent 缺少工具字段时，控制台保留纯对话。
+账号所有者通过 `POST /v1/agent` 提交 `action=pi.profiles`、`device_id` 和 `input: {}`。结果中的 `device_tools` 列出可用工具，`device_files` 表示本机目录授权。支持保存执行模式时，平台还返回 `device_mode` 和字符串 `mode_revision`。平台按账号、设备和登记代次保存模式。后续消息、新对话、模型切换、页面刷新、跨浏览器访问和重启沿用该选择。重新绑定后默认使用 `ask`。
 
-- `read` 自动执行已授权的系统查询和工作区文件读取。文件路径始终限于工作区。
-- `ask` 要求用户逐次确认，包括查询。文件工具按 `device_files` 使用设备目录或工作区。写入要求开发模式和平台文件写权限。单次命令 `exec_run` 要求开发模式、本机终端授权和覆盖当前设备的 `pty:<别名>` 权限。命令以当前系统用户身份运行，可访问工作区外的资源。
+- `ask`（逐次确认执行）要求用户逐次确认，包括查询和读取。
+- `full`（完整访问）由用户在开启时明确确认一次，之后 Pi 可自动调用所有已授权的 Pi 工具，直到用户手动切回 `ask`。
+
+设置执行模式使用 `POST /v1/control`，提交 `op=pi_mode`、`kind=pi`、设备 ID `id`、唯一的 `request_id`，以及 `data.device_mode` 和当前的 `data.mode_revision`。成功后从 `item.device_mode` 和 `item.mode_revision` 读取已保存的模式和版本。模式版本按字符串原样传递。
+
+发送消息时向 `POST /v1/pi/chat` 提交 `action=pi.send`、`device_id`、唯一的 `request_id` 和 `input`。设备工具请求携带 `input.device_mode` 和所选模型配置的 `input.profile_revision`。`input.mode_revision` 仅在 `full` 模式下传入且必填。模型配置版本不匹配时，Agent 在联系模型前返回 `revision_conflict`。
+
+平台在接收 `full` 请求和逐次放行工具调用时核对模式版本。切回 `ask` 后，平台拒绝旧页面的 `full` 请求和进行中 `full` 任务里尚未放行的调用。设置或使用模式时发生版本冲突会返回 `pi_mode_changed`，客户端应重新读取 `pi.profiles`。
+
+两种模式的工具授权范围相同。文件工具按 `device_files` 使用设备目录或工作区。写入要求开发模式和平台文件写权限。单次命令 `exec_run` 要求开发模式、本机终端授权和覆盖当前设备的 `pty:<别名>` 权限。命令以当前系统用户身份运行，可访问工作区外的资源。
 
 平台按设备登记和权限填充 `device_tools`，拒绝客户端指定的工具列表。Agent 只调用平台与本机共同授权的可用内置工具。每次调用都要通过平台的设备、套餐、限额和准入检查。Agent 收到本次放行回执后才执行。平台按对话和实际发起的工具调用分别计量。配置重载后旧工具会话失效。每轮最多串行调用 8 次，含拒绝的调用。设备将结果交给所选模型。工具不可用时返回 `pi_tools_unavailable`，超出次数上限时返回 `pi_tool_limit`。
 
 NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`approval` 事件附带 `call_id`、`arguments`、默认目录 `cwd` 和剩余时间 `timeout_ms`。控制台用独立请求 ID 向 `/v1/agent` 提交同一设备的 `pi.approve`，在 `input` 中传入原对话的 `request_id`、本次 `call_id` 和布尔值 `allow`。确认只适用于这次调用及原参数。过期或已使用的确认返回 `pi_approval_expired`。获准后进入 `running`，完成状态为 `done` 或 `error`，拒绝时为 `denied`。
 
-完整回复及 `pi.history` 中的助手消息可带 `calls`，每项只保存工具名和最终状态。空数组表示本轮开启了设备工具且实际调用为零。操作记录在设备上单独保存，读写异常时发送结果可带 `receipt_error: true`。回复正文可能引用结果。`regenerate: true` 只更新文字，保留原记录。失败或取消时，已执行的操作可能生效，请核实设备实际状态后再重试。
+完整回复及 `pi.history` 中的助手消息可带 `calls`，每项只保存工具名和最终状态。空数组表示本轮开启了设备工具且实际调用为零。操作记录在设备上单独保存，读写异常时发送结果可带 `receipt_error: true`。回复正文可能引用文件内容或命令输出。`regenerate: true` 只更新文字，保留原记录。可用 `pi.stop` 和原发送请求 ID 停止任务。切换模式、停止、失败或断线时，已放行的操作可能已经生效，请核实设备实际状态后再重试。
+
+兼容旧版时，控制台为 `v0.1.0-saas.29` Agent 仅提供 `ask`。缺少 `device_tools` 的旧版 Pi Agent 可继续文字对话，控制台提示更新。旧客户端省略 `device_mode` 时只生成文字，传入 `read` 时可自动执行已授权的系统查询和工作区内的只读文件操作。
 
 ### 发现经典版运行器
 

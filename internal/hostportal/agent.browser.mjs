@@ -193,6 +193,10 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
   await expect(page.locator('#agent-tabs')).toBeVisible();
   await page.click('[data-kind=pi]');
   await expect(field('model')).toHaveValue('mock-chat');
+  await expect(field('device_mode')).toHaveValue('ask');
+  await field('device_mode').selectOption('full');
+  await click('开启完整访问');
+  await expect(field('device_mode')).toHaveValue('full');
   for (const n of [1, 2, 3]) {
     if (n === 3) {
       await capture('pi');
@@ -200,6 +204,7 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
       await expect(page.locator('.st-message')).toHaveCount(0);
     }
     await expect(field('text')).toBeEnabled();
+    await expect(field('device_mode')).toHaveValue('full');
     await field('text').fill(`message ${n}`);
     await click('发送');
     await expect(page.locator('.st-message:not(.st-user):has(button)').last()).toContainText(`reply ${n}`, { timeout: 12000 });
@@ -222,14 +227,24 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
     await other.click('.manage:enabled');
     await expect(other.locator('#agent-tabs')).toBeVisible();
     await other.click('[data-kind=pi]');
+    const executionMode = other.getByRole('combobox', { name: '执行模式' });
+    await expect(executionMode).toHaveValue('full');
     await other.locator('.st-session').filter({hasText:'message 1'}).click();
     await expect(other.locator('.st-message').last()).toContainText('reply 2');
+    await expect(executionMode).toHaveValue('full');
+    await executionMode.selectOption('ask');
+    await expect(executionMode).toHaveValue('ask');
     await other.locator('.st-root [name=text]').fill('message 4');
     await other.getByRole('button',{name:'发送',exact:true}).click();
     await expect(other.locator('.st-message').last()).toContainText('reply 4', {timeout:12000});
     assert.deepEqual(turns, [1, 3, 1, 5]);
     if (process.env.XMESH_PORTAL_SCREENSHOTS) await other.screenshot({path:join(process.env.XMESH_PORTAL_SCREENSHOTS, 'loopback-resume.png'),fullPage:true});
   } finally { await second.close(); }
+  await page.click('[data-kind=overview]');
+  await page.click('.manage:enabled');
+  await expect(page.locator('#agent-tabs')).toBeVisible();
+  await page.click('[data-kind=pi]');
+  await expect(field('device_mode')).toHaveValue('ask');
   const databases = (await readdir(join(root,'edge'))).filter(n=>n.startsWith('control.sqlite3'));
   assert.ok(databases.length);
   for (const file of databases) {

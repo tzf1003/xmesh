@@ -40,6 +40,7 @@ const errors = new Map(Object.entries({
   readonly_device: '请更新设备上的 Agent，再切换到开发模式。', pi_failed: 'Pi 请求失败，请检查模型地址、凭据和设备运行环境。',
   pi_not_configured: '请先向这台设备下发可用的 Pi 配置。', quota_unavailable: '请检查本月 Pi 用量和套餐。',
   pi_tools_unavailable: '当前设备没有可用的授权工具，请检查设备权限并刷新。',
+  pi_mode_changed: '执行模式已变更，请刷新页面核对这台设备的设置。',
   pi_approval_expired: '本次确认已过期，请核对设备操作记录。',
   pi_tool_limit: '已达到本轮操作上限，请先核对设备操作记录。', pi_cancelled: '已停止本轮任务。',
   source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。',
@@ -331,6 +332,7 @@ function mount({ root, kind, id, api, signal, takeover, rejected }) {
   };
   async function chat(input, delta, onTool) {
     stream = new AbortController();
+    stop.textContent = input.device_mode === 'full' ? '停止任务' : '停止生成';
     stop.hidden = false;
     stop.scrollIntoView({ block: 'nearest' });
     try {
@@ -1159,6 +1161,29 @@ const piOperations = new Map(Object.entries({
 const operationStates = new Map(Object.entries({
   approval: '等待确认', running: '正在执行', done: '已完成', error: '执行失败', denied: '已拒绝', unknown: '结果待核对',
 }));
+function confirmPiAccess(device, access, signal) {
+  return new Promise(resolve => {
+    const dialog = el('dialog', 'st-approval');
+    const cancel = button('取消', () => dialog.close());
+    cancel.autofocus = true;
+    const heading = '开启完整访问';
+    dialog.setAttribute('aria-label', heading);
+    dialog.append(stack(el('h2', '', heading), title(deviceName(device)),
+      el('p', '', '这台设备的所有 Pi 对话都会自动执行已授权的操作。此设置会一直保留，直到你切回「逐次确认执行」。'),
+      note('当前权限 · ' + access),
+      note('授权运行命令后，Pi 可用当前系统用户的身份访问工作区外的文件和程序。文件内容和命令输出等工具结果会发送给所选模型。'),
+      row(cancel, button('开启完整访问', () => dialog.close('full'), 'primary'))));
+    const abort = () => dialog.close();
+    signal.addEventListener('abort', abort, { once: true });
+    dialog.onclose = () => {
+      signal.removeEventListener('abort', abort);
+      dialog.remove();
+      resolve(!signal.aborted && dialog.returnValue === 'full');
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
 function confirmPiCall(device, model, event, stream) {
   check(Number.isSafeInteger(event.timeout_ms) && event.timeout_ms > 0 && event.timeout_ms <= 75000);
   return new Promise(resolve => {
@@ -1218,24 +1243,57 @@ async function conversations(v) {
   const catalog = await send('pi.profiles');
   const profiles = arrayField(catalog, 'profiles');
   const tools = catalog.device_tools?.filter(name => piOperations.has(name)) || [];
-  const modes = [['', '纯对话']];
-  if (tools.some(name => ['sys_info', 'fs_list', 'fs_read', 'fs_stat', 'fs_glob', 'fs_grep', 'fs_sha256'].includes(name))) modes.push(['read', '只读检查']);
-  if (tools.length) modes.push(['ask', '逐次确认执行']);
-  const mode = select('device_mode', modes);
+  const validMode = item => ['ask', 'full'].includes(item?.device_mode) && /^[0-9a-f]{32}$/.test(item.mode_revision);
+  const persistent = validMode(catalog);
+  let savedMode = persistent ? catalog.device_mode : tools.length ? 'ask' : '';
+  let revision = catalog.mode_revision, uncertain = false;
+  const modes = [['ask', '逐次确认执行']];
+  if (persistent) modes.push(['full', '完整访问']);
+  const mode = select('device_mode', modes, savedMode);
+  mode.autocomplete = 'off';
   const scope = note('');
-  const permissions = tools.length ? bar(field('本轮模式', mode), scope) : note(catalog.device_tools ?
-    '设备工具已关闭，可在设备权限中查看。' : '当前支持纯对话，升级此设备的 Agent 后可使用设备工具。');
+  const permissions = savedMode ? bar(field('执行模式', mode), scope) : note(catalog.device_tools ?
+    '设备工具已关闭，可在设备权限中查看。' : '升级此设备的 Agent 后可使用设备工具。');
   permissions.classList.add('st-permissions');
+  const files = catalog.device_files ? '设备授权目录' : '工作区';
+  const modify = tools.some(name => ['fs_write', 'fs_edit', 'fs_mkdir', 'fs_move', 'fs_delete'].includes(name));
+  const access = [tools.includes('sys_info') && '系统信息', tools.some(name => name.startsWith('fs_')) &&
+    (files + (modify ? '可修改文件' : '文件只读')), tools.includes('exec_run') ? '可运行命令' : '命令未授权'].filter(Boolean).join(' · ');
   function describeMode() {
-    const files = catalog.device_files ? '设备授权目录' : '工作区';
-    const modify = tools.some(name => ['fs_write', 'fs_edit', 'fs_mkdir', 'fs_move', 'fs_delete'].includes(name));
-    const access = [tools.includes('sys_info') && '系统信息', tools.some(name => name.startsWith('fs_')) &&
-      (files + (modify ? '可修改文件' : '文件只读')), tools.includes('exec_run') ? '可运行命令' : '命令未授权'].filter(Boolean).join(' · ');
-    scope.textContent = !mode.value ? '需要 Pi 操作设备时，请选择本轮模式。' :
-      (mode.value === 'read' ? '自动查询已授权的系统信息或工作区文件。' : access + '。每次操作由你确认。') + '工具结果将发送给当前模型。';
+    mode.value = savedMode;
+    mode.disabled = !persistent || (!tools.length && savedMode !== 'full');
+    permissions.classList.toggle('st-full-access', savedMode === 'full');
+    scope.textContent = tools.length ? access + '。' +
+      (savedMode === 'full' ? '这台设备的所有对话将自动执行，直到手动切回。' : '每次操作由你确认。') +
+      '工具结果将发送给当前模型。' + (persistent ? '' : '升级 Agent 可开启完整访问。') :
+      '设备工具已关闭，请检查设备权限。' + (savedMode === 'full' ? '恢复授权后将自动执行。' : '');
   }
-  function resetMode() { mode.value = ''; describeMode(); }
-  mode.onchange = describeMode;
+  function requireModeRefresh() {
+    uncertain = mode.disabled = true;
+    mode.selectedIndex = -1;
+    scope.textContent = '请刷新页面核对执行模式后再发送。';
+    update();
+  }
+  mode.onchange = () => {
+    const next = mode.value;
+    mode.value = savedMode;
+    if (!persistent || uncertain || next === savedMode || (next === 'full' && !tools.length)) return;
+    run(async () => {
+      if (next === 'full' && !await confirmPiAccess(v.local, access, v.signal)) return;
+      try {
+        const { item } = await v.control('pi_mode', { id: v.local.device_id, request_id: requestID(),
+          data: { device_mode: next, mode_revision: revision } });
+        check(validMode(item) && item.device_mode === next && item.mode_revision !== revision);
+        savedMode = next;
+        revision = item.mode_revision;
+        describeMode();
+      } catch (err) {
+        requireModeRefresh();
+        throw err;
+      }
+    }, '正在切换执行模式…');
+  };
+  describeMode();
   let sessions, hasMore, index = 0;
   const pageSize = 12;
   const profile = select('profile', profiles.map(p => [p.id, p.name]));
@@ -1332,15 +1390,16 @@ async function conversations(v) {
     earlier.hidden = !before;
     const ready = !!active() && !!model.value && (!current || (current.model === model.value && current.profile_id === profile.value));
     unavailable.hidden = ready || !current;
-    text.disabled = submit.disabled = test.disabled = !ready;
+    test.disabled = !ready;
+    text.disabled = submit.disabled = !ready || uncertain || (persistent && !tools.length);
     revoke.disabled = !active();
     regenerate.hidden = !current || !ready || !last;
+    regenerate.disabled = submit.disabled;
     caption.textContent = current ? current.title || '未命名对话' : '新对话';
     info.textContent = active() ? `${active().base_url || ''} · 版本 ${active().revision}` : '';
     showList();
   }
   function start(origin = null) {
-    resetMode();
     history.querySelector('details')?.remove();
     parent = origin;
     current = before = last = null;
@@ -1366,7 +1425,6 @@ async function conversations(v) {
     const rows = messages.map(m => { check(typeof m.text === 'string'); return message(m.role, m.text, m.calls); });
     const oldHeight = history.scrollHeight;
     if (!cursor) {
-      resetMode();
       history.querySelector('details')?.remove();
       current = s;
       parent = null;
@@ -1386,8 +1444,10 @@ async function conversations(v) {
       check(!submit.disabled, '请先选择有效的配置和模型。');
       const input = { profile_id: profile.value, model: model.value, text: value };
       if (retry) Object.assign(input, { regenerate: true, text: '' });
-      else if (mode.value) Object.assign(input, { device_mode: mode.value, profile_revision: active().revision });
-      resetMode();
+      else if (savedMode && tools.length) {
+        Object.assign(input, { device_mode: savedMode, profile_revision: active().revision });
+        if (savedMode === 'full') input.mode_revision = revision;
+      }
       if (current || parent) input.session_id = sessionID(current || parent);
       if (!current) thread.replaceChildren();
       history.querySelector('details')?.remove();
@@ -1444,6 +1504,7 @@ async function conversations(v) {
         if (refresh) await fetchList(0).catch(v.report);
       } catch (error) {
         if (question) question.remove();
+        if (error?.code === 'pi_mode_changed') requireModeRefresh();
         response.remove();
         text.value = retry ? draft : value;
         if (calls.length) {

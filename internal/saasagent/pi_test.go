@@ -14,13 +14,19 @@ import (
 )
 
 func TestPiDeviceSession(t *testing.T) {
+	for _, mode := range []string{"ask", "full"} {
+		t.Run(mode, func(t *testing.T) { checkPiDeviceSession(t, mode) })
+	}
+}
+
+func checkPiDeviceSession(t *testing.T, mode string) {
 	o := settingsFixture(t)
 	o.Terminal = true
 	o.Binding.Peer.DeviceID = "platform"
 	s := bootSettings(t, o)
 	open := func(grants ...string) *saaspi.DeviceTools {
 		t.Helper()
-		d, closeSession, err := s.piSession(t.Context(), strings.Repeat("a", 32), saaswire.PiSend{DeviceMode: "ask", Tools: grants})
+		d, closeSession, err := s.piSession(t.Context(), strings.Repeat("a", 32), saaswire.PiSend{DeviceMode: mode, Tools: grants})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +95,7 @@ func asJSON(t *testing.T, value any) json.RawMessage {
 	return b
 }
 
-func TestPiDevicePathsRequireApprovalMode(t *testing.T) {
+func TestPiDevicePaths(t *testing.T) {
 	o := settingsFixture(t)
 	o.DeviceFiles = true
 	o.Binding.Peer.DeviceID = "platform"
@@ -98,13 +104,13 @@ func TestPiDevicePathsRequireApprovalMode(t *testing.T) {
 	if err := os.WriteFile(external, []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"read", "ask"} {
+	for _, mode := range []string{"read", "ask", "full"} {
 		d, closeSession, err := s.piSession(t.Context(), strings.Repeat("b", 32), saaswire.PiSend{DeviceMode: mode, Tools: []string{"fs_read"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		result, failed := d.Call(t.Context(), "fs_read", asJSON(t, map[string]string{"path": external}))
-		if failed != (mode == "read") || d.DeviceFiles != (mode == "ask") {
+		if failed != (mode == "read") || d.DeviceFiles != (mode != "read") {
 			t.Fatalf("mode=%s failed=%v result=%v", mode, failed, result)
 		}
 		if _, failed := d.Call(t.Context(), "fs_read", asJSON(t, map[string]string{"path": filepath.Join(o.State, "runtime.json")})); !failed {

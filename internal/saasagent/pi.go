@@ -37,6 +37,7 @@ func (s *Service) managePi(ctx context.Context, cmd saaswire.Command, in any, em
 		s.mu.RLock()
 		out.(map[string]any)["device_tools"] = s.settings.PiTools(s.opt.Terminal)
 		out.(map[string]any)["device_files"] = s.opt.DeviceFiles
+		out.(map[string]any)["supports_full_access"] = true
 		s.mu.RUnlock()
 	}
 	return out, code
@@ -49,7 +50,8 @@ func (s *Service) piSession(ctx context.Context, trace string, send saaswire.PiS
 	defer s.mu.RUnlock()
 	current := s.current
 	p := identity.Principal{Node: s.opt.Binding.Peer.DeviceID, OAuthClient: piClient, Tags: []string{"tag:ingress"}}
-	if send.DeviceMode == "ask" {
+	execution := saaswire.PiExecutionMode(send.DeviceMode)
+	if execution {
 		p.Tags = append(p.Tags, "tag:pi")
 	}
 	tr, err := current.Transport(ctx, p)
@@ -66,10 +68,10 @@ func (s *Service) piSession(ctx context.Context, trace string, send saaswire.PiS
 		return nil, nil, err
 	}
 	local := s.settings.PiTools(s.opt.Terminal)
-	d := &saaspi.DeviceTools{Platform: runtime.GOOS, DeviceFiles: s.opt.DeviceFiles && send.DeviceMode == "ask"}
+	d := &saaspi.DeviceTools{Platform: runtime.GOOS, DeviceFiles: s.opt.DeviceFiles && execution}
 	d.CWD = filepath.Join(s.opt.Workspace, filepath.FromSlash(s.settings.Directory), filepath.FromSlash(s.settings.DefaultCWD))
 	allowed := func(name string) bool {
-		return (saaswire.PiToolKind(name) == "read" || send.DeviceMode == "ask") && slices.Contains(local, name) && slices.Contains(send.Tools, name)
+		return saaswire.PiModeAllows(send.DeviceMode, name) && slices.Contains(local, name) && slices.Contains(send.Tools, name)
 	}
 	for _, tool := range tools {
 		if mcpmux.ToolBackend(tool) == "" && allowed(tool.Name) {
