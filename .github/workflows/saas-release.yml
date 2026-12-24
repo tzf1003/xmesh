@@ -66,7 +66,7 @@ jobs:
           test "$(raw/xmesh-saas-${VERSION}-linux-amd64 version)" = "xmesh-saas $VERSION"
           test "$(raw/xmesh-server-${VERSION}-linux-amd64 version)" = "xmesh-server $VERSION"
           go test -count=1 -race ./internal/saasupdate ./cmd/xmesh-saas ./cmd/xmesh-server
-          go test -count=1 -run TestEmbeddedPi ./internal/saaspi
+          go test -count=1 -run '^(TestEmbeddedPi|TestPiDeviceOwnerChannel|TestPiToolRoundTrip|TestPiIncompleteToolCall)$' ./internal/saaspi ./internal/hosted
           python3 -B -m unittest discover -s scripts/saas
       - uses: actions/upload-artifact@v4
         with:

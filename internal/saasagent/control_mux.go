@@ -2,13 +2,15 @@ package saasagent
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
-	"github.com/coder/websocket"
-	"github.com/tzf1003/xmesh/internal/saaslink"
-	"github.com/tzf1003/xmesh/internal/saaswire"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tzf1003/xmesh/internal/saaslink"
+	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *saaslink.Target) {
@@ -89,9 +91,28 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 			if strings.HasPrefix(cmd.Action, "link.") {
 				result, code = target.Command(cmd)
 			} else {
-				result, code = s.onceStream(call, cmd, func(delta string) {
-					if delta != "" && call.Err() == nil {
-						send(saaswire.Reply{ID: cmd.ID, Delta: delta})
+				result, code = s.onceStream(call, cmd, func(frame saaswire.Reply) {
+					if (frame.Delta != "" || frame.PiTool != nil) && call.Err() == nil {
+						frame.ID = cmd.ID
+						// A separate one-use receipt gates each local invocation on
+						// current platform admission, even for automatic reads.
+						if e := frame.PiTool; e != nil && e.State == "running" {
+							e.CallID = rand.Text()
+							ready := make(chan struct{})
+							mu.Lock()
+							receipts[e.CallID] = ready
+							mu.Unlock()
+							send(frame)
+							select {
+							case <-ready:
+							case <-call.Done():
+								mu.Lock()
+								delete(receipts, e.CallID)
+								mu.Unlock()
+							}
+							return
+						}
+						send(frame)
 					}
 				})
 			}

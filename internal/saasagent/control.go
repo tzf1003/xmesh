@@ -131,7 +131,7 @@ type outcome struct {
 func (s *Service) once(ctx context.Context, cmd saaswire.Command) (any, string) {
 	return s.onceStream(ctx, cmd, nil)
 }
-func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit func(string)) (any, string) {
+func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit func(saaswire.Reply)) (any, string) {
 	switch cmd.Action {
 	case "status", "pi.profiles", "pi.history", "pi.sessions", "ci.list", "ci.status", "connector.status":
 		return s.dispatch(ctx, cmd)

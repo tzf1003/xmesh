@@ -3,11 +3,36 @@ package saaswire
 import (
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/nacl/box"
 )
+
+func TestPiDeviceModes(t *testing.T) {
+	check := func(action, raw string, valid bool) {
+		t.Helper()
+		if (ParsePi(Command{Action: action, Input: json.RawMessage(raw)}) != nil) != valid {
+			t.Fatalf("%s: %s", action, raw)
+		}
+	}
+	for _, input := range []string{`"device_mode":"auto"`, `"device_tools":["sys_info"]`, `"device_mode":"read","device_tools":["exec_run"]`, `"device_mode":"read","device_tools":["fs_write"]`, `"device_mode":"ask","device_tools":["pty_open"]`, `"device_mode":"ask","device_tools":["fs_read","fs_read"]`} {
+		check("pi.send", `{"profile_id":"p","profile_revision":1,"text":"hi",`+input+`}`, false)
+	}
+	check("pi.send", `{"profile_id":"p","device_mode":"read","text":"query"}`, false)
+	check("pi.send", `{"profile_id":"p","profile_revision":1,"device_mode":"read","text":"query"}`, true)
+	check("pi.send", `{"profile_id":"p","profile_revision":1,"device_mode":"ask","device_tools":["exec_run"],"text":"query"}`, true)
+	check("pi.send", `{"profile_id":"p","profile_revision":1,"session_id":"s","device_mode":"ask","regenerate":true}`, false)
+	prefix := `{"request_id":"00112233445566778899aabbccddeeff","call_id":"abc"`
+	check("pi.approve", prefix+`}`, false)
+	check("pi.approve", prefix+`,"allow":false}`, true)
+	check("pi.approve", prefix+`,"allow":true,"arguments":{}}`, false)
+	c := Config{Access: "developer", DisabledTools: []string{"fs.write", "fs.read"}}
+	if slices.Contains(c.PiTools(true), "fs_write") || slices.Contains(c.PiTools(true), "fs_read") || slices.Contains(c.PiTools(false), "exec_run") || !slices.Contains(c.PiTools(true), "exec_run") {
+		t.Fatal("local grants")
+	}
+}
 
 func TestPiV2Envelope(t *testing.T) {
 	pub, priv, err := box.GenerateKey(rand.Reader)

@@ -214,6 +214,9 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 	hourly, concurrent, duration := (config.Quota{CallsPerHour: c.CallsPerHour, MaxConcurrent: c.MaxConcurrent, MaxCallDuration: c.MaxCallDuration}).Limits()
 	grants := map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}}
 	if s.opt.Terminal && c.Access == "developer" {
+		// Only the in-process Pi session can receive this tag. A shell command
+		// is a one-shot invocation subject to per-call owner confirmation.
+		grants["tag:pi"] = config.Grant{Tools: []string{"exec.run"}, Backends: []string{}}
 		grants["tag:console"] = config.Grant{Tools: []string{
 			"pty.open", "pty.read", "pty.write", "pty.resize", "pty.signal", "pty.close",
 		}, Backends: []string{}}
@@ -271,7 +274,9 @@ func (s *Service) activate(c saaswire.Config, persist bool) string {
 			stateRoot = parent
 		}
 		opts = append(opts, agent.WithDevicePaths(func(caller identity.Caller, r *cwd.Resolver) {
-			if caller.OAuthClient == saaswire.WorkspaceClient && !caller.Delegated && slices.Contains(caller.Tags, "tag:console") {
+			console := caller.OAuthClient == saaswire.WorkspaceClient && slices.Contains(caller.Tags, "tag:console")
+			pi := caller.OAuthClient == piClient && slices.Contains(caller.Tags, "tag:pi")
+			if !caller.Delegated && (console || pi) {
 				r.UseDevicePaths(stateRoot, s.opt.Workspace)
 			}
 		}))

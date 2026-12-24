@@ -60,6 +60,19 @@ Agent 通过 `update.v2` 声明指定版本更新能力。平台发送 `update.a
 
 CI 绑定使用已保存的来源和结构化字段。粘贴的厂商命令仅用于解析。来源禁用或过期会阻止新绑定，已注册的运行器需单独暂停或解绑。GitHub App 方式使用安装访问令牌，请按令牌有效期更新。隔离模式需 Docker 和 `XMESH_SAAS_CI_<PROVIDER>_IMAGE` 指定的可信摘要镜像。主机模式请先核对执行账户、工具链及仓库权限。GitLab、Gitea、Forgejo 需要设备具备对应官方运行器。已有 GitHub 实例请逐一核对原目录、启动入口及忙碌状态后再接管。建议提前暂停目标仓库的新作业调度。切换前会重新检查旧实例，提交前再次检查新进程。回滚期间已接单的新实例保留独占权，作业结束后再尝试恢复原服务。厂商调度与本机进程切换之间仍有时间差。
 
+### Pi 设备工具
+
+账号所有者向 `/v1/pi/chat` 提交 `action=pi.send`、`device_id`、唯一的 `request_id` 和 `input`。`input.device_mode` 只对本轮有效，省略时为纯对话。设备模式需要同时提交所选模型配置的 `input.profile_revision`。版本已变化时，Agent 在联系模型前返回 `revision_conflict`。`pi.profiles` 返回可用的 `device_tools` 和本机目录授权 `device_files`。支持 Pi 的旧 Agent 缺少工具字段时，控制台保留纯对话。
+
+- `read` 自动执行已授权的系统查询和工作区文件读取。文件路径始终限于工作区。
+- `ask` 要求用户逐次确认，包括查询。文件工具按 `device_files` 使用设备目录或工作区。写入要求开发模式和平台文件写权限。单次命令 `exec_run` 要求开发模式、本机终端授权和覆盖当前设备的 `pty:<别名>` 权限。命令以当前系统用户身份运行，可访问工作区外的资源。
+
+平台按设备登记和权限填充 `device_tools`，拒绝客户端指定的工具列表。Agent 只调用平台与本机共同授权的可用内置工具。每次调用都要通过平台的设备、套餐、限额和准入检查。Agent 收到本次放行回执后才执行。平台按对话和实际发起的工具调用分别计量。配置重载后旧工具会话失效。每轮最多串行调用 8 次，含拒绝的调用。设备将结果交给所选模型。工具不可用时返回 `pi_tools_unavailable`，超出次数上限时返回 `pi_tool_limit`。
+
+NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`approval` 事件附带 `call_id`、`arguments`、默认目录 `cwd` 和剩余时间 `timeout_ms`。控制台用独立请求 ID 向 `/v1/agent` 提交同一设备的 `pi.approve`，在 `input` 中传入原对话的 `request_id`、本次 `call_id` 和布尔值 `allow`。确认只适用于这次调用及原参数。过期或已使用的确认返回 `pi_approval_expired`。获准后进入 `running`，完成状态为 `done` 或 `error`，拒绝时为 `denied`。
+
+完整回复及 `pi.history` 中的助手消息可带 `calls`，每项只保存工具名和最终状态。空数组表示本轮开启了设备工具且实际调用为零。操作记录在设备上单独保存，读写异常时发送结果可带 `receipt_error: true`。回复正文可能引用结果。`regenerate: true` 只更新文字，保留原记录。失败或取消时，已执行的操作可能生效，请核实设备实际状态后再重试。
+
 ### 发现经典版运行器
 
 `ci.list` 和 `ci.discover` 只读检查当前系统用户的经典版配置目录。Windows 使用 `%APPDATA%\xmesh`，Linux 使用 `$XDG_CONFIG_HOME/xmesh`（默认 `~/.config/xmesh`），macOS 使用 `~/Library/Application Support/xmesh`。每次发现都会重新查找 `<节点>/ci/<绑定>/<实例编号>/.runner`，保留已有的直接安装目录及 macOS 登录项发现。设备端可用 `XMESH_SAAS_CI_RUNNER_DIRS` 指定本机绝对目录列表，替代默认发现范围。Windows 用分号分隔，其他系统用冒号。更改后请重启 Agent。

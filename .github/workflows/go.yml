@@ -116,7 +116,7 @@ jobs:
         run: |
           npm ci --prefix packages/saas-pi --no-audit --no-fund
           npm run build --prefix packages/saas-pi
-          go test ./internal/saaspi -run TestEmbeddedPi -count=1
+          go test -count=1 -run '^(TestEmbeddedPi|TestPiDeviceOwnerChannel|TestPiToolRoundTrip|TestPiIncompleteToolCall)$' ./internal/saaspi ./internal/hosted
           python -B -m unittest discover -s scripts/saas
       - name: Install pinned Claude Code for the delegate injection test
         if: runner.os == 'Linux'

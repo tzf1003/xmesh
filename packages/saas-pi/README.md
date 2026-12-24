@@ -1,9 +1,9 @@
 # SaaS Pi device interface
 
 This package bundles the device-side Pi conversation worker used by
-`internal/saaspi`. The authenticated owner management channel carries requests
-and streamed text. Provider traffic goes directly from the device to the
-configured model endpoint.
+`internal/saaspi`. The authenticated owner management channel carries requests,
+replies, tool events and approvals. The device sends prompts and tool results
+directly to the selected model endpoint.
 
 ## Build and verify
 
@@ -14,13 +14,15 @@ the Go agent.
 rtk npm --prefix packages/saas-pi ci --ignore-scripts --no-audit --no-fund
 rtk npm --prefix packages/saas-pi run build
 rtk env XMESH_PI_REQUIRE_BUNDLE=1 go test -mod=readonly -count=1 -race ./internal/saaspi ./internal/saaswire
+rtk env XMESH_PI_REQUIRE_BUNDLE=1 go test -mod=readonly -count=1 -race -run '^TestPiDevice' ./internal/saasagent ./internal/hosted
 ```
 
 The build writes a compressed CommonJS worker to
 `internal/saaspi/assets/worker.cjs.gz`, which is embedded in the Go binary.
 Each invocation extracts it to the private Pi state directory and removes the
-temporary file after use. The worker receives its request through standard
-input and returns newline-delimited JSON frames through standard output.
+temporary file after use. The worker reads the initial request and subsequent
+tool results from standard input. It writes tool requests and reply frames to
+standard output. Both directions use newline-delimited JSON.
 
 ## Management actions
 
@@ -33,22 +35,24 @@ request identifier and is used by `pi.stop` to identify a running `pi.send`.
 | `pi.public_key` | `{}` | `{ "public_key": "base64-encoded 32 bytes" }` |
 | `pi.deploy` | `{ "sealed": "base64-encoded sealed bytes" }` | `{ "profile": profile }` |
 | `pi.remove` | `profile_id`, `revision` | `{ "ok": true }` |
-| `pi.profiles` | `{}` | `{ "profiles": [profile, ...] }` |
+| `pi.profiles` | `{}` | `profiles`, optional `device_tools` and `device_files` |
 | `pi.presets` | `{}` | `{ "presets": [...] }` |
 | `pi.runtime` | `{}` | Node and worker availability fields |
 | `pi.discover` or `pi.models` | `profile_id` | `models`, `model_names`, `truncated` |
 | `pi.test` | `profile_id`, optional `model` | `ok`, `latency_ms`, `model` |
-| `pi.send` | `profile_id`, optional `model`, optional `session_id`, `text` | `session_id`, `session`, `text` |
-| `pi.send` regeneration | `profile_id`, `session_id`, `regenerate: true` | New assistant text and updated session |
+| `pi.send` | `profile_id`, `text`, optional `model`, `session_id`, `device_mode` with `profile_revision` | `session_id`, `session`, `text`, optional `calls` |
+| `pi.send` regeneration | `profile_id`, `session_id`, `regenerate: true`, optional `model` | Updated text and session with original tool receipts |
+| `pi.approve` | `request_id`, `call_id`, boolean `allow` | `{ "ok": true }` |
 | `pi.stop` | `request_id` | `{ "stopped": boolean }` |
 | `pi.sessions` | optional `query`, `profile_id`, `offset`, `limit` | `sessions`, `total`, optional `next_offset` |
 | `pi.history` | `session_id`, optional `before`, `limit` | `session`, `messages`, `total`, `next_before` |
 | `pi.rename` | `session_id`, `title` | `{ "session": summary }` |
 | `pi.delete` | `session_id` | `{ "ok": true }` |
 
-An active streamed `pi.send` emits `delta` frames using its command ID and ends
-with a result frame. A configured `stream: false` suppresses intermediate
-deltas. The request remains cancellable while provider output is being read.
+Text chat streams `delta` frames using the command ID. Tool-enabled turns emit
+tool events as they happen and hold back text until the final answer. Setting
+`stream: false` suppresses text deltas and keeps tool events active. A final
+frame carries the result or error.
 
 A profile has the following public shape. `secret` is accepted only inside the
 sealed deployment and is never returned. `has_secret` is a status boolean.
@@ -81,6 +85,44 @@ Optional profile fields can be omitted. Supported protocol values are
 default model must belong to the assigned model list. Provider and model IDs,
 addresses, reasoning settings, sampling settings and limits are validated on
 the device.
+
+## Device tools
+
+Send `pi.send` to `/v1/pi/chat`. Omit `input.device_mode` for the default
+text-only turn. For a device turn, include the selected `input.profile_revision`
+from `pi.profiles`. An outdated revision returns `revision_conflict` before any
+provider request. The console resets the mode after each send. Older Pi agents
+that omit `device_tools` in `pi.profiles` continue to support text chat.
+
+- `read` allows automatic system queries and read-only file operations inside
+  the workspace, even when the device grants broader file access.
+- `ask` requires a separate decision for every call, including reads. File
+  tools can use device paths when `device_files` is enabled. Writes require
+  developer access and a platform write grant. A one-shot `exec_run` requires
+  developer access, local terminal approval and a platform `pty` grant for
+  the device. Commands run as the current OS user and can access resources
+  outside the workspace.
+
+The platform supplies `device_tools` for the selected device and rejects
+client-supplied lists. The agent intersects that grant with local policy and
+the built-in tools available in the active runtime. Calls run sequentially
+in a single device session. A runtime reload invalidates that session.
+Before execution the agent waits for a per-call platform admission receipt.
+The platform checks device eligibility, scopes, admission and quota. Each
+admitted call is metered separately from the conversation turn.
+
+The platform forwards each `pi_tool` frame as a `tool` object in the NDJSON
+stream. An `approval` event includes `name`, `call_id`, the default
+directory `cwd`, remaining `timeout_ms` and the exact `arguments`. Use a new request ID for `pi.approve` on `/v1/agent` for the
+same device. Set `input.request_id` to the original send ID, `input.call_id`
+to the pending call ID and `input.allow` to the owner's decision. An expired
+or reused decision returns `pi_approval_expired`. A declined call ends in
+`denied`. An executed call goes through `running` to `done` or `error`.
+
+Each turn accepts up to eight calls, including declined calls. The agent
+truncates serialized tool results above 12 KiB and adds a truncation marker
+before sending them to the model. Results can contain file contents or command
+output. Approval time counts toward the turn timeout.
 
 ## Deployment and credentials
 
@@ -142,35 +184,43 @@ pagination. Session listing supports pagination and case-insensitive full-text
 search through titles, model IDs and message text.
 
 Changing the selected profile, model or destination while continuing an
-existing session creates a linked session with `parent_id`; the source session
-is retained. Regeneration replaces the most recent assistant response in the
-same session. Rename and delete operate on a selected session. Existing
-single-session state is imported as session ID `legacy` when the Pi catalog is
-first initialized. Deleting the imported session also clears the legacy copy
-so it is not imported again.
+existing session creates a linked session with `parent_id` and retains the
+source session. The send result and assistant history can include `calls`.
+Each receipt stores only the tool name and final state. An empty array means
+the model used zero tools on a device turn. Receipts are stored separately for
+compatibility with older agents. The send result can flag `receipt_error: true`
+if the separate record could not be read or written. The assistant's text
+may quote tool output. Regeneration runs in text-only mode and replaces the
+last answer while preserving its receipts. Rename and delete operate on a
+selected session. Existing single-session state is imported as session ID
+`legacy` when the Pi catalog is first initialized. Deleting the imported
+session also clears the legacy copy so it is not imported again.
 
 The full stored history is retained subject to the per-session 128 MiB safety
 limit. Before a request, the device selects the most recent complete turns
 that fit the configured context window and output allowance. Input is limited
-to 16 KiB and assistant output to 32 KiB. Failed, cancelled, tool-call,
-truncated or over-limit responses are not committed as turns. Text is stored
-on the device and is sent to the configured provider when continuing a
-conversation.
+to 16 KiB and assistant output to 32 KiB. Only complete turns are committed.
+If a turn fails or is interrupted, earlier device operations can still have
+taken effect. Check the actual files and command outcomes before retrying.
+Continuing a conversation sends the selected history text to the provider.
 
 The agent cancels work on `pi.stop`, request cancellation, profile revocation
 and profile changes. A stop accepted before the atomic history commit leaves
 the turn uncommitted. Once that commit starts, `pi.stop` reports
 `stopped: false`. A same-session request is serialized. Per-profile
-concurrency defaults to one and can be configured up to eight. The outer
-management request deadline is 80 seconds; profile timeout can be set from one
-to 75 seconds.
+concurrency defaults to one and can be configured up to eight. The agent
+allows 80 seconds for the management request and up to 75 seconds for Pi.
+The profile can set a shorter timeout in whole seconds.
 
 ## Verification boundaries
 
 Tests use temporary state directories, a mocked credential service and local
-HTTP test servers. They verify protocol requests, streaming and non-streaming
-responses, model discovery, session migration and management actions. These
-checks do not establish operation against an installed device runtime, a real
-operating-system credential service, a live provider, or a cloud-to-device
-deployment path. The platform remains responsible for encrypted cloud storage,
-scheduling and dispatch.
+HTTP test servers to verify model discovery, session migration and management
+actions. `TestPiToolRoundTrip` exercises tool calls and result
+delivery in both streaming and non-streaming modes for all four protocols.
+`TestPiDeviceOwnerChannel` uses a real test agent to verify file reads,
+approved and declined writes, single-use decisions, history and regeneration.
+Local end-to-end checks also covered the console and test agent. Production
+deployment, the system credential service and live model providers require
+separate verification. The platform remains responsible for encrypted cloud
+storage, scheduling and dispatch.

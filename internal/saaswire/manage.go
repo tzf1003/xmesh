@@ -82,6 +82,7 @@ type Heartbeat struct {
 	ReportedAt     time.Time `json:"reported_at"`
 }
 type Reply struct {
+	PiTool *PiToolEvent    `json:"pi_tool,omitempty"`
 	Delta  string          `json:"delta,omitempty"`
 	ID     string          `json:"id"`
 	Result json.RawMessage `json:"result,omitempty"`
@@ -156,6 +157,8 @@ func ErrorCode(code string) string {
 		return code
 	}
 	switch code {
+	case "pi_tools_unavailable", "pi_approval_expired", "pi_tool_limit":
+		return code
 	case "ci_runner_unverified", "ci_service_unavailable", "ci_handoff_timeout", "ci_takeover_pending":
 		return code
 	case "invalid_request", "agent_busy", "revision_conflict", "invalid_config", "apply_failed", "ci_unavailable", "ci_failed", "ci_not_allowed", "pi_not_configured", "pi_failed", "agent_unavailable", "audit_unavailable", "readonly_device", "connector_failed", "connector_unavailable", "authorization_required", "quota_unavailable", "ci_busy", "pi_unavailable", "pi_cancelled", "pi_not_found", "upgrade_required", "restart_required", "update_failed":

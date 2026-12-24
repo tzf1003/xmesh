@@ -21,6 +21,7 @@ type flight struct {
 	profile, session string
 	cancel           context.CancelFunc
 	committing       bool
+	pending          *approval
 }
 
 func (m *Manager) begin(id string, f flight, limit int) error {
@@ -81,6 +82,10 @@ func (m *Manager) beginCommit(id string, ctx context.Context) bool {
 // Manage is called only after owner-channel authorization. Parse again here so
 // a direct caller cannot select a URL, credential or history file via pi.send.
 func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command, emit func(string)) (any, string) {
+	return m.ManageWithTools(ctx, cmd, emit, nil)
+}
+
+func (m *Manager) ManageWithTools(ctx context.Context, cmd saaswire.Command, emit func(string), device *DeviceTools) (any, string) {
 	in := saaswire.ParsePi(cmd)
 	if in == nil {
 		return nil, "invalid_request"
@@ -93,14 +98,19 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command, emit func(st
 	var out result
 	var err error
 	switch v := in.(type) {
+	case saaswire.PiApproval:
+		if !m.approve(v) {
+			return nil, "pi_approval_expired"
+		}
+		out = result{"ok": true}
 	case saaswire.PiStop:
 		out = result{"stopped": m.stop(v.RequestID)}
 	case saaswire.PiSend:
-		out, err = m.execute(ctx, cmd, v, emit)
+		out, err = m.execute(ctx, cmd, v, emit, device)
 	case saaswire.PiTest:
-		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID, Model: v.Model, Text: "Reply with OK."}, nil)
+		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID, Model: v.Model, Text: "Reply with OK."}, nil, nil)
 	case saaswire.PiDiscover:
-		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID}, nil)
+		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID}, nil, nil)
 	default:
 		switch cmd.Action {
 		case "pi.presets":
@@ -121,7 +131,7 @@ func (m *Manager) Manage(ctx context.Context, cmd saaswire.Command, emit func(st
 			return nil, "pi_failed"
 		}
 		return map[string]any(out), ""
-	case ErrInvalid, ErrNotConfigured, errConflict, errBusy:
+	case ErrInvalid, ErrNotConfigured, errConflict, errBusy, errToolsUnavailable, errToolLimit:
 		return nil, err.Error()
 	case context.Canceled:
 		return nil, "pi_cancelled"
@@ -187,6 +197,9 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error)
 	if !ok {
 		return t, ErrNotConfigured
 	}
+	if in.DeviceMode != "" && in.ProfileRevision != p.Revision {
+		return t, errConflict
+	}
 	if in.Model == "" {
 		in.Model = p.DefaultModel
 	}
@@ -239,7 +252,7 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error)
 	}
 	return t, nil
 }
-func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire.PiSend, emit func(string)) (result, error) {
+func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire.PiSend, emit func(string), device *DeviceTools) (result, error) {
 	var t task
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -267,8 +280,19 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 	if t.Stream != nil && !*t.Stream {
 		emit = nil
 	}
+	var tools *toolTurn
+	if in.DeviceMode != "" {
+		tools = m.toolTurn(cmd.ID, in, device)
+		if tools == nil {
+			return nil, errToolsUnavailable
+		}
+		t.request.Tools = device.Specs
+		t.request.Platform = device.Platform
+		t.request.DeviceFiles = device.DeviceFiles
+		t.request.MaxCalls = maxToolCalls
+	}
 	start := time.Now()
-	text, err := m.stream(ctx, t.request, emit)
+	text, err := m.stream(ctx, t.request, emit, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +341,21 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 			return err
 		}
 		out = result{"session_id": s.ID, "session": s.summary, "text": text}
+		if tools != nil || in.Regenerate {
+			entries, loadErr := m.receipts(s)
+			if tools != nil {
+				out["calls"] = tools.receipts
+				if loadErr == nil {
+					entries[s.Turns-1] = tools.receipts
+					loadErr = m.save(ctx, receiptFile(s.ID), entries, maxThread)
+				}
+			} else if calls, ok := entries[s.Turns-1]; ok {
+				out["calls"] = calls
+			}
+			if loadErr != nil {
+				out["receipt_error"] = true
+			}
+		}
 		return nil
 	})
 	return out, err

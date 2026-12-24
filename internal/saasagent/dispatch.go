@@ -39,7 +39,7 @@ func (s *Service) statusSettings(only bool) map[string]any {
 func (s *Service) dispatch(ctx context.Context, cmd saaswire.Command) (out any, code string) {
 	return s.dispatchStream(ctx, cmd, nil)
 }
-func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit func(string)) (out any, code string) {
+func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit func(saaswire.Reply)) (out any, code string) {
 	if cmd.Action == "update.apply" || strings.HasPrefix(cmd.Action, "config.") || strings.HasPrefix(cmd.Action, "service.") {
 		s.management.Lock()
 		defer s.management.Unlock()
@@ -147,7 +147,7 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 			if target != "" && emit != nil {
 				progress = func(phase string, pct int) {
 					msg, _ := json.Marshal(saaswire.UpdateProgress{Phase: phase, Percent: pct})
-					emit(string(msg))
+					emit(saaswire.Reply{Delta: string(msg)})
 				}
 			}
 			link := hostwire.Link{Server: b.Server, FP: b.FP}
@@ -215,10 +215,7 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 			return s.manageConnector(ctx, cmd)
 		}
 		if strings.HasPrefix(cmd.Action, "pi.") {
-			if emit == nil {
-				emit = func(string) {}
-			}
-			return s.pi.Manage(ctx, cmd, emit)
+			return s.managePi(ctx, cmd, in, emit)
 		}
 		if strings.HasPrefix(cmd.Action, "ci.") {
 			if s.ci == nil {

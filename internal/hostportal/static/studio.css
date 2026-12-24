@@ -60,6 +60,15 @@
 .st-message { padding: 0 14px; }
 .st-message h3 { color: var(--teal); font-size: 14px; }
 .st-message .st-bar { margin-bottom: 6px; }
+.st-receipts { margin: 6px 0 10px; gap: 6px; }
+.st-panel .st-permissions { align-items: center; gap: 8px 14px; }
+.st-panel .st-permissions > .st-field { display: flex; align-items: center; flex: 0 0 auto; white-space: nowrap; gap: 10px; }
+.st-permissions .st-field > span { flex: none; }
+.st-root .st-permissions select { width: auto; }
+.st-permissions .st-note { flex: 1 1 235px; line-height: 1.6; }
+dialog.st-approval { width: min(600px, 100%); }
+.st-approval pre { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 38vh; margin: 0; background: #eff5fa; padding: 14px; border-radius: 10px; font-size: 14px; direction: ltr; }
+.st-approval .st-stack { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .st-user { justify-self: end; background: #eff5fa; border-radius: 14px 14px 2px 14px; max-width: 93%; min-width: min(152px, 90%); padding: 10px 16px 14px; }
 .st-user h3 { color: var(--text); }
 .st-plain, .st-prose :is(p, li, blockquote) { white-space: pre-wrap; color: var(--ink); font: inherit; line-height: 1.75; }

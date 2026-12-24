@@ -203,7 +203,9 @@ python3 docs/contracts/schemas/check_examples.py
 
 ### SaaS 管理通道
 
-`internal/hostportal/portal.test.mjs` 核对目录与审计周期选择、模板自动命名、资料复用及折叠配置的保存结果。`studio.test.mjs` 覆盖模型选择、凭据隔离、来源授权范围与运行器预览确认。`workspace.browser.mjs` 使用本地 Agent 验证目录点选、取消、应用与终端起始目录。
+[Pi 设备工具](contracts/saas-control.md#pi-设备工具)由 `TestPiDeviceModes`、`TestPiDeviceSession` 和 `TestPiDevicePathsRequireApprovalMode` 核对模式、权限交集、目录边界与配置重载。`TestPiToolConfirmation` 和 `TestPiWorkerToolLimits` 验证单次确认、拒绝、停止和调用限额。`TestPiToolRoundTrip` 使用本地模型接口验证四种协议的流式和非流式调用。`TestPiDeviceOwnerChannel` 通过账号管理通道核对配置版本、调用准入与计量、实际文件读写、拒绝、重复请求、历史回执和纯文字重新生成。`TestPiIncompleteToolCall` 核对模型输出截断或缺少有效调用结束标记时的行为。
+
+`internal/hostportal/portal.test.mjs` 核对目录与审计周期选择、模板自动命名、资料复用及折叠配置的保存结果。`studio.test.mjs` 覆盖模型选择、凭据隔离、来源授权范围与运行器预览确认，并核对 Pi 每轮模式重置、参数展示、确认与拒绝、中断提示和工具回执。`workspace.browser.mjs` 使用本地 Agent 验证目录点选、取消、应用与终端起始目录。
 
 `TestSaaSArchivedDownloads` 和 `TestSaaSArchiveIntegrity` 验证历史安装资源、当前更新目标、清单与文件一致性。`internal/hostportal/portal.test.mjs` 核对六平台复制的脚本版本、备用下载地址和校验顺序。
 

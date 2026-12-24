@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,7 @@ type attempt struct {
 }
 
 type tenant struct {
+	piScopes    []string
 	control     *controlStore
 	results     commandResults
 	id          string
@@ -281,6 +283,7 @@ func (p *Platform) getTenant(id string) (*tenant, error) {
 		return nil, e
 	}
 	t := &tenant{control: p.control, id: id, identity: key, trust: trust, reg: p.reg, billing: p.usage, surface: p.opts.Surface, admission: p.opts.Admission, usage: p.opts.Usage}
+	t.piScopes = slices.Concat(p.opts.Scopes, p.opts.SaaSWorkspaceGrants)
 	if e = t.reconcile(p.ctx); e != nil {
 		return nil, e
 	}

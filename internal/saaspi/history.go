@@ -84,6 +84,32 @@ func (m *Manager) thread(id string) (thread, error) {
 	}
 	return s, nil
 }
+
+// Older Agents strictly decode every thread when listing sessions. Keep
+// receipts separate and index by the immutable position of the user question.
+func receiptFile(id string) string { return "calls-" + id + ".json" }
+
+func (m *Manager) receipts(s thread) (map[int][]toolReceipt, error) {
+	entries := make(map[int][]toolReceipt)
+	err := m.load(receiptFile(s.ID), maxThread, &entries)
+	if errors.Is(err, os.ErrNotExist) {
+		return entries, nil
+	}
+	if err != nil || entries == nil {
+		return nil, ErrState
+	}
+	for index, calls := range entries {
+		if index < 0 || index >= s.Turns || calls == nil || len(calls) > maxToolCalls {
+			return nil, ErrState
+		}
+		for _, receipt := range calls {
+			if saaswire.PiToolKind(receipt.Name) == "" || receipt.State != "done" && receipt.State != "error" && receipt.State != "denied" {
+				return nil, ErrState
+			}
+		}
+	}
+	return entries, nil
+}
 func (s thread) matches(query string) bool {
 	if query == "" || strings.Contains(strings.ToLower(s.Title+" "+s.Model), query) {
 		return true
@@ -141,12 +167,17 @@ func (m *Manager) sessions(ctx context.Context, q saaswire.PiSessions) (result, 
 }
 
 type message struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
+	Role  string        `json:"role"`
+	Text  string        `json:"text"`
+	Calls []toolReceipt `json:"calls,omitzero"`
 }
 
 func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 	s, err := m.thread(q.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := m.receipts(s)
 	if err != nil {
 		return nil, err
 	}
@@ -161,9 +192,9 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 	budget := saaswire.MaxMessage - 4096
 	for i := end - 1; i >= 0 && len(messages) < q.Limit; i-- {
 		t := s.History[i/2]
-		v := message{"user", t.User}
+		v := message{Role: "user", Text: t.User}
 		if i%2 == 1 {
-			v = message{"assistant", t.Assistant}
+			v = message{Role: "assistant", Text: t.Assistant, Calls: entries[i/2]}
 		}
 		raw, _ := json.Marshal(v)
 		budget -= len(raw) + 1
@@ -187,6 +218,9 @@ func (m *Manager) rename(ctx context.Context, p saaswire.PiRename) (result, erro
 func (m *Manager) deleteThread(p saaswire.PiSession) (result, error) {
 	if _, err := m.thread(p.SessionID); err != nil {
 		return nil, err
+	}
+	if err := os.Remove(filepath.Join(m.dir, receiptFile(p.SessionID))); err != nil && !os.IsNotExist(err) {
+		return nil, ErrState
 	}
 	if os.Remove(filepath.Join(m.dir, threadFile(p.SessionID))) != nil {
 		return nil, ErrState

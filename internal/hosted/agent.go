@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -204,6 +205,15 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 		parent = ch.ctx
 	}
 	reply := t.exchange(parent, id, ch, cmd)
+	if cmd.Action == "pi.profiles" && reply.Error == "" {
+		var fields map[string]json.RawMessage
+		var names []string
+		if json.Unmarshal(reply.Result, &fields) == nil && json.Unmarshal(fields["device_tools"], &names) == nil {
+			allowed := t.piTools(key, "ask")
+			fields["device_tools"] = asRaw(slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(allowed, name) }))
+			reply.Result = asRaw(fields)
+		}
+	}
 	slog.Info("agent management", "action", cmd.Action, "trace_id", cmd.ID, "tenant", t.id, "device", id, "success", reply.Error == "")
 	if reply.Error == "" && cmd.Action == "pi.chat" {
 		if err := t.billing.Record(t.id, int64(len(cmd.Input)), int64(len(reply.Result))); err != nil {

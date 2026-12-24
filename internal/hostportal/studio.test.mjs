@@ -238,6 +238,8 @@ test('Pi subset deployment previews online and offline devices', async t => {
 
 test('Pi history, continuation, regeneration and switching models keep separate contexts', async t => {
   const { page, click, field, call, calls, mobile } = await setup(t, 'pi/a');
+  await expect(page.getByText(/升级此设备的 Agent/)).toBeVisible();
+  await expect(field('device_mode')).toHaveCount(0);
   await page.getByText('原会话').click();
   await click('加载更早消息');
   await expect(page.locator('.st-message')).toHaveCount(4);
@@ -260,6 +262,118 @@ test('Pi history, continuation, regeneration and switching models keep separate 
   await expect.poll(() => calls.filter(c => c.action === 'pi.send').length).toBe(3);
   assert.deepEqual((await call('pi.send')).input, { profile_id: pi.id, model: 'beta', session_id: 'old', text: '新的问题' });
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+});
+
+test('Pi limits device access to the selected turn, displays receipts and confirms immutable actions', async t => {
+  const args = { path: 'demo.txt', content: '<b>device text</b>\u202e' };
+  const { page, click, field, calls, mobile } = await setup(t, 'pi/a', {
+    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi],
+      device_tools: ['sys_info', 'fs_read', 'fs_write', 'exec_run'], device_files: true } } }),
+    'pi.history': r => r.fulfill({ json: { result: { messages: [
+      { role: 'user', text: '查询' }, { role: 'assistant', text: '结果', calls: [{ name: 'sys_info', state: 'done' }] },
+    ] } } }),
+    'pi.send': (r, { input }) => {
+      const ask = input.device_mode === 'ask';
+      const name = ask ? 'fs_write' : 'sys_info';
+      const denied = input.text === 'decline';
+      const outcome = denied ? 'denied' : 'done';
+      const events = [];
+      if (ask) events.push({ tool: { name, state: 'approval', arguments: args, call_id: 'confirm-id', timeout_ms: 20000, cwd: '/workspace' } });
+      if (input.device_mode && !denied) events.push({ tool: { name, state: 'running' } });
+      if (input.device_mode) events.push({ tool: { name, state: outcome } });
+      events.push({ result: { text: '结果', session_id: 'old', calls: input.device_mode ? [{ name, state: outcome }] : undefined } });
+      return r.fulfill({ contentType: 'application/x-ndjson', body: events.map(x => JSON.stringify(x)).join('\n') });
+    },
+  });
+  const mode = field('device_mode');
+  await expect(mode).toHaveValue('');
+  await mode.selectOption('ask');
+  await page.getByText('原会话').click();
+  await expect(page.locator('.st-receipts')).toHaveText('查询系统信息 · 已完成');
+  await expect(mode).toHaveValue('');
+  await mode.selectOption('read');
+  await expect(page.getByText(/自动查询已授权的系统信息或工作区文件/)).toBeVisible();
+  await field('text').fill('check');
+  await click('发送');
+  await expect(page.locator('.st-receipts')).toHaveCount(2);
+  await expect(mode).toHaveValue('');
+  assert.equal(calls.findLast(c => c.action === 'pi.send').input.device_mode, 'read');
+  assert.ok(!calls.some(c => c.action === 'pi.approve'));
+  for (const decision of ['approve', 'decline', 'stop']) {
+    await mode.selectOption('ask');
+    await expect(page.getByText(/可运行命令/)).toBeVisible();
+    await field('text').fill(decision);
+    await click('发送');
+    const dialog = page.getByRole('dialog', { name: '确认写入文件' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('甲设备');
+    await expect(dialog).toContainText('/workspace');
+    await expect(dialog.locator('pre')).toContainText('<b>device text</b>\\u202e');
+    await expect(dialog.locator('b')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: '拒绝' })).toBeFocused();
+    const request = calls.findLast(c => c.action === 'pi.send');
+    assert.equal(request.input.device_mode, 'ask');
+    assert.equal(request.input.profile_revision, pi.revision);
+    assert.ok(!Object.hasOwn(request.input, 'device_tools'));
+    assert.ok(!calls.some(c => c.action === 'pi.approve' && c.input.request_id === request.request_id));
+    if (decision === 'approve' && evidence) await page.screenshot({ path: join(evidence, 'pi-approval.png') });
+    if (decision === 'decline') await mobile();
+    if (decision === 'stop') {
+      await click('停止任务');
+      await expect(page.getByRole('alert')).toContainText('已停止生成');
+      await expect(page.getByText('任务中断，请先核对设备操作再重试')).toBeVisible();
+      assert.equal(calls.filter(c => c.action === 'pi.approve').length, 2);
+    } else {
+      if (decision === 'decline') await page.keyboard.press('Escape');
+      else await click('允许这一次');
+      await expect(page.locator('.st-receipts').last()).toHaveText('写入文件 · ' + (decision === 'approve' ? '已完成' : '已拒绝'));
+      const ack = calls.findLast(c => c.action === 'pi.approve');
+      assert.equal(ack.device_id, 'a');
+      assert.deepEqual(ack.input, { request_id: request.request_id, call_id: 'confirm-id', allow: decision === 'approve' });
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(mode).toHaveValue('');
+  }
+  await mode.selectOption('ask');
+  await click('重新生成');
+  await expect.poll(() => calls.findLast(c => c.action === 'pi.send').input.regenerate).toBe(true);
+  assert.ok(!Object.hasOwn(calls.findLast(c => c.action === 'pi.send').input, 'device_mode'));
+  await mode.selectOption('read');
+  await field('model').selectOption('beta');
+  await expect(mode).toHaveValue('');
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+});
+
+test('Pi closes expired prompts without authorizing or resending operations', async t => {
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi], device_tools: ['fs_write'] } } }),
+    'pi.send': r => r.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({
+      tool: { name: 'fs_write', state: 'approval', arguments: { path: 'example.txt' }, call_id: 'expire', timeout_ms: 1100 },
+    }) + '\n' }),
+  });
+  await field('device_mode').selectOption('ask');
+  await field('text').fill('查询');
+  await click('发送');
+  await expect(page.getByRole('alert')).toContainText('确认已过期');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(field('device_mode')).toHaveValue('');
+  assert.equal(calls.filter(c => c.action === 'pi.send').length, 1);
+  assert.ok(!calls.some(c => c.action === 'pi.approve'));
+});
+
+test('Pi distinguishes a model reply from actual tool activity', async t => {
+  const { page, click, field } = await setup(t, 'pi/a', {
+    'pi.profiles': r => r.fulfill({ json: { result: { profiles: [pi], device_tools: ['sys_info'] } } }),
+    'pi.send': r => r.fulfill({ contentType: 'application/x-ndjson',
+      body: JSON.stringify({ result: { text: '回复', session_id: 'new', calls: [] } }) }),
+  });
+  await field('device_mode').selectOption('ask');
+  await expect(page.getByText(/命令未授权/)).toBeVisible();
+  await field('device_mode').selectOption('read');
+  await field('text').fill('检查设备');
+  await click('发送');
+  await expect(page.locator('.st-receipts')).toHaveText('本轮模型未调用设备工具。');
+  if (evidence) await page.screenshot({ path: join(evidence, 'pi-device.png'), fullPage: true });
 });
 
 test('CI creates a GitHub source with one token and keeps the scope explicit', async t => {

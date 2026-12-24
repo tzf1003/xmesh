@@ -3,11 +3,14 @@ package hosted
 import (
 	"context"
 	"encoding/json"
-	"github.com/coder/websocket"
-	"github.com/tzf1003/xmesh/internal/saaswire"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tzf1003/xmesh/internal/oauth"
+	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 // One reader demultiplexes v2 replies. A cancelled browser never takes the
@@ -78,7 +81,7 @@ func (ch *agentChannel) startMux() {
 		}
 	}()
 }
-func (t *tenant) streamExchange(parent context.Context, id string, ch *agentChannel, cmd saaswire.Command, emit func(string) error) saaswire.Reply {
+func (t *tenant) streamExchange(parent context.Context, id string, ch *agentChannel, cmd saaswire.Command, emit func(saaswire.Reply) error) saaswire.Reply {
 	bad := saaswire.Reply{ID: cmd.ID, Error: "agent_unavailable"}
 	ctx, cancel := context.WithTimeout(parent, saaswire.CommandTimeout(cmd.Action))
 	defer cancel()
@@ -117,8 +120,9 @@ func (t *tenant) streamExchange(parent context.Context, id string, ch *agentChan
 			if !active() {
 				return bad
 			}
-			if r.Delta != "" {
-				if emit == nil || len(r.Result) > 0 || r.Error != "" || emit(r.Delta) != nil {
+			if r.Delta != "" || r.PiTool != nil {
+				if emit == nil || len(r.Result) > 0 || r.Error != "" ||
+					r.PiTool != nil && (cmd.Action != "pi.send" || r.Delta != "") || emit(r) != nil {
 					return bad
 				}
 				continue
@@ -147,6 +151,31 @@ func internalAction(cmd saaswire.Command) bool {
 	}
 	return false
 }
+
+// Match the selected account workspace, including its per-alias terminal grant.
+// A command runs as one confirmed argv invocation instead of owning a PTY.
+func (t *tenant) piTools(key commandKey, mode string) []string {
+	grant, ok := t.trust.Find(key.device)
+	tools := []string{}
+	if !ok || grant.Generation != key.generation || !oauth.Allows(t.piScopes, "", "devices_list", "") {
+		return tools
+	}
+	c := saaswire.Config{Access: "readonly"}
+	if mode == "ask" {
+		c.Access = "developer"
+	}
+	for _, name := range c.PiTools(true) {
+		scopeTool := name
+		if saaswire.PiToolKind(name) == "terminal" {
+			scopeTool = "pty_open"
+		}
+		if oauth.Allows(t.piScopes, grant.Alias, scopeTool, "") {
+			tools = append(tools, name)
+		}
+	}
+	return tools
+}
+
 func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Device string          `json:"device_id"`
@@ -159,14 +188,28 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd := saaswire.Command{ID: in.ID, Action: in.Action, Input: in.Input}
-	input := cmd.Parse()
-	if input == nil {
+	input, valid := cmd.Parse().(saaswire.PiSend)
+	if !valid || input.Tools != nil {
 		reject(w, 400, "invalid_request")
 		return
 	}
 	key, ok := t.authorizeCommand(w, r, in.Device, in.ID, in.Action)
 	if !ok {
 		return
+	}
+	if input.DeviceMode != "" {
+		input.Tools = t.piTools(key, input.DeviceMode)
+		if len(input.Tools) == 0 {
+			reject(w, 403, "pi_tools_unavailable")
+			return
+		}
+		release := t.maintenance.enter(in.Device, false)
+		if release == nil {
+			reject(w, 409, "agent_busy")
+			return
+		}
+		defer release()
+		cmd.Input = asRaw(input)
 	}
 	ch, prev := t.beginCommand(key, true, cmd.Action, input)
 	if ch == nil {
@@ -194,14 +237,80 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(w)
 	rc := http.NewResponseController(w)
 	sent := 0
-	reply := t.streamExchange(r.Context(), in.Device, ch, cmd, func(delta string) error {
-		sent += len(delta)
-		if err := enc.Encode(map[string]string{"delta": delta}); err != nil {
+	var meter *UsageEvent
+	var started time.Time
+	var activeTool, admissionError string
+	hadTool := false
+	finishTool := func(failed bool, size int) {
+		if meter == nil {
+			return
+		}
+		meter.Failed, meter.TxBytes, meter.Duration = failed, int64(size), time.Since(started)
+		if t.usage != nil {
+			t.usage(*meter)
+		}
+		if t.billing.Record(t.id, meter.RxBytes, meter.TxBytes) != nil {
+			admissionError = "quota_unavailable"
+		}
+		meter = nil
+	}
+	reply := t.streamExchange(r.Context(), in.Device, ch, cmd, func(frame saaswire.Reply) error {
+		sent += len(frame.Delta)
+		packet := record{"delta": frame.Delta}
+		var permit string
+		if e := frame.PiTool; e != nil {
+			if !slices.Contains(input.Tools, e.Name) || e.Bytes < 0 {
+				return http.ErrAbortHandler
+			}
+			hadTool = true
+			switch e.State {
+			case "approval", "denied":
+				if input.DeviceMode != "ask" || meter != nil {
+					return http.ErrAbortHandler
+				}
+			case "running":
+				if meter != nil || e.CallID == "" {
+					return http.ErrAbortHandler
+				}
+				info := TenantContext{TenantID: t.id, DeviceID: in.Device, TraceID: cmd.ID}
+				if !t.inPlan(in.Device) || !slices.Contains(t.piTools(key, input.DeviceMode), e.Name) || !t.admit(r.Context(), info, "call") {
+					admissionError = "pi_tools_unavailable"
+					return http.ErrAbortHandler
+				}
+				if t.billing.Admit(t.id) != nil || admissionError != "" {
+					admissionError = "quota_unavailable"
+					return http.ErrAbortHandler
+				}
+				meter = &UsageEvent{TenantContext: info, ToolGroup: toolGroup(e.Name, ""), RxBytes: int64(e.Bytes)}
+				started, activeTool = time.Now(), e.Name
+				permit, e.CallID = e.CallID, ""
+			case "done", "error":
+				if meter == nil || activeTool != e.Name {
+					return http.ErrAbortHandler
+				}
+				finishTool(e.State == "error", e.Bytes)
+			default:
+				return http.ErrAbortHandler
+			}
+			e.Bytes = 0
+			packet = record{"tool": e}
+		}
+		if err := enc.Encode(packet); err != nil {
 			return err
 		}
-		return rc.Flush()
+		if err := rc.Flush(); err != nil {
+			return err
+		}
+		if permit != "" {
+			return saaswire.Send(r.Context(), ch.conn, saaswire.Command{ID: permit, Action: "control.received", Input: json.RawMessage(`{}`)})
+		}
+		return nil
 	})
-	if sent > 0 || reply.Error == "" {
+	finishTool(true, 0)
+	if admissionError != "" {
+		reply.Error = admissionError
+	}
+	if hadTool || sent > 0 || reply.Error == "" {
 		if t.billing.Record(t.id, int64(len(in.Input)), int64(max(sent, len(reply.Result)))) != nil {
 			reply.Error = "quota_unavailable"
 		}

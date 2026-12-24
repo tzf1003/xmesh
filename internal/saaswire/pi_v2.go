@@ -62,11 +62,15 @@ type PiRename struct {
 	Title     string `json:"title"`
 }
 type PiSend struct {
-	Regenerate bool   `json:"regenerate,omitempty"`
-	ProfileID  string `json:"profile_id"`
-	Model      string `json:"model"`
-	SessionID  string `json:"session_id,omitempty"`
-	Text       string `json:"text"`
+	ProfileRevision uint64 `json:"profile_revision,omitempty"`
+	DeviceMode      string `json:"device_mode,omitempty"`
+	// The platform fills Tools after checking the owner's grant for this device.
+	Tools      []string `json:"device_tools,omitempty"`
+	Regenerate bool     `json:"regenerate,omitempty"`
+	ProfileID  string   `json:"profile_id"`
+	Model      string   `json:"model"`
+	SessionID  string   `json:"session_id,omitempty"`
+	Text       string   `json:"text"`
 }
 type PiTest struct {
 	ProfileID string `json:"profile_id"`
@@ -74,6 +78,51 @@ type PiTest struct {
 }
 type PiStop struct {
 	RequestID string `json:"request_id"`
+}
+
+type PiApproval struct {
+	RequestID string `json:"request_id"`
+	CallID    string `json:"call_id"`
+	Allow     *bool  `json:"allow"`
+}
+
+// A confirmation refers to one immutable pending call on one device.
+type PiToolEvent struct {
+	TimeoutMS int64           `json:"timeout_ms,omitempty"`
+	CWD       string          `json:"cwd,omitempty"`
+	Bytes     int             `json:"bytes,omitempty"`
+	Name      string          `json:"name"`
+	State     string          `json:"state"`
+	CallID    string          `json:"call_id,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+// Pi exposes only these built-ins. Transfer sessions and interactive shells
+// have a different lifetime than a single turn.
+func PiToolKind(name string) string {
+	switch name {
+	case "sys_info", "fs_list", "fs_stat", "fs_read", "fs_glob", "fs_grep", "fs_sha256":
+		return "read"
+	case "fs_write", "fs_edit", "fs_mkdir", "fs_move", "fs_delete":
+		return "write"
+	case "exec_run":
+		return "terminal"
+	}
+	return ""
+}
+
+func (c Config) PiTools(terminal bool) []string {
+	names := []string{}
+	for _, name := range c.Tools() {
+		name = strings.ReplaceAll(name, ".", "_")
+		if PiToolKind(name) != "" {
+			names = append(names, name)
+		}
+	}
+	if terminal && c.Access == "developer" {
+		names = append(names, "exec_run")
+	}
+	return names
 }
 
 const (
@@ -241,18 +290,34 @@ func ParsePi(cmd Command) any {
 	case "pi.send":
 		var p PiSend
 		if !Decode(cmd.Input, &p) || !piID.MatchString(p.ProfileID) ||
+			(p.DeviceMode != "" && p.DeviceMode != "read" && p.DeviceMode != "ask") ||
+			(p.DeviceMode != "") != (p.ProfileRevision != 0) || p.ProfileRevision >= 1<<53 ||
+			(p.DeviceMode == "" && len(p.Tools) > 0) || len(p.Tools) > 32 ||
 			(p.Model != "" && !PiModelValid(p.Model)) || (p.SessionID != "" && !piID.MatchString(p.SessionID)) ||
 			len(p.Text) > 16384 || strings.ContainsRune(p.Text, 0) {
 			return nil
 		}
+		seen := map[string]bool{}
+		for _, name := range p.Tools {
+			kind := PiToolKind(name)
+			if seen[name] || kind == "" || p.DeviceMode == "read" && kind != "read" {
+				return nil
+			}
+			seen[name] = true
+		}
 		if p.Regenerate {
-			if p.Text != "" || p.SessionID == "" {
+			if p.Text != "" || p.SessionID == "" || p.DeviceMode != "" {
 				return nil
 			}
 		} else if strings.TrimSpace(p.Text) == "" {
 			return nil
 		}
 		return p
+	case "pi.approve":
+		var p PiApproval
+		if Decode(cmd.Input, &p) && len(p.RequestID) == 32 && piID.MatchString(p.RequestID) && piID.MatchString(p.CallID) && p.Allow != nil {
+			return p
+		}
 	case "pi.test":
 		var p PiTest
 		if Decode(cmd.Input, &p) && piID.MatchString(p.ProfileID) && (p.Model == "" || PiModelValid(p.Model)) {

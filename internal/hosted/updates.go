@@ -351,7 +351,8 @@ func (c *controlStore) dispatchUpdate(ctx context.Context, t *tenant, j controlJ
 		return
 	}
 	cmd := saaswire.Command{ID: u.cmd, Action: "update.apply", Input: raw}
-	reply := t.streamExchange(ctx, j.device, ch, cmd, c.progressSink(u))
+	sink := c.progressSink(u)
+	reply := t.streamExchange(ctx, j.device, ch, cmd, func(frame saaswire.Reply) error { return sink(frame.Delta) })
 	switch reply.Error {
 	case "agent_busy", "ci_busy":
 		c.waitUpdate(u, reply.Error)
