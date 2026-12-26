@@ -57,6 +57,17 @@
 rtk xmesh-saas approve --server https://xs2api.com --terminal on --device-files on
 ```
 
+### 让 claude.ai 等 MCP 客户端执行命令
+
+默认情况下，OAuth 接入的 MCP 客户端只有系统信息和文件工具，没有 `exec_run`。按以下顺序开启。
+
+1. 平台运营者在 `xmesh-server` 的 `--scopes` 中加入 `exec:*`（或 `exec:<别名>`）并重启，例如 `--scopes 'devices:read sys:* fs:read:* exec:*'`。此上限对平台所有租户生效，各设备仍需单独开启。
+2. 将平台和目标设备更新到支持此开关的版本。
+3. 在「设备配置」选择「开发」，展开「高级选项 → 远程命令」，把「MCP 客户端执行命令」设为「开启」并应用。设备还需已授权交互式终端，见上一节。
+4. 在 MCP 客户端移除并重新添加连接器，在授权页核对权限包含 `exec`。已签发的令牌和已注册的客户端不会自动获得新权限。
+
+**开启后，客户端可直接以设备当前系统用户身份运行任意命令，平台不逐次询问。** 切回只读或关闭开关会立即移除该工具。如果连接器只显示 `devices_list`，先核对授权页的权限，再重新添加连接器。
+
 ## 持久安装和本地 MCP
 
 从 [SaaS 预发布](https://github.com/tzf1003/xmesh/releases/tag/saas-v0.1.0-saas.30) 获取对应平台的客户端及签名清单。受管安装、离线安装和签名验证见[发行手册](../scripts/saas/README.md)。首个预发布使用的[发行公钥](../scripts/saas/publisher.pub)指纹为 `SHA256:yUAeR/pizNofq5sV1wTGciyhHpoI5vooivze69rmPJc`。请通过可信渠道核对指纹。下面以命令已加入 PATH 为例，开发环境的 `rtk` 前缀在普通终端可以省略。

@@ -10,6 +10,7 @@ const limits = [
   ['max_file_size', '单文件上限', '如 256MiB、1GiB'], ['max_call_duration', '单次调用时长', '1s 至 24h'],
   ['calls_per_hour', '每小时调用次数', 1, 1000000], ['max_concurrent', '最大并发数', 1, 1024],
 ];
+const commands = [['mcp_exec', 'MCP 客户端执行命令', '']];
 const network = [
   ['route', '连接策略', ''], ['stun', 'STUN 地址', '公网主机:端口 或 off'], ['connector_port', '连接器回环端口', 1024, 65535],
   ['disable_udp', 'UDP 探测', ''],
@@ -21,7 +22,11 @@ const quality = [
   ['signal_timeout_ms', '信令超时（毫秒）', 1000, 30000], ['direct_timeout_ms', '直连超时（毫秒）', 250, 4000],
   ['relay_timeout_ms', '中继超时（毫秒）', 1000, 30000], ['stall_timeout_ms', '传输停滞超时（毫秒）', 1000, 45000],
 ];
-const options = [...limits, ...network, ...quality];
+const options = [...limits, ...commands, ...network, ...quality];
+// A switch submits true, or omits the field to keep the default.
+const switches = new Map([
+  ['disable_udp', [['', '开启'], ['true', '关闭']]], ['mcp_exec', [['', '关闭'], ['true', '开启']]],
+]);
 const presets = {
   ci_drain_seconds: [10, 30, 60, 75], default_cwd: ['.'],
   max_file_size: ['1MiB', '8MiB', '16MiB', '64MiB', '256MiB', '1GiB'],
@@ -41,6 +46,7 @@ function display(key, value) {
   if (key === 'disabled_tools') return '无';
   if (key === 'access') return value === 'readonly' ? '只读' : '开发';
   if (key === 'disable_udp') return value ? '关闭' : '开启';
+  if (key === 'mcp_exec') return value ? '开启' : '关闭';
   if (key === 'log_level') return levels.get(value || '');
   if (key === 'route') return routes.get(value || '');
   return value || '默认';
@@ -94,8 +100,8 @@ function issue(config) {
   if (!['readonly', 'developer'].includes(config.access)) return ['access', '请选择访问权限。'];
   for (const [key, label, low, high] of options) {
     const value = config[key];
-    if (key === 'disable_udp') {
-      if (value !== undefined && typeof value !== 'boolean') return [key, '请核对 UDP 设置。'];
+    if (switches.has(key)) {
+      if (value !== undefined && typeof value !== 'boolean') return [key, `请核对${label}设置。`];
       continue;
     }
     if (value === undefined || value === '' || value === 0) continue;
@@ -192,13 +198,14 @@ function advanced(container) {
   });
   for (const [title, hint, specs] of [
     ['目录与调用限额 · 需要重载', '留空使用设备默认值。文件大小可填字节数或使用 KiB、MiB、GiB、TiB。', limits],
+    ['远程命令 · 需要重载', '开启后，获得 exec 授权的 MCP 客户端（如 claude.ai）可直接以设备当前用户身份运行任意命令，不逐次询问。需要开发模式和本机终端授权。', commands],
     ['网络与连接器 · 需要重启', '未指定的参数沿用设备默认值。重启期间连接会短暂中断。', network],
     ['弱网与超时 · 需要重载', '留空使用设备默认值。初始退避时间应小于或等于最大退避时间。', quality],
   ]) {
     const grid = section(title, hint);
     grid.className = 'option-grid';
     for (const [key, label, low, high, fallback] of specs) {
-      const choices = key === 'log_level' ? levels : key === 'route' ? routes : key === 'disable_udp' ? [['', '开启'], ['true', '关闭']] : null;
+      const choices = key === 'log_level' ? levels : key === 'route' ? routes : switches.get(key);
       const field = document.createElement(choices ? 'select' : 'input');
       field.name = key;
       if (choices) {
@@ -234,7 +241,7 @@ export function editor(form) {
     if (disabled.length) config.disabled_tools = disabled;
     for (const [key,,, high] of options) {
       const field = fields[key];
-      if (field.value || field.validity.badInput) config[key] = key === 'disable_udp' ? true : high ? field.valueAsNumber : field.value.trim();
+      if (field.value || field.validity.badInput) config[key] = switches.has(key) ? true : high ? field.valueAsNumber : field.value.trim();
     }
     return config;
   }

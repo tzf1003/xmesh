@@ -31,6 +31,7 @@ func (s *Service) statusSettings(only bool) map[string]any {
 		status["device_files"] = s.opt.DeviceFiles
 		status["terminal_approved"] = s.opt.Terminal
 		status["terminal_allowed"] = s.opt.Terminal && s.settings.Access == "developer"
+		status["mcp_exec_allowed"] = s.settings.MCPExecAllowed(s.opt.Terminal)
 		status["pending_config"] = s.pendingConfig()
 	}
 	return status

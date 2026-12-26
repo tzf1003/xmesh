@@ -58,6 +58,7 @@ type view struct {
 	peers     map[string]downstream
 	jobs      map[string]*refreshJob
 	refreshMu sync.Mutex
+	loaded    bool // guarded by refreshMu, set after the first complete wait
 	exposed   map[string][32]byte
 	catalog   []target
 }
@@ -79,8 +80,10 @@ func (t *tenant) newView(tok oauth.Token) *mcp.Server {
 				v.mu.Lock()
 				ready := len(v.catalog) > 0
 				v.mu.Unlock()
-				if method == "tools/list" || (!ready && r.(*mcp.CallToolRequest).Params.Name != "devices_list") {
-					v.refresh(ctx, upstream)
+				if method == "tools/list" {
+					v.refresh(ctx, upstream, nil)
+				} else if call := r.(*mcp.CallToolRequest).Params; !ready && call.Name != "devices_list" {
+					v.refresh(ctx, upstream, func() bool { return v.routable(call.Name, call.Arguments) })
 				}
 				if method == "tools/call" {
 					return t.metered(ctx, r.(*mcp.CallToolRequest).Params.Arguments, func(ctx context.Context) (mcp.Result, error) {
