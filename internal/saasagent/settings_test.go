@@ -407,7 +407,7 @@ func TestSettingsValidation(t *testing.T) {
 	for _, fields := range []string{
 		`"log_level":"silent"`, `"log_level":"DEBUG"`, `"ci_drain_seconds":-1`, `"ci_drain_seconds":76`, `"directory":" "`, `"default_cwd":" "`,
 		`"revision":0`, `"revision":9007199254740992`, `"access":"admin"`, `"retention_days":366`, `"default_cwd":"../other"`,
-		`"disabled_tools":["fs.write","fs.write"]`, `"disabled_tools":["exec.run"]`, `"disabled_tools":["fs_read"]`,
+		`"disabled_tools":["fs.write","fs.write"]`, `"disabled_tools":["pty.open"]`, `"disabled_tools":["fs_read"]`,
 		`"max_file_size":"unlimited"`, `"max_file_size":"0"`, `"max_file_size":"01B"`, `"max_file_size":"999999999TiB"`,
 		`"calls_per_hour":1000001`, `"max_concurrent":1025`, `"max_call_duration":"999ms"`, `"max_call_duration":"25h"`, `"max_call_duration":"+1s"`,
 		`"signal_timeout_ms":999`, `"signal_timeout_ms":30001`, `"direct_timeout_ms":249`, `"direct_timeout_ms":4001`,

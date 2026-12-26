@@ -119,15 +119,20 @@ func TestMCPExecFollowsDeveloperAccess(t *testing.T) {
 	for _, c := range []struct {
 		name, access string
 		noScope      bool
+		disabled     bool
 		want         bool
 	}{
-		{"developer", "developer", false, true},
-		{"readonly", "readonly", false, false},
-		{"no scope", "developer", true, false},
+		{"developer", "developer", false, false, true},
+		{"readonly", "readonly", false, false, false},
+		{"no scope", "developer", true, false, false},
+		{"disabled by owner", "developer", false, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, opt := startControlAgent(t, nil, nil)
 			input := record{"revision": 1, "access": c.access, "directory": ".", "retention_days": 31}
+			if c.disabled {
+				input["disabled_tools"] = []string{"exec.run", "exec.output"}
+			}
 			applyConfig(t, f, opt, input)
 			scopes := f.p.opts.Scopes
 			if c.noScope {
