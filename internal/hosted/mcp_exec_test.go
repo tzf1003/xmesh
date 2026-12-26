@@ -112,39 +112,32 @@ func applyConfig(t *testing.T, f *resultFixture, opt saasagent.Options, input re
 	}
 }
 
-// Commands need the owner's switch, developer access, the consent given on the
-// device and an exec scope. Dropping any one of them removes the tool.
-func TestMCPExecRequiresEveryGrant(t *testing.T) {
-	scopes := []string{"devices:read", "sys:*", "fs:read:*", "exec:*"}
+// Developer access is enough on the device. The client still needs an exec
+// scope, which the platform offers by default.
+func TestMCPExecFollowsDeveloperAccess(t *testing.T) {
 	const tool = "laptop__exec_run"
 	for _, c := range []struct {
-		name     string
-		terminal bool
-		access   string
-		enabled  bool
-		scopes   []string
-		want     bool
+		name, access string
+		noScope      bool
+		want         bool
 	}{
-		{"all", true, "developer", true, scopes, true},
-		{"switch off", true, "developer", false, scopes, false},
-		{"readonly", true, "readonly", true, scopes, false},
-		{"no device consent", false, "developer", true, scopes, false},
-		{"no scope", true, "developer", true, scopes[:3], false},
+		{"developer", "developer", false, true},
+		{"readonly", "readonly", false, false},
+		{"no scope", "developer", true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f, opt := startControlAgent(t, scopes, func(o *saasagent.Options) { o.Terminal = c.terminal })
-			input := record{"revision": 1, "access": c.access, "directory": ".", "retention_days": 30}
-			if c.enabled {
-				input["mcp_exec"] = true
-			} else {
-				input["retention_days"] = 31
-			}
+			f, opt := startControlAgent(t, nil, nil)
+			input := record{"revision": 1, "access": c.access, "directory": ".", "retention_days": 31}
 			applyConfig(t, f, opt, input)
+			scopes := f.p.opts.Scopes
+			if c.noScope {
+				scopes = []string{"devices:read", "sys:*", "fs:read:*"}
+			}
 			ten, err := f.p.getTenant(opt.Binding.TenantID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			client := viewClient(t, ten.newView(oauth.Token{ClientID: "claude", Family: "family", Scopes: c.scopes}))
+			client := viewClient(t, ten.newView(oauth.Token{ClientID: "claude", Family: "family", Scopes: scopes}))
 			names := listNames(t, client)
 			if !slices.Contains(names, "laptop__sys_info") || slices.Contains(names, tool) != c.want || slices.Contains(names, "laptop__pty_open") {
 				t.Fatal(names)

@@ -63,7 +63,7 @@
 
 ### 工具目录与调用
 
-`xmesh-server --surface` 选择平台向 MCP 客户端发布的工具形式，默认 `full`，可选 `unified`、`compact`。其他非空值启动失败。该参数独立于节点 Gateway 的 `tool_surface`。三个模式都按同一租户、设备登记、套餐上限和 OAuth scope 过滤目标，`devices_list` 需要 `devices:read`。平台 `--scopes` 默认 `devices:read sys:* fs:read:*`。
+`xmesh-server --surface` 选择平台向 MCP 客户端发布的工具形式，默认 `full`，可选 `unified`、`compact`。其他非空值启动失败。该参数独立于节点 Gateway 的 `tool_surface`。三个模式都按同一租户、设备登记、套餐上限和 OAuth scope 过滤目标，`devices_list` 需要 `devices:read`。平台 `--scopes` 默认 `devices:read sys:* fs:read:* exec:*`。
 
 下表以读取别名为 `workstation` 的设备上的 `marker.txt` 为例。各行都是 MCP `tools/call` 请求的 `params`。
 

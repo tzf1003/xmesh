@@ -182,10 +182,6 @@ func (s *Service) accept(ctx context.Context, p identity.Principal, tr mcp.Trans
 		// Only this authenticated platform transport can add the console grant.
 		// Private connectors and third-party MCP clients keep the ingress grant.
 		p.Tags = []string{"tag:ingress", "tag:console"}
-	} else {
-		// The platform checks the OAuth scope of these clients on every call.
-		// Private connectors arrive through acceptPrivate without this tag.
-		p.Tags = []string{"tag:ingress", "tag:mcp"}
 	}
 	_, err := s.current.ConnectDevice(ctx, p, tr)
 	return err
@@ -216,7 +212,13 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 		return nil, errors.New("invalid directory")
 	}
 	hourly, concurrent, duration := (config.Quota{CallsPerHour: c.CallsPerHour, MaxConcurrent: c.MaxConcurrent, MaxCallDuration: c.MaxCallDuration}).Limits()
-	grants := map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}}
+	ingress := c.Tools()
+	if c.Access == "developer" {
+		// Developer access includes commands. The platform and the private
+		// connector still require an exec scope from the calling client.
+		ingress = append(ingress, "exec.run", "exec.output")
+	}
+	grants := map[string]config.Grant{"tag:ingress": {Tools: ingress, Backends: []string{}}}
 	if s.opt.Terminal && c.Access == "developer" {
 		// Only the in-process Pi session can receive this tag. A shell command
 		// is a one-shot invocation subject to per-call owner confirmation.
@@ -224,9 +226,6 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 		grants["tag:console"] = config.Grant{Tools: []string{
 			"pty.open", "pty.read", "pty.write", "pty.resize", "pty.signal", "pty.close",
 		}, Backends: []string{}}
-	}
-	if c.MCPExecAllowed(s.opt.Terminal) {
-		grants["tag:mcp"] = config.Grant{Tools: []string{"exec.run", "exec.output"}, Backends: []string{}}
 	}
 	settings := map[string]any{
 		"default_cwd": resolved, "cwd_policy": cwd.Policy{Allow: []string{real}, Deny: []string{state}},

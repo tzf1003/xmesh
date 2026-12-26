@@ -15,7 +15,7 @@
 
 公网入口没有「关闭认证」的配置。每个已注册 client 的 scope 列表是它的全部权限，空 scope 表示只能完成 OAuth，不能调用工具。
 
-自托管动态客户端上限取 `ingress.oauth.dynamic_client_scopes`，缺省只有 `devices:read`。托管平台上限取 `--scopes`，缺省 `devices:read sys:* fs:read:*`，覆盖设备目录、系统信息和文件读取。托管注册省略 `scope` 使用动态上限，授权省略 `scope` 使用该客户端的允许项。授权页必须展示实际范围、资源和回调源，用户须主动勾选同意。请求只能收窄权限。
+自托管动态客户端上限取 `ingress.oauth.dynamic_client_scopes`，缺省只有 `devices:read`。托管平台上限取 `--scopes`，缺省 `devices:read sys:* fs:read:* exec:*`，覆盖设备目录、系统信息和文件读取。托管注册省略 `scope` 使用动态上限，授权省略 `scope` 使用该客户端的允许项。授权页必须展示实际范围、资源和回调源，用户须主动勾选同意。请求只能收窄权限。
 
 Gateway 用 PAT 代替 OAuth，与 `mesh.mode` 无关，不论绑定在哪个地址；入口不接受 PAT。PAT 绑定的 scope 语法与 OAuth scope 相同。
 

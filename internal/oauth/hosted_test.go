@@ -14,7 +14,7 @@ import (
 const (
 	hostedOrigin   = "https://mesh.example:8443"
 	hostedCallback = "http://127.0.0.1:4321/callback?app=cli"
-	hostedDefaults = "devices:read sys:* fs:read:*"
+	hostedDefaults = "devices:read sys:* fs:read:* exec:*"
 )
 
 func hostedOptions(t *testing.T, prefix, email string) Options {

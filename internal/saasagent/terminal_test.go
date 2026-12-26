@@ -83,7 +83,7 @@ func TestTerminalRequiresConsoleTransportAndDeveloperAccess(t *testing.T) {
 	s := bootSettings(t, o)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	wantExec := false
+	developer := false
 	check := func(client string, private, want bool) {
 		t.Helper()
 		local, remote := mcp.NewInMemoryTransports()
@@ -109,7 +109,7 @@ func TestTerminalRequiresConsoleTransportAndDeveloperAccess(t *testing.T) {
 		for _, tool := range tools {
 			have[tool.Name] = true
 		}
-		if !have["fs_read"] || have["exec_run"] != wantExec || have["pty_transfer"] || have["pty_list"] {
+		if !have["fs_read"] || have["exec_run"] != developer || have["pty_transfer"] || have["pty_list"] {
 			t.Fatal(have)
 		}
 		for _, name := range []string{"pty_open", "pty_write", "pty_read", "pty_resize", "pty_close"} {
@@ -127,20 +127,10 @@ func TestTerminalRequiresConsoleTransportAndDeveloperAccess(t *testing.T) {
 	if _, code := s.applyConfig(dev); code != "" {
 		t.Fatal(code)
 	}
+	developer = true
 	check("ordinary-client", false, false)
 	check(saaswire.WorkspaceClient, true, false)
 	check(saaswire.WorkspaceClient, false, true)
-	remote := s.settings
-	remote.MCPExec = true
-	if _, code := s.applyConfig(remote); code != "" {
-		t.Fatal(code)
-	}
-	// Only OAuth clients on the platform transport receive the command tools.
-	check("ordinary-client", true, false)
-	check(saaswire.WorkspaceClient, false, true)
-	wantExec = true
-	check("ordinary-client", false, false)
-	wantExec = false
 	if s.statusSettings(false)["terminal_allowed"] != true {
 		t.Fatal("local status should reflect the grant")
 	}
@@ -149,6 +139,7 @@ func TestTerminalRequiresConsoleTransportAndDeveloperAccess(t *testing.T) {
 	if _, code := s.applyConfig(c); code != "" {
 		t.Fatal(code)
 	}
+	developer = false
 	check(saaswire.WorkspaceClient, false, false)
 	if s.statusSettings(false)["terminal_allowed"] != false {
 		t.Fatal("read-only policy should suppress terminal access")

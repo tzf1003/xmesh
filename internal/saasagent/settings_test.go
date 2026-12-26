@@ -77,7 +77,7 @@ func TestSettingsApplyAndRollback(t *testing.T) {
 		t.Fatal(a.CWDPolicy, a.DefaultCWD)
 	}
 	grant := a.Authz["tag:ingress"]
-	if !slices.Equal(grant.Tools, c.Tools()) || slices.Contains(grant.Tools, "fs.download") || !slices.Contains(grant.Tools, "fs.write") || len(grant.Backends) != 0 || !slices.Equal(a.DisabledTools, c.DisabledTools) {
+	if !slices.Equal(grant.Tools, append(c.Tools(), "exec.run", "exec.output")) || slices.Contains(grant.Tools, "fs.download") || !slices.Contains(grant.Tools, "fs.write") || len(grant.Backends) != 0 || !slices.Equal(a.DisabledTools, c.DisabledTools) {
 		t.Fatal(grant, a.DisabledTools)
 	}
 	h, n, d := a.Quota.Limits()
@@ -277,7 +277,7 @@ func TestSettingsLocalCeiling(t *testing.T) {
 	c = s.settings
 	c.DisabledTools = c.Tools()
 	cfg, err := s.build(c)
-	if err != nil || len(cfg.Agent.Authz["tag:ingress"].Tools) != 0 {
+	if err != nil || !slices.Equal(cfg.Agent.Authz["tag:ingress"].Tools, []string{"exec.run", "exec.output"}) {
 		t.Fatal("disable all", err)
 	}
 	if err := os.Symlink(o.State, filepath.Join(o.Workspace, "project", "alias")); err != nil {
@@ -575,7 +575,7 @@ func TestSettingsRuntimePermissions(t *testing.T) {
 		for _, tool := range tools {
 			have[tool.Name] = true
 		}
-		if !have["fs_read"] || have["exec_run"] || have["fs_write"] != write || have["fs_download"] != download {
+		if !have["fs_read"] || have["exec_run"] != (s.settings.Access == "developer") || have["fs_write"] != write || have["fs_download"] != download {
 			t.Fatal(have)
 		}
 		return b

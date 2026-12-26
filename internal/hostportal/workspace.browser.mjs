@@ -161,7 +161,7 @@ async function workspace(t, scopes, flags, grants = '', initialBinary = SAAS_BIN
 }
 
 test('device settings select a nested workspace directory and keep the current draft until confirmation', options, async t => {
-  const { page, dir, click, check } = await workspace(t, 'devices:read sys:* fs:read:*', []);
+  const { page, dir, click, check } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', []);
   await mkdir(join(dir, 'src', '子目录'));
   await page.click('#devices .manage:enabled');
   const choice = page.locator('#directory-choice');
@@ -193,7 +193,7 @@ test('device settings select a nested workspace directory and keep the current d
 });
 
 test('workspace-only folder selection starts inside the active subdirectory and stops at its boundary', options, async t => {
-  const { page, dir, click } = await workspace(t, 'devices:read sys:* fs:read:*', ['--device-files', 'off']);
+  const { page, dir, click } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', ['--device-files', 'off']);
   await mkdir(join(dir, 'src', 'module'));
   await page.click('#devices .manage:enabled');
   await page.selectOption('#directory-choice', 'custom');
@@ -214,7 +214,7 @@ test('workspace-only folder selection starts inside the active subdirectory and 
 });
 
 test('account workspace calls local tools, manages files and maintains a real interactive PTY', options, async t => {
-  const { page, dir, click, nav, check, screenshot, startDevelopment } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
+  const { page, dir, click, nav, check, screenshot, startDevelopment } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', [], 'fs:write:* pty:*');
   await startDevelopment();
   await check('overview');
   await page.setViewportSize({ width: 320, height: 680 });
@@ -447,7 +447,7 @@ test('account workspace calls local tools, manages files and maintains a real in
 });
 
 test('platform scopes restrict file writes and explain terminal availability', options, async t => {
-  const { page, nav, check, agent } = await workspace(t, 'devices:read sys:* fs:read:*', []);
+  const { page, nav, check, agent } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', []);
   await nav('terminal');
   await expect(page.locator('.terminal-help')).toContainText('平台尚未开放终端');
   await expect(page.locator('.terminal-help')).toContainText('--saas-workspace-grants');
@@ -515,7 +515,7 @@ test('switching devices separates file state and a locally withdrawn PTY grant s
 });
 
 test('new bindings use developer mode for the terminal and preserve read-only mode on restart', options, async t => {
-  const { page, dir, click, nav, restart, setAccess, check } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
+  const { page, dir, click, nav, restart, setAccess, check } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', [], 'fs:write:* pty:*');
   await nav('files');
   await expect(page.locator('.file-access')).toHaveText('只读 · 前往设备配置');
   await check('readonly');
@@ -581,7 +581,7 @@ test('switching back to read-only ends another tab’s active terminal and remov
 });
 
 test('absolute navigation, editing and a real terminal follow the selected device directory', options, async t => {
-  const { page, dir, click, nav, check, screenshot, setAccess } = await workspace(t, 'devices:read sys:* fs:read:*', [], 'fs:write:* pty:*');
+  const { page, dir, click, nav, check, screenshot, setAccess } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', [], 'fs:write:* pty:*');
   const other = resolve(dir, '..', '项目 文档');
   await mkdir(other);
   const file = join(other, 'notes.md');
@@ -692,7 +692,7 @@ test('existing binding retains its access mode and local choices until explicitl
 });
 
 test('device navigation stays responsive during a slow automatic overview refresh', options, async t => {
-  const { page, nav } = await workspace(t, 'devices:read sys:* fs:read:*', []);
+  const { page, nav } = await workspace(t, 'devices:read sys:* fs:read:* exec:*', []);
   const row = page.locator('#devices li.online');
   const refresh = page.locator('#refresh');
   for (const kind of ['device', 'files', 'terminal', 'tools']) {

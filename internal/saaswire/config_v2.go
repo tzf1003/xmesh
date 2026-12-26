@@ -42,7 +42,6 @@ type Config struct {
 	Route           string   `json:"route,omitempty"`
 	STUN            string   `json:"stun,omitempty"`
 	ConnectorPort   int      `json:"connector_port,omitempty"`
-	MCPExec         bool     `json:"mcp_exec,omitempty"` // lets OAuth MCP clients with an exec scope run commands
 }
 
 var readTools = []string{"sys.info", "fs.read", "fs.download", "fs.list", "fs.glob", "fs.grep", "fs.stat", "fs.sha256"}
@@ -55,12 +54,6 @@ func (c Config) Tools() []string {
 		tools = append(tools, writeTools...)
 	}
 	return slices.DeleteFunc(tools, func(name string) bool { return slices.Contains(c.DisabledTools, name) })
-}
-
-// MCPExecAllowed reports whether MCP clients of the platform can run commands.
-// The owner's switch never exceeds the terminal consent given on the device.
-func (c Config) MCPExecAllowed(terminal bool) bool {
-	return c.MCPExec && terminal && c.Access == "developer"
 }
 
 var configDuration = regexp.MustCompile(`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`)

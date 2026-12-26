@@ -7,7 +7,7 @@
 | 入口 | `I` | 登录与动态注册缺省上限 |
 | --- | --- | --- |
 | 节点 `ingress` | `O` | 单主体 `Password`，无账号注册，缺省 `devices:read` |
-| [独立平台](hosted.md#ctr-hosted-01) | `O/t/<tenant>` | 邮箱、密码及显式同意，缺省 `devices:read sys:* fs:read:*` |
+| [独立平台](hosted.md#ctr-hosted-01) | `O/t/<tenant>` | 邮箱、密码及显式同意，缺省 `devices:read sys:* fs:read:* exec:*` |
 
 `oauth.Options.Issuer` 始终传 `O`，例如 `https://mesh.example:9443`。`HostedPrefix` 和 `HostedLogin func(email,password string) bool` 必须同时设置或同时省略。前缀匹配 `^/t/t-[0-9a-f]+$`，平台对其中的租户 ID 另要求 `^t-[a-f0-9]{12,64}$`。托管实例只调用回调，`Password` 和 `SetPassword` 不参与。回调验证账号并要求其租户与当前实例一致，成功也不签发控制台 Cookie。每个租户单独使用 `tenants/<tenant>/oauth` 作为 `StateDir`。
 
@@ -93,7 +93,7 @@ JSON 注册成功返回 201，含 `client_id` 和空格分隔的 `scope`。`clie
 ### 登录页与自动化验收
 
 1. 用注册时的回调和新的 `state` 发起上述 GET。`code_challenge` 为 `BASE64URL(SHA256(code_verifier))`，无填充。可选 `scope` 省略时展示并授予客户端允许的全部项，显式空串仅登录，越界返回 `400 invalid_scope`。托管 `resource` 可省略，提供时必须恰有一个且等于 `I/mcp`，否则 `400 invalid_target`。
-2. 保留 `xmesh_csrf` Cookie，读取隐藏表单字段 `csrf` 和表单 `action`。Cookie 的 Path 为 `<HostedPrefix>/oauth/authorize`，`Secure`、`HttpOnly`、`SameSite=Strict`，有效期 300 秒。页面展示客户端名、`#scopes`、`#callback`，托管页另有 `#resource` 和默认未勾选的同意框。托管注册与授权都省略 `scope` 时，在缺省配置下应看到 `devices:read sys:* fs:read:*`。
+2. 保留 `xmesh_csrf` Cookie，读取隐藏表单字段 `csrf` 和表单 `action`。Cookie 的 Path 为 `<HostedPrefix>/oauth/authorize`，`Secure`、`HttpOnly`、`SameSite=Strict`，有效期 300 秒。页面展示客户端名、`#scopes`、`#callback`，托管页另有 `#resource` 和默认未勾选的同意框。托管注册与授权都省略 `scope` 时，在缺省配置下应看到 `devices:read sys:* fs:read:* exec:*`。
 3. 向表单 action 原样 POST `application/x-www-form-urlencoded`。action 为 `<HostedPrefix>/oauth/authorize?<原始查询串>`，CSRF 绑定 Cookie 和原始查询串。自托管提交 `csrf`、`password`。托管提交 `csrf`、`email`、`password`、且恰有一个 `consent=yes`，不得把 scope 改放在表单正文里。CSRF 或同意无效返回 `400 invalid_request`，账号不匹配返回 `401 access_denied`。
 4. 成功消费 CSRF 后 302 到已验证的原 `redirect_uri`，回调带 `code`、原 `state`，托管另带 `iss=I`。客户端核对 `state` 和 `iss`。授权码有效 60 秒，只可成功兑换一次。
 

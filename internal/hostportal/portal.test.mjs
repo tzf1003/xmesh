@@ -1170,7 +1170,7 @@ test('device state, OAuth, metering, safe rendering, cancel and confirm revocati
   await page.click('#copy-mcp');
   assert.equal(await page.evaluate(() => window.copied), mcp);
   await page.click('#guide');
-  for (const scope of ['devices:read', 'sys:*', 'fs:read:*', 'tag:ingress']) await expect(page.locator('#oauth')).toContainText(scope);
+  for (const scope of ['devices:read', 'sys:*', 'fs:read:*', 'exec:*', 'tag:ingress']) await expect(page.locator('#oauth')).toContainText(scope);
   await page.keyboard.press('Escape');
   await page.locator('.revoke').first().click();
   await page.click('#revoke .close');
@@ -2055,32 +2055,6 @@ test('the owner switches workspace access in both directions without changing te
     await expect(page.locator('#config-apply')).toBeDisabled();
     await expect(page.locator('#device-terminal')).toHaveText('本机未授权');
   }
-});
-
-test('remote commands for MCP clients need a supporting Agent and an explicit confirmation', async t => {
-  const { page, open, status, requests, responses } = await managedV2(t);
-  status.terminal_approved = true;
-  await open();
-  await page.click('#config-form .advanced > summary');
-  await page.getByText('远程命令 · 需要重载', { exact: true }).click();
-  const field = page.locator('#config-form [name=mcp_exec]');
-  await expect(field).toHaveValue('');
-  await field.selectOption('true');
-  await page.click('#config-apply');
-  await expect(page.locator('#agent-error')).toContainText('请先更新 Agent');
-  assert.ok(!requests.some(r => r.action === 'config.preview'));
-
-  status.mcp_exec_allowed = false;
-  await page.click('#agent-refresh');
-  await expect(page.locator('#config-apply')).toBeEnabled();
-  await expect(field).toHaveValue('true');
-  const input = { ...status.config, mcp_exec: true };
-  responses['config.preview'] = { json: { result: { ok: true, revision: 8, mode: 'runtime_reload', restart_required: false } } };
-  await page.click('#config-apply');
-  await expect(page.locator('#confirm-text')).toContainText('不逐次询问');
-  await expect(page.locator('#confirm-text')).toContainText('切换到开发模式');
-  await expect(page.locator('#confirm-text')).toContainText('MCP 客户端执行命令  关闭 → 开启');
-  assert.deepEqual(requests.at(-1), statusInput('config.preview', input));
 });
 
 test('control v2 full config preview, staged reboot, rollback and kernel reload use distinct receipts', async t => {

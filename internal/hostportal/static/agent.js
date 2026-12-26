@@ -554,9 +554,6 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   }
 
   async function preview(session, input, stalePreview) {
-    if (input.mcp_exec && session.status.mcp_exec_allowed === undefined) {
-      return feedback('', '此设备的 Agent 版本不支持 MCP 执行命令，请先更新 Agent。');
-    }
     const { result } = await api('agent', { device_id: session.id, action: 'config.preview', request_id: requestID(), input }, {
       signal: session.controller.signal, timeoutMs: 90000,
     });
@@ -573,13 +570,10 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     if (session.status.config.access !== input.access) {
       effect += '生效时将断开已有工具连接和终端会话。';
       if (input.access === 'developer') {
+        effect += '获授权的 MCP 客户端可直接以设备当前用户身份运行命令，不逐次询问。';
         if (session.status.device_files) effect += '文件管理可编辑当前用户有权限的其他目录。';
         if (session.status.terminal_approved) effect += '平台允许时，终端将以设备当前用户身份运行 Shell。';
       }
-    }
-    if (input.mcp_exec && !session.status.config.mcp_exec) {
-      effect += '获得 exec 授权的 MCP 客户端将可以设备当前用户身份运行任意命令，不逐次询问。';
-      if (input.access !== 'developer' || !session.status.terminal_approved) effect += '切换到开发模式并在本机授权终端后才会生效。';
     }
     confirmAction(`${stage ? '暂存' : '应用'}配置版本 ${result.revision}？`,
       [effect, ...differences(session.status.config, input)].join('\n'), stage ? '确认暂存' : '确认应用', 'config.apply', input);
