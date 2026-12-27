@@ -23,7 +23,7 @@ type refreshJob struct {
 	cancel     context.CancelFunc
 	done       chan struct{}
 	dirty      bool
-	patient    bool // worth the long wait: the device has no published tools yet
+	patient    bool // worth the long wait: the device has not answered on this connection
 }
 
 func (v *view) close() {
@@ -71,10 +71,10 @@ func (t *tenant) openPeer(ctx context.Context, d deviceView, client string, opts
 // response publishes its own entries and generates tools/list_changed.
 //
 // Clients such as claude.ai keep a list without acting on list_changed. A list
-// therefore waits longer for a device that has no published tools yet, in a new
+// therefore waits longer for a device that has not answered yet, in a new
 // session or after its connection was replaced, so devices behind a slow relay
 // are not reported as having no tools. A device that outlasts that wait only
-// gets the short one until it answers, goes offline or missedFor passes.
+// gets the short one until it answers, reconnects or missedFor passes.
 // ready, if set, ends the wait as soon as the caller has what it needs.
 func (v *view) refresh(ctx context.Context, up *mcp.ServerSession, ready func() bool) {
 	v.await(ctx, func() []deviceView {
@@ -125,6 +125,12 @@ func (v *view) await(ctx context.Context, snapshot func() []deviceView, up *mcp.
 	}
 }
 
+// forget drops what was learned about a connection that is gone.
+func (v *view) forget(id string) {
+	delete(v.answered, id)
+	delete(v.missed, id)
+}
+
 // giveUp stops later lists from waiting long for devices that did not answer.
 func (v *view) giveUp(jobs map[string]*refreshJob) {
 	v.mu.Lock()
@@ -164,7 +170,12 @@ func (v *view) schedule(devices []deviceView, up *mcp.ServerSession) (map[string
 	// Whatever comes back after being offline is a new connection.
 	for id := range v.missed {
 		if !active[id].Online {
-			delete(v.missed, id)
+			v.forget(id)
+		}
+	}
+	for id := range v.answered {
+		if !active[id].Online {
+			v.forget(id)
 		}
 	}
 	var retired []*mcpmux.Bridge
@@ -172,12 +183,14 @@ func (v *view) schedule(devices []deviceView, up *mcp.ServerSession) (map[string
 		if d, ok := active[id]; !ok || p.generation != d.Generation || p.session.Closed() {
 			retired = append(retired, p.bridge)
 			delete(v.peers, id)
+			v.forget(id)
 		}
 	}
 	for id, job := range v.jobs {
 		if d, ok := active[id]; !ok || !d.Online || job.generation != d.Generation {
 			job.cancel()
 			delete(v.jobs, id)
+			v.forget(id)
 		}
 	}
 	keep := make([]target, 0, len(v.catalog))
@@ -197,8 +210,7 @@ func (v *view) schedule(devices []deviceView, up *mcp.ServerSession) (map[string
 		job := v.jobs[d.ID]
 		if job == nil {
 			ctx, cancel := context.WithTimeout(v.tenant.ctx, 10*time.Second)
-			published := slices.ContainsFunc(keep, func(r target) bool { return r.device.ID == d.ID })
-			job = &refreshJob{generation: d.Generation, cancel: cancel, done: make(chan struct{}), patient: !published && time.Since(v.missed[d.ID]) > missedFor}
+			job = &refreshJob{generation: d.Generation, cancel: cancel, done: make(chan struct{}), patient: !v.answered[d.ID] && time.Since(v.missed[d.ID]) > missedFor}
 			v.jobs[d.ID] = job
 			go v.refreshPeer(ctx, up, d, job, v.peers[d.ID])
 		}
@@ -236,6 +248,7 @@ func (v *view) refreshPeer(ctx context.Context, up *mcp.ServerSession, d deviceV
 	}
 	v.peers[d.ID] = p
 	delete(v.missed, d.ID)
+	v.answered[d.ID] = true
 	// Make a new slice: callers may still hold pointers into the last snapshot.
 	next := make([]target, 0, len(v.catalog)+len(tools))
 	for _, existing := range v.catalog {

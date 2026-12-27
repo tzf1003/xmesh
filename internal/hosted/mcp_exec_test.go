@@ -50,14 +50,16 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: mcp.NewServer(&mcp.Implementation{Name: "edge", Version: "1"}, nil),
-		jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, missed: map[string]time.Time{}, exposed: map[string][32]byte{}}
+		jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, answered: map[string]bool{}, missed: map[string]time.Time{}, exposed: map[string][32]byte{}}
 	defer v.close()
 	devices := []deviceView{}
-	add := func(id string, delay time.Duration) {
+	add := func(id string, delay time.Duration, tool bool) {
 		srv := mcp.NewServer(&mcp.Implementation{Name: id, Version: "1"}, nil)
-		srv.AddTool(&mcp.Tool{Name: "sys_info", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return result(map[string]string{}, false), nil
-		})
+		if tool {
+			srv.AddTool(&mcp.Tool{Name: "sys_info", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return result(map[string]string{}, false), nil
+			})
+		}
 		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 				if method == "tools/list" {
@@ -78,11 +80,13 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		v.mu.Lock() // earlier refresh jobs may still be running
 		v.peers[id] = downstream{1, bridge, devicelink.NewSession(id, nil)}
+		v.mu.Unlock()
 		devices = append(devices, deviceView{ID: id, Name: id, Online: true, Generation: 1})
 	}
-	add("slow", 1500*time.Millisecond)
-	add("fast", 0)
+	add("slow", 1500*time.Millisecond, true)
+	add("fast", 0, true)
 	all := func() []deviceView { return devices }
 	// A call to the healthy device leaves the wait before the slow one answers.
 	start := time.Now()
@@ -100,13 +104,26 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 		t.Fatal("later lists must keep the short wait")
 	}
 	// A device that joins or reconnects after the first list is waited for too.
-	add("late", 1500*time.Millisecond)
+	add("late", 1500*time.Millisecond, true)
 	v.await(ctx, all, nil, nil)
 	if !v.routable("late__sys_info", nil) {
-		t.Fatal("later list omitted a device without published tools")
+		t.Fatal("later list omitted a device that had not answered")
+	}
+	// An empty tool list is an answer too.
+	v.mu.Lock()
+	answered := v.answered["late"]
+	v.mu.Unlock()
+	if !answered {
+		t.Fatal("answer not recorded")
+	}
+	add("empty", 0, false)
+	v.await(ctx, all, nil, nil)
+	jobs, _ := v.schedule(devices, nil)
+	if jobs["empty"].patient {
+		t.Fatal("device without tools must not earn the long wait again")
 	}
 	// One that never answers costs the long wait only once.
-	add("hung", time.Hour)
+	add("hung", time.Hour, true)
 	v.await(ctx, all, nil, nil)
 	start = time.Now()
 	v.await(ctx, all, nil, nil)
@@ -118,11 +135,18 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 	devices[hung].Online = false
 	v.await(ctx, all, nil, nil)
 	devices[hung].Online = true
-	jobs, _ := v.schedule(devices, nil)
+	jobs, _ = v.schedule(devices, nil)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !jobs["hung"].patient {
 		t.Fatal("reconnected device kept the short wait")
+	}
+	// Retiring a connection forgets what it answered.
+	v.mu.Unlock()
+	_, retired := v.schedule(slices.DeleteFunc(slices.Clone(devices), func(d deviceView) bool { return d.ID == "late" }), nil)
+	v.mu.Lock()
+	if len(retired) != 1 || v.answered["late"] {
+		t.Fatal("retired connection kept its state")
 	}
 }
 
