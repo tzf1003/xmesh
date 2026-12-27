@@ -114,7 +114,7 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	}
 	switch o.Surface {
 	case "":
-		o.Surface = "full"
+		o.Surface = "unified"
 	case "full", "unified", "compact":
 	default:
 		return nil, errors.New("invalid tool surface")

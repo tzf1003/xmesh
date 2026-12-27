@@ -2,6 +2,7 @@ package hosted
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tzf1003/xmesh/internal/devicelink"
+	"github.com/tzf1003/xmesh/internal/hostclient"
+	"github.com/tzf1003/xmesh/internal/hostwire"
 	"github.com/tzf1003/xmesh/internal/mcpmux"
 	"github.com/tzf1003/xmesh/internal/oauth"
 	"github.com/tzf1003/xmesh/internal/saasagent"
@@ -115,7 +118,7 @@ func applyConfig(t *testing.T, f *resultFixture, opt saasagent.Options, input re
 // Developer access is enough on the device. The client still needs an exec
 // scope, which the platform offers by default.
 func TestMCPExecFollowsDeveloperAccess(t *testing.T) {
-	const tool = "laptop__exec_run"
+	const tool = "exec_run"
 	for _, c := range []struct {
 		name, access string
 		noScope      bool
@@ -144,21 +147,80 @@ func TestMCPExecFollowsDeveloperAccess(t *testing.T) {
 			}
 			client := viewClient(t, ten.newView(oauth.Token{ClientID: "claude", Family: "family", Scopes: scopes}))
 			names := listNames(t, client)
-			if !slices.Contains(names, "laptop__sys_info") || slices.Contains(names, tool) != c.want || slices.Contains(names, "laptop__pty_open") {
+			if !slices.Contains(names, "sys_info") || slices.Contains(names, tool) != c.want || slices.Contains(names, "pty_open") {
 				t.Fatal(names)
 			}
 			if !c.want {
 				return
 			}
-			cmd := map[string]any{"cmd": "id"}
+			cmd := map[string]any{"device": "laptop", "cmd": "id"}
 			want := "uid="
 			if runtime.GOOS == "windows" {
-				cmd, want = map[string]any{"cmd": "whoami"}, `\`
+				cmd, want = map[string]any{"device": "laptop", "cmd": "whoami"}, `\`
 			}
 			out, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: cmd})
 			if err != nil || out.IsError || !strings.Contains(string(asRaw(out.StructuredContent)), want) {
 				t.Fatal(err, string(asRaw(out)))
 			}
 		})
+	}
+}
+
+// The default list names each tool once, so it stays the same when a device
+// joins. A call to that device must work without listing the tools again.
+func TestUnifiedListReachesDeviceThatJoinsLater(t *testing.T) {
+	f, opt := startControlAgent(t, nil, nil)
+	ten, err := f.p.getTenant(opt.Binding.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitOnline := func(name string) {
+		t.Helper()
+		online := func(d deviceView) bool { return d.Name == name && d.Online }
+		for deadline := time.Now().Add(8 * time.Second); !slices.ContainsFunc(ten.devices(), online); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("device not online:", name)
+			}
+		}
+	}
+	waitOnline("laptop")
+	client := viewClient(t, ten.newView(oauth.Token{ClientID: "claude", Family: "family", Scopes: f.p.opts.Scopes}))
+	before := listNames(t, client)
+
+	var invite bootstrapInvite
+	if w := f.post("/v1/bootstrap", "{}"); w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &invite) != nil {
+		t.Fatal("bootstrap failed")
+	}
+	link, err := hostwire.ParseLink(invite.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := opt
+	second.Name = "desktop"
+	for _, dir := range []*string{&second.State, &second.Workspace} {
+		if *dir, err = filepath.EvalSymlinks(t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if second.Binding, err = hostclient.Bind(t.Context(), second.State, link, second.Name); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- saasagent.Run(t.Context(), second) }()
+	t.Cleanup(func() {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("Agent shutdown timed out")
+		}
+	})
+	waitOnline("desktop")
+
+	out, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "sys_info", Arguments: map[string]any{"device": "desktop"}})
+	if err != nil || out.IsError {
+		t.Fatal("call to the new device:", err, string(asRaw(out)))
+	}
+	if after := listNames(t, client); !slices.Equal(before, after) {
+		t.Fatal("tool list grew with the devices:", before, after)
 	}
 }
