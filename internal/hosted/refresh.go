@@ -122,13 +122,15 @@ func (v *view) setLoaded() {
 }
 
 // routable reports whether the device or tool that a call names is published.
+// A unified list keeps its names when devices join or reconnect, so a client can
+// name a device that this view has not loaded on its current connection.
 func (v *view) routable(name string, raw json.RawMessage) bool {
 	var in struct{ Device string }
 	_ = json.Unmarshal(raw, &in)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if in.Device != "" {
-		return slices.ContainsFunc(v.catalog, func(r target) bool { return r.device.Name == in.Device })
+		return slices.ContainsFunc(v.catalog, func(r target) bool { return r.device.Name == in.Device && !r.peer.session.Closed() })
 	}
 	_, ok := v.exposed[name]
 	return ok

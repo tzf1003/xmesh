@@ -430,7 +430,7 @@ func exercise(t *testing.T, mode string) {
 	if _, err := cloudSession.ListTools(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !has(call(cloudSession, "workstation__fs_read", read["arguments"], false), marker) {
+	if !has(call(cloudSession, "fs_read", map[string]any{"device": "workstation", "path": "marker.txt"}, false), marker) {
 		t.Fatal("cloud read")
 	}
 	id := opts[1].Binding.DeviceID

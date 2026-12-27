@@ -77,12 +77,9 @@ func (t *tenant) newView(tok oauth.Token) *mcp.Server {
 			if method == "tools/list" || method == "tools/call" {
 				upstream := r.GetSession().(*mcp.ServerSession)
 				v.once.Do(func() { go func() { _ = upstream.Wait(); v.close() }() })
-				v.mu.Lock()
-				ready := len(v.catalog) > 0
-				v.mu.Unlock()
 				if method == "tools/list" {
 					v.refresh(ctx, upstream, nil)
-				} else if call := r.(*mcp.CallToolRequest).Params; !ready && call.Name != "devices_list" {
+				} else if call := r.(*mcp.CallToolRequest).Params; call.Name != "devices_list" && !v.routable(call.Name, call.Arguments) {
 					v.refresh(ctx, upstream, func() bool { return v.routable(call.Name, call.Arguments) })
 				}
 				if method == "tools/call" {

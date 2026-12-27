@@ -56,7 +56,7 @@ func run() error {
 	certFile := flag.String("cert", "", "TLS certificate chain PEM")
 	keyFile := flag.String("key", "", "TLS private key PEM")
 	local := flag.Bool("local", false, "create a local development certificate on a loopback listener")
-	surface := flag.String("surface", "full", "MCP tool list: full, unified or compact")
+	surface := flag.String("surface", "unified", "MCP tool list: unified, compact or full")
 	scopes := flag.String("scopes", "devices:read sys:* fs:read:* exec:*", "space-separated OAuth scopes and baseline console permissions")
 	workspaceGrants := flag.String("saas-workspace-grants", "", "additional owner console permissions for managed SaaS Agents: fs:write:<device> and pty:<device>")
 	flag.Parse()

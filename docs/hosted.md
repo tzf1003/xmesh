@@ -61,7 +61,7 @@ rtk ./bin/xmesh-server --local --listen 127.0.0.1:9443 --state-dir "$HOME/.xmesh
 ```sh
 rtk ./xmesh-server --listen :443 --issuer https://mesh.example.com \
   --cert /etc/xmesh-server/fullchain.pem --key /etc/xmesh-server/key.pem \
-  --state-dir /var/lib/xmesh-server --surface unified
+  --state-dir /var/lib/xmesh-server
 ```
 
 - 如需在控制台提供下载，将版本目录与 `manifest.json` 放在专用只读卷，传入 `--client-dir <目录>`。清单结构为 `{"version":"1.2.3","sha256":{"linux-amd64":"<64 位小写十六进制>"}}`，对应 `1.2.3/xmesh-linux-amd64`。服务启动时校验清单及每个文件的摘要。每次更新使用新版本号，切换只读目录并重启服务。未配置时可使用已安装版的命令。
@@ -87,9 +87,9 @@ agent:
 
 | `--surface` | 调用方式 |
 | --- | --- |
-| `full`（默认） | 按设备列出，如 `workstation__fs_read` |
-| `unified` | 相同输入结构的工具合并，调用 `fs_read` 时传 `device` 和 `path`。有参数冲突时使用 `tools_search` 和 `tools_call` |
+| `unified`（默认） | 相同输入结构的工具合并，调用 `fs_read` 时传 `device` 和 `path`。有参数冲突时使用 `tools_search` 和 `tools_call` |
 | `compact` | 控制工具按权限列出。用 `tools_search` 查询设备和工具名，再用 `tools_call` 传 `device`、`tool`、`arguments` |
+| `full` | 按设备列出，如 `workstation__fs_read`。列表随设备数量成倍变长 |
 
 设备传输使用固定公钥的 WSS 和 `xmesh-link-v2`。120 秒内的短暂中断可恢复存活的逻辑会话。进程重启需要客户端重新初始化 MCP 会话，请先确认有副作用的调用状态再决定是否重试。Edge 终止 MCP，内层端到端加密字段处于保留状态。平台持久化账号、设备公钥、授权状态、订阅和计数，工具参数和结果仅在转发时处理。服务端返回随机的 `_meta["xmesh/trace_id"]`，可与设备本地审计的 `trace_id` 对账。
 
