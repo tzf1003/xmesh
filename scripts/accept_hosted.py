@@ -158,7 +158,8 @@ class Client:
         listed = self.rpc('tools/list', {})
         names = {x['name'] for x in listed['result']['tools']}
         if self.surface == 'full':
-            assert 'workstation__fs_read' in names and 'workstation__exec_run' not in names, sorted(names)
+            # The default scopes offer exec, so only the node's own grant decides.
+            assert 'workstation__fs_read' in names and ('workstation__exec_run' in names) == self.exec_granted, sorted(names)
         else:
             assert 'tools_search' in names and 'tools_call' in names
             assert ('fs_read' in names) == (self.surface == 'unified')
@@ -245,6 +246,7 @@ def accept(root, server, binary, emit):
             c = Client(base, state/'loopback.pem')
             c.login = {'email': letter+'@example.test', 'password': secrets.token_urlsafe(28)}
             c.marker = secrets.token_hex(18)
+            c.exec_granted = letter == 'a'
             (workspace/'marker.txt').write_text(c.marker)
             cfg = {'schema_version': 2, 'node': {'name': 'workstation', 'roles': ['agent']},
                    'mesh': {'lan': {'enabled': True, 'mdns': False}, 'tailnet': {'enabled': False}},

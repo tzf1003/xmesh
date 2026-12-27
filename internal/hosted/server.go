@@ -120,7 +120,7 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 		return nil, errors.New("invalid tool surface")
 	}
 	if len(o.Scopes) == 0 {
-		o.Scopes = []string{"devices:read", "sys:*", "fs:read:*"}
+		o.Scopes = []string{"devices:read", "sys:*", "fs:read:*", "exec:*"}
 	}
 	if _, err := oauth.Expand(o.Scopes); err != nil {
 		return nil, err

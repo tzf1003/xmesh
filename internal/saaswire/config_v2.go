@@ -46,6 +46,7 @@ type Config struct {
 
 var readTools = []string{"sys.info", "fs.read", "fs.download", "fs.list", "fs.glob", "fs.grep", "fs.stat", "fs.sha256"}
 var writeTools = []string{"fs.write", "fs.upload", "fs.edit", "fs.mkdir", "fs.move", "fs.delete"}
+var execTools = []string{"exec.run", "exec.output"}
 
 // Tools returns the maximum grant for this access mode, narrowed by the owner.
 func (c Config) Tools() []string {
@@ -54,6 +55,14 @@ func (c Config) Tools() []string {
 		tools = append(tools, writeTools...)
 	}
 	return slices.DeleteFunc(tools, func(name string) bool { return slices.Contains(c.DisabledTools, name) })
+}
+
+// ExecTools returns the command tools of developer access, narrowed by the owner.
+func (c Config) ExecTools() []string {
+	if c.Access != "developer" {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(execTools), func(name string) bool { return slices.Contains(c.DisabledTools, name) })
 }
 
 var configDuration = regexp.MustCompile(`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`)
@@ -163,11 +172,11 @@ func (c Config) Valid() bool {
 			return false
 		}
 	}
-	if len(c.DisabledTools) > len(readTools)+len(writeTools) {
+	if len(c.DisabledTools) > len(readTools)+len(writeTools)+len(execTools) {
 		return false
 	}
 	for i, tool := range c.DisabledTools {
-		if slices.Contains(c.DisabledTools[:i], tool) || (!slices.Contains(readTools, tool) && !slices.Contains(writeTools, tool)) {
+		if slices.Contains(c.DisabledTools[:i], tool) || (!slices.Contains(readTools, tool) && !slices.Contains(writeTools, tool) && !slices.Contains(execTools, tool)) {
 			return false
 		}
 	}

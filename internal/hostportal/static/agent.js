@@ -570,6 +570,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     if (session.status.config.access !== input.access) {
       effect += '生效时将断开已有工具连接和终端会话。';
       if (input.access === 'developer') {
+        effect += '获授权的 MCP 客户端可直接以设备当前用户身份运行命令，不逐次询问。';
         if (session.status.device_files) effect += '文件管理可编辑当前用户有权限的其他目录。';
         if (session.status.terminal_approved) effect += '平台允许时，终端将以设备当前用户身份运行 Shell。';
       }

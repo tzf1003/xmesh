@@ -130,7 +130,7 @@ func New(o Options) (*Server, error) {
 	if dynamic == nil {
 		dynamic = DefaultDynamicScopes
 		if hosted {
-			dynamic = []string{"devices:read", "sys:*", "fs:read:*"}
+			dynamic = []string{"devices:read", "sys:*", "fs:read:*", "exec:*"}
 		}
 	}
 	dynamic, e = Expand(dynamic)

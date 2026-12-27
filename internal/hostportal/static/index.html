@@ -255,7 +255,7 @@
                 <fieldset class="access-options">
                   <legend>访问权限</legend>
                   <label><input type="radio" name="access" value="readonly"><span>只读<small>查看文件和设备信息</small></span></label>
-                  <label><input type="radio" name="access" value="developer"><span>开发<small>编辑文件，可按设备授权使用终端</small></span></label>
+                  <label><input type="radio" name="access" value="developer"><span>开发<small>编辑文件、执行命令，可按设备授权使用终端</small></span></label>
                 </fieldset>
                 <p id="device-scope" hidden>
                   <span>工作区根目录 <code id="device-root"></code></span>
@@ -438,7 +438,7 @@
       <li>粘贴地址，选择 <b>OAuth 2.1</b>。在浏览器中登录当前账号，核对客户端和申请权限后授权。</li>
       <li>回到 AI 客户端，调用 <code>devices_list</code> 查看已连接的设备。</li>
     </ol>
-    <p class="note">请在授权页核对设备列表 <code>devices:read</code>、系统信息 <code>sys:*</code> 和文件权限。<code>fs:read:*</code> 仅允许读取，<code>fs:*</code> 也涵盖写入。实际权限受设备本地 <code>tag:ingress</code> 策略限制。</p>
+    <p class="note">请在授权页核对设备列表 <code>devices:read</code>、系统信息 <code>sys:*</code>、命令执行 <code>exec:*</code> 和文件权限。开发模式的设备允许持有 <code>exec</code> 权限的客户端直接运行命令。<code>fs:read:*</code> 仅允许读取，<code>fs:*</code> 也涵盖写入。实际权限受设备本地 <code>tag:ingress</code> 策略限制。</p>
   </dialog>
 
   <dialog id="connect" aria-labelledby="connect-title">

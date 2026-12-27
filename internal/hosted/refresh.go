@@ -2,12 +2,18 @@ package hosted
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tzf1003/xmesh/internal/mcpmux"
+)
+
+const (
+	listWait      = time.Second
+	firstListWait = 8 * time.Second // below the 10 second limit of a refresh job
 )
 
 type refreshJob struct {
@@ -40,7 +46,7 @@ func (v *view) connect(ctx context.Context, d deviceView, up *mcp.ServerSession)
 			return
 		}
 		v.mu.Unlock()
-		v.refresh(v.tenant.ctx, up)
+		v.refresh(v.tenant.ctx, up, nil)
 	}})
 }
 
@@ -60,26 +66,72 @@ func (t *tenant) openPeer(ctx context.Context, d deviceView, client string, opts
 // Like the local Gateway, each view coalesces in-flight work by public key.
 // The short list wait keeps an unresponsive peer off the critical path. A late
 // response publishes its own entries and generates tools/list_changed.
-func (v *view) refresh(ctx context.Context, up *mcp.ServerSession) {
+//
+// A new MCP session starts without any catalog, and clients such as claude.ai
+// keep the first list without acting on list_changed. That first load waits
+// longer, so devices behind a slow relay are not reported as having no tools.
+// ready, if set, ends the wait as soon as the caller has what it needs.
+func (v *view) refresh(ctx context.Context, up *mcp.ServerSession, ready func() bool) {
+	v.await(ctx, func() []deviceView {
+		devices := v.tenant.devices()
+		limit := v.tenant.billing.Snapshot(v.tenant.id).DeviceLimit
+		return devices[:limit.Eligible(len(devices))]
+	}, up, ready)
+}
+
+// The snapshot is taken under the lock, so an older one cannot be scheduled
+// after a newer one.
+func (v *view) await(ctx context.Context, snapshot func() []deviceView, up *mcp.ServerSession, ready func() bool) {
 	v.refreshMu.Lock()
-	devices := v.tenant.devices()
-	limit := v.tenant.billing.Snapshot(v.tenant.id).DeviceLimit
-	pending, retired := v.schedule(devices[:limit.Eligible(len(devices))], up)
+	pending, retired := v.schedule(snapshot(), up)
+	wait := listWait
+	if !v.loaded {
+		wait = firstListWait
+	}
 	v.refreshMu.Unlock()
 	for _, b := range retired {
 		_ = b.Close()
 	}
-	timer := time.NewTimer(time.Second)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	settled := make(chan struct{}, len(pending))
 	for _, done := range pending {
+		// Every job has its own deadline, so these goroutines always end.
+		go func() { <-done; settled <- struct{}{} }()
+	}
+	for range pending {
+		if ready != nil && ready() {
+			return
+		}
 		select {
-		case <-done:
+		case <-settled:
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+			v.setLoaded()
 			return
 		}
 	}
+	v.setLoaded()
+}
+
+func (v *view) setLoaded() {
+	v.refreshMu.Lock()
+	v.loaded = true
+	v.refreshMu.Unlock()
+}
+
+// routable reports whether the device or tool that a call names is published.
+func (v *view) routable(name string, raw json.RawMessage) bool {
+	var in struct{ Device string }
+	_ = json.Unmarshal(raw, &in)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if in.Device != "" {
+		return slices.ContainsFunc(v.catalog, func(r target) bool { return r.device.Name == in.Device })
+	}
+	_, ok := v.exposed[name]
+	return ok
 }
 
 func (v *view) schedule(devices []deviceView, up *mcp.ServerSession) ([]chan struct{}, []*mcpmux.Bridge) {
@@ -177,6 +229,6 @@ func (v *view) refreshPeer(ctx context.Context, up *mcp.ServerSession, d deviceV
 	dirty := job.dirty
 	v.mu.Unlock()
 	if dirty {
-		go v.refresh(v.tenant.ctx, up)
+		go v.refresh(v.tenant.ctx, up, nil)
 	}
 }

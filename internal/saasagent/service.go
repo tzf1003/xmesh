@@ -212,7 +212,10 @@ func (s *Service) build(c saaswire.Config) (*config.Config, error) {
 		return nil, errors.New("invalid directory")
 	}
 	hourly, concurrent, duration := (config.Quota{CallsPerHour: c.CallsPerHour, MaxConcurrent: c.MaxConcurrent, MaxCallDuration: c.MaxCallDuration}).Limits()
-	grants := map[string]config.Grant{"tag:ingress": {Tools: c.Tools(), Backends: []string{}}}
+	// Developer access includes commands. The platform and the private
+	// connector still require an exec scope from the calling client.
+	ingress := append(c.Tools(), c.ExecTools()...)
+	grants := map[string]config.Grant{"tag:ingress": {Tools: ingress, Backends: []string{}}}
 	if s.opt.Terminal && c.Access == "developer" {
 		// Only the in-process Pi session can receive this tag. A shell command
 		// is a one-shot invocation subject to per-call owner confirmation.

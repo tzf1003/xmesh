@@ -527,7 +527,7 @@ Windows workspace execution 已将协调导入纳入与启动、关闭共用的�
 | [套餐与用量](contracts/hosted.md#套餐与用量) | `xmesh-server` 启动时读取可选的 `XMESH_UNLIMITED_TENANTS_FILE`。精确匹配的租户解除设备数和月请求数上限，保留计量和已有订阅。移除匹配并重启后按当前基础套餐准入，保留用量与设备登记。见[部署配置](hosted.md#配额与支付) |
 | [Bootstrap](contracts/bootstrap.md) | 短期链接、SPKI 确认、设备签名、原子登记、同设备 60 秒恢复、收据发布与解绑。`TestRegistryRejectsDamagedEnrollmentsOnRestart` 检查损坏登记拒绝加载 |
 | [Server Relay](contracts/relay.md) | 浏览器与设备共用 TLS 入口。设备通过 SNI `device.xmesh.invalid` 请求 mTLS，实际拨号和 Host 保持平台地址。中继使用 WSS，子协议 `xmesh-link-v2`。启用 `--device-websocket` 后，可在 HTTPS 反代的 `xmesh-mtls-v1` 二进制流内完成设备 mTLS、兑换和中继。设备直连路径与 `mesh.mode: relay` 配置拒绝规则保持原样 |
-| [OAuth](contracts/oauth-authz.md) | 每租户一个发行者与 MCP 资源。缺省 `devices:read sys:* fs:read:*`，登录页展示资源、权限和回调，要求主动同意。托管页面仅允许本次已注册的单一合法 HTTPS 回调源，自托管的 HTTPS 回调 CSP 保持原策略 |
+| [OAuth](contracts/oauth-authz.md) | 每租户一个发行者与 MCP 资源。缺省 `devices:read sys:* fs:read:* exec:*`，登录页展示资源、权限和回调，要求主动同意。托管页面仅允许本次已注册的单一合法 HTTPS 回调源，自托管的 HTTPS 回调 CSP 保持原策略 |
 | [Schema](contracts/schemas/README.md) | 三份 Draft 2020-12 模式和正反例。`Test_CTRBOOT01_ExampleProof` 离线验证公开示例签名，`TestHostedWireSchemas` 对照本机临时平台的账号、绑定、概览与 WSS 握手 |
 
 本机已验证双入口与服务端依赖约束、原配置拒绝、绑定 CLI、账号与登记隔离、节点两种网络环境的托管接入、在途会话断线恢复，以及 OAuth 租户隔离和同源双标签页同意。HTTPS 外部回调和三种工具目录的验收点见[符合性矩阵](conformance.md#独立平台-p0-契约与接入验收)，进程级验证入口为 `scripts/accept_hosted.py`。

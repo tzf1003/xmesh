@@ -140,7 +140,7 @@ async function authorize(page, workspace) {
   await auth.route(callback + '**', route => route.fulfill({body:'OK'}));
   check(await auth.locator('#resource').textContent() === workspace.mcp_url, 'consent_resource');
   const scopes = await auth.locator('#scopes').textContent();
-  check(scopes === 'devices:read sys:* fs:read:*', 'consent_scope');
+  check(scopes === 'devices:read sys:* fs:read:* exec:*', 'consent_scope');
   check(!await auth.locator('[name=consent]').isChecked(), 'explicit_consent');
   await shot(auth, 'consent', login);
   await auth.locator('[name=email]').fill(email);

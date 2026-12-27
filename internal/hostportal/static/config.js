@@ -1,8 +1,9 @@
 // Keep these fields in sync with saaswire.Config. Omit unset v2 fields for v1 agents.
 const readTools = ['sys.info', 'fs.read', 'fs.download', 'fs.list', 'fs.glob', 'fs.grep', 'fs.stat', 'fs.sha256'];
 const writeTools = ['fs.write', 'fs.upload', 'fs.edit', 'fs.mkdir', 'fs.move', 'fs.delete'];
-const tools = [...readTools, ...writeTools];
-const labels = ['设备信息', '读取', '下载', '列目录', '查找文件', '搜索内容', '文件属性', '文件校验', '写入', '上传', '编辑', '创建目录', '移动', '删除'];
+const execTools = ['exec.run', 'exec.output'];
+const tools = [...readTools, ...writeTools, ...execTools];
+const labels = ['设备信息', '读取', '下载', '列目录', '查找文件', '搜索内容', '文件属性', '文件校验', '写入', '上传', '编辑', '创建目录', '移动', '删除', '执行命令', '读取命令输出'];
 const levels = new Map([['', '默认（信息）'], ['debug', '调试'], ['info', '信息'], ['warn', '警告'], ['error', '错误']]);
 const limits = [
   ['log_level', '日志级别', ''], ['ci_drain_seconds', 'CI 排空超时（秒）', 1, 75, 30],
@@ -225,7 +226,7 @@ export function editor(form) {
   const fields = form.elements;
   const boxes = [...fields.tool];
   function permissions() {
-    for (const field of boxes) field.closest('label').hidden = fields.access.value !== 'developer' && writeTools.includes(field.value);
+    for (const field of boxes) field.closest('label').hidden = fields.access.value !== 'developer' && (writeTools.includes(field.value) || execTools.includes(field.value));
   }
   form.addEventListener('change', permissions);
   function read() {

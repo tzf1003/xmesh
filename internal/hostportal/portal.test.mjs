@@ -1170,7 +1170,7 @@ test('device state, OAuth, metering, safe rendering, cancel and confirm revocati
   await page.click('#copy-mcp');
   assert.equal(await page.evaluate(() => window.copied), mcp);
   await page.click('#guide');
-  for (const scope of ['devices:read', 'sys:*', 'fs:read:*', 'tag:ingress']) await expect(page.locator('#oauth')).toContainText(scope);
+  for (const scope of ['devices:read', 'sys:*', 'fs:read:*', 'exec:*', 'tag:ingress']) await expect(page.locator('#oauth')).toContainText(scope);
   await page.keyboard.press('Escape');
   await page.locator('.revoke').first().click();
   await page.click('#revoke .close');

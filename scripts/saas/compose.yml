@@ -33,7 +33,7 @@ services:
       - --state-dir
       - /state
       - --scopes
-      - "devices:read sys:* fs:read:*"
+      - "devices:read sys:* fs:read:* exec:*"
     environment:
       - XMESH_SIGNUP_CODE
     volumes:

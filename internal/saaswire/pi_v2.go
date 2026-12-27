@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -129,7 +130,7 @@ func (c Config) PiTools(terminal bool) []string {
 			names = append(names, name)
 		}
 	}
-	if terminal && c.Access == "developer" {
+	if terminal && slices.Contains(c.ExecTools(), "exec.run") {
 		names = append(names, "exec_run")
 	}
 	return names

@@ -77,7 +77,7 @@ func TestSettingsApplyAndRollback(t *testing.T) {
 		t.Fatal(a.CWDPolicy, a.DefaultCWD)
 	}
 	grant := a.Authz["tag:ingress"]
-	if !slices.Equal(grant.Tools, c.Tools()) || slices.Contains(grant.Tools, "fs.download") || !slices.Contains(grant.Tools, "fs.write") || len(grant.Backends) != 0 || !slices.Equal(a.DisabledTools, c.DisabledTools) {
+	if !slices.Equal(grant.Tools, append(c.Tools(), "exec.run", "exec.output")) || slices.Contains(grant.Tools, "fs.download") || !slices.Contains(grant.Tools, "fs.write") || len(grant.Backends) != 0 || !slices.Equal(a.DisabledTools, c.DisabledTools) {
 		t.Fatal(grant, a.DisabledTools)
 	}
 	h, n, d := a.Quota.Limits()
@@ -277,7 +277,7 @@ func TestSettingsLocalCeiling(t *testing.T) {
 	c = s.settings
 	c.DisabledTools = c.Tools()
 	cfg, err := s.build(c)
-	if err != nil || len(cfg.Agent.Authz["tag:ingress"].Tools) != 0 {
+	if err != nil || !slices.Equal(cfg.Agent.Authz["tag:ingress"].Tools, []string{"exec.run", "exec.output"}) {
 		t.Fatal("disable all", err)
 	}
 	if err := os.Symlink(o.State, filepath.Join(o.Workspace, "project", "alias")); err != nil {
@@ -407,7 +407,7 @@ func TestSettingsValidation(t *testing.T) {
 	for _, fields := range []string{
 		`"log_level":"silent"`, `"log_level":"DEBUG"`, `"ci_drain_seconds":-1`, `"ci_drain_seconds":76`, `"directory":" "`, `"default_cwd":" "`,
 		`"revision":0`, `"revision":9007199254740992`, `"access":"admin"`, `"retention_days":366`, `"default_cwd":"../other"`,
-		`"disabled_tools":["fs.write","fs.write"]`, `"disabled_tools":["exec.run"]`, `"disabled_tools":["fs_read"]`,
+		`"disabled_tools":["fs.write","fs.write"]`, `"disabled_tools":["pty.open"]`, `"disabled_tools":["fs_read"]`,
 		`"max_file_size":"unlimited"`, `"max_file_size":"0"`, `"max_file_size":"01B"`, `"max_file_size":"999999999TiB"`,
 		`"calls_per_hour":1000001`, `"max_concurrent":1025`, `"max_call_duration":"999ms"`, `"max_call_duration":"25h"`, `"max_call_duration":"+1s"`,
 		`"signal_timeout_ms":999`, `"signal_timeout_ms":30001`, `"direct_timeout_ms":249`, `"direct_timeout_ms":4001`,
@@ -575,7 +575,7 @@ func TestSettingsRuntimePermissions(t *testing.T) {
 		for _, tool := range tools {
 			have[tool.Name] = true
 		}
-		if !have["fs_read"] || have["exec_run"] || have["fs_write"] != write || have["fs_download"] != download {
+		if !have["fs_read"] || have["exec_run"] != (s.settings.Access == "developer") || have["fs_write"] != write || have["fs_download"] != download {
 			t.Fatal(have)
 		}
 		return b
