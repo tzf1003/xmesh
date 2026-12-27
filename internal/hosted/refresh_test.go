@@ -23,7 +23,7 @@ func TestListDoesNotBlockHealthyDeviceBehindSlowPeer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	edge := mcp.NewServer(&mcp.Implementation{Name: "edge", Version: "1"}, nil)
-	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: edge, jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, exposed: map[string][32]byte{}}
+	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: edge, jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, answered: map[string]bool{}, missed: map[string]time.Time{}, exposed: map[string][32]byte{}}
 	defer v.close()
 	waiting, release := make(chan struct{}), make(chan struct{})
 	var lists atomic.Int32
@@ -69,7 +69,7 @@ func TestListDoesNotBlockHealthyDeviceBehindSlowPeer(t *testing.T) {
 		t.Fatal("slow list did not start")
 	}
 	select {
-	case <-pending[1]:
+	case <-pending["fast"].done:
 	case <-ctx.Done():
 		t.Fatal("healthy device blocked")
 	}
@@ -80,13 +80,13 @@ func TestListDoesNotBlockHealthyDeviceBehindSlowPeer(t *testing.T) {
 		t.Fatal("healthy device missing from catalog")
 	}
 	again, _ := v.schedule(devices, nil)
-	if again[0] != pending[0] || lists.Load() != 1 {
+	if again["slow"] != pending["slow"] || lists.Load() != 1 {
 		t.Fatal("duplicate refresh while first request pending")
 	}
 	close(release)
-	for _, done := range again {
+	for _, job := range again {
 		select {
-		case <-done:
+		case <-job.done:
 		case <-ctx.Done():
 			t.Fatal("refresh did not drain")
 		}
