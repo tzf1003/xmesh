@@ -44,17 +44,16 @@ func listNames(t *testing.T, c *mcp.ClientSession) []string {
 	return names
 }
 
-// Clients like claude.ai open a session, list once and never follow
-// list_changed. A device slower than the regular wait must be in that list.
+// Clients like claude.ai keep a list and never follow list_changed. A device
+// slower than the regular wait must be in it, in a new session and later on.
 func TestFirstListWaitsForSlowDevice(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: mcp.NewServer(&mcp.Implementation{Name: "edge", Version: "1"}, nil),
-		jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, exposed: map[string][32]byte{}}
+		jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, missed: map[string]bool{}, exposed: map[string][32]byte{}}
 	defer v.close()
-	hold := map[string]time.Duration{"slow": 1500 * time.Millisecond, "fast": 0}
 	devices := []deviceView{}
-	for id, delay := range hold {
+	add := func(id string, delay time.Duration) {
 		srv := mcp.NewServer(&mcp.Implementation{Name: id, Version: "1"}, nil)
 		srv.AddTool(&mcp.Tool{Name: "sys_info", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return result(map[string]string{}, false), nil
@@ -62,7 +61,11 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 				if method == "tools/list" {
-					time.Sleep(delay)
+					select {
+					case <-time.After(delay):
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
 				}
 				return next(ctx, method, req)
 			}
@@ -78,21 +81,37 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 		v.peers[id] = downstream{1, bridge, devicelink.NewSession(id, nil)}
 		devices = append(devices, deviceView{ID: id, Name: id, Online: true, Generation: 1})
 	}
+	add("slow", 1500*time.Millisecond)
+	add("fast", 0)
 	all := func() []deviceView { return devices }
 	// A call to the healthy device leaves the wait before the slow one answers.
 	start := time.Now()
 	v.await(ctx, all, nil, func() bool { return v.routable("fast__sys_info", nil) })
-	if time.Since(start) > time.Second || v.loaded || v.routable("slow__sys_info", nil) {
+	if time.Since(start) > time.Second || v.routable("slow__sys_info", nil) {
 		t.Fatal("call waited for an unrelated device")
 	}
 	v.await(ctx, all, nil, nil)
-	if !v.loaded || !v.routable("slow__sys_info", nil) || !v.routable("tools_call", []byte(`{"device":"slow"}`)) {
+	if !v.routable("slow__sys_info", nil) || !v.routable("tools_call", []byte(`{"device":"slow"}`)) {
 		t.Fatal("first list omitted the slow device")
 	}
 	start = time.Now()
 	v.await(ctx, all, nil, nil)
 	if time.Since(start) > 1400*time.Millisecond {
 		t.Fatal("later lists must keep the short wait")
+	}
+	// A device that joins or reconnects after the first list is waited for too.
+	add("late", 1500*time.Millisecond)
+	v.await(ctx, all, nil, nil)
+	if !v.routable("late__sys_info", nil) {
+		t.Fatal("later list omitted a device without published tools")
+	}
+	// One that never answers costs the long wait only once.
+	add("hung", time.Hour)
+	v.await(ctx, all, nil, nil)
+	start = time.Now()
+	v.await(ctx, all, nil, nil)
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("unresponsive device delayed a second list")
 	}
 }
 

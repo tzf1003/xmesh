@@ -79,7 +79,7 @@
 - `tools_call` 要求明确的 `device` 和原始 `tool`，可选 `arguments` 对象原样传给目标。内层 `arguments.device` 属于工具本身。选择器仅在当前授权目录查找，缺少目标或无法匹配时返回 `invalid_or_unavailable_target`，不会改派其他设备。
 - `unified` 只合并名称合法、输入类型为对象且未占用 `device` 属性的工具。`devices_list`、`tools_search`、`tools_call` 为保留名。同名工具的输入 Schema 冲突或与路由字段冲突时，使用 `tools_search` 和 `tools_call` 按设备访问。直接调用合并工具时，平台取出顶层 `device`，其余参数交给原工具。
 
-新 MCP 会话首次加载目录时，最多等待 8 秒让在线设备返回工具表。同一会话之后的列表最多等待 1 秒，较晚的设备通过 `tools/list_changed` 补入。首次调用在目标工具可用后立即继续，不等待其他设备。
+`tools/list` 遇到尚无已发布工具的在线设备（新 MCP 会话，或设备连接已更换）时，最多等待 8 秒让设备返回工具表。8 秒内仍未返回的设备，在它成功返回前只再等待 1 秒。其余情况最多等待 1 秒，较晚的设备通过 `tools/list_changed` 补入。首次调用在目标工具可用后立即继续，不等待其他设备。
 
 三种模式调用前均复核真实后端、工具权限和参数。`tools_call` 本身可见不授予对任意工具的调用权。实现见 [catalog.go](../../internal/hosted/catalog.go) 和 [edge.go](../../internal/hosted/edge.go)。
 
