@@ -23,7 +23,7 @@ func TestListDoesNotBlockHealthyDeviceBehindSlowPeer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	edge := mcp.NewServer(&mcp.Implementation{Name: "edge", Version: "1"}, nil)
-	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: edge, jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, missed: map[string]bool{}, exposed: map[string][32]byte{}}
+	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: edge, jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, missed: map[string]time.Time{}, exposed: map[string][32]byte{}}
 	defer v.close()
 	waiting, release := make(chan struct{}), make(chan struct{})
 	var lists atomic.Int32

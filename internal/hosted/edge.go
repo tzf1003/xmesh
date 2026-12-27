@@ -58,13 +58,13 @@ type view struct {
 	peers     map[string]downstream
 	jobs      map[string]*refreshJob
 	refreshMu sync.Mutex
-	missed    map[string]bool // devices that outlasted the long wait, guarded by mu
+	missed    map[string]time.Time // when a device outlasted the long wait, guarded by mu
 	exposed   map[string][32]byte
 	catalog   []target
 }
 
 func (t *tenant) newView(tok oauth.Token) *mcp.Server {
-	v := &view{tenant: t, token: tok, peers: make(map[string]downstream), jobs: map[string]*refreshJob{}, missed: map[string]bool{}, exposed: make(map[string][32]byte)}
+	v := &view{tenant: t, token: tok, peers: make(map[string]downstream), jobs: map[string]*refreshJob{}, missed: map[string]time.Time{}, exposed: make(map[string][32]byte)}
 	v.server = mcp.NewServer(&mcp.Implementation{Name: "xmesh-server", Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}}})
 	if oauth.Allows(tok.Scopes, "", "devices_list", "") {
 		v.server.AddTool(&mcp.Tool{Name: "devices_list", Description: "List the devices bound to this workspace and their connection status.", InputSchema: map[string]any{"type": "object", "additionalProperties": false}}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

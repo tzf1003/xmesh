@@ -50,7 +50,7 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	v := &view{tenant: &tenant{ctx: ctx, surface: "full"}, token: oauth.Token{Scopes: []string{"sys:*"}}, server: mcp.NewServer(&mcp.Implementation{Name: "edge", Version: "1"}, nil),
-		jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, missed: map[string]bool{}, exposed: map[string][32]byte{}}
+		jobs: map[string]*refreshJob{}, peers: map[string]downstream{}, missed: map[string]time.Time{}, exposed: map[string][32]byte{}}
 	defer v.close()
 	devices := []deviceView{}
 	add := func(id string, delay time.Duration) {
@@ -112,6 +112,17 @@ func TestFirstListWaitsForSlowDevice(t *testing.T) {
 	v.await(ctx, all, nil, nil)
 	if time.Since(start) > 2*time.Second {
 		t.Fatal("unresponsive device delayed a second list")
+	}
+	// Coming back after being offline earns the long wait again.
+	hung := len(devices) - 1
+	devices[hung].Online = false
+	v.await(ctx, all, nil, nil)
+	devices[hung].Online = true
+	jobs, _ := v.schedule(devices, nil)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !jobs["hung"].patient {
+		t.Fatal("reconnected device kept the short wait")
 	}
 }
 

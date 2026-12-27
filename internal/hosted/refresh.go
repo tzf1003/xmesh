@@ -15,6 +15,7 @@ import (
 const (
 	listWait      = time.Second
 	firstListWait = 8 * time.Second // below the 10 second limit of a refresh job
+	missedFor     = time.Minute     // then an unanswered device is worth the long wait again
 )
 
 type refreshJob struct {
@@ -73,7 +74,7 @@ func (t *tenant) openPeer(ctx context.Context, d deviceView, client string, opts
 // therefore waits longer for a device that has no published tools yet, in a new
 // session or after its connection was replaced, so devices behind a slow relay
 // are not reported as having no tools. A device that outlasts that wait only
-// gets the short one until it answers.
+// gets the short one until it answers, goes offline or missedFor passes.
 // ready, if set, ends the wait as soon as the caller has what it needs.
 func (v *view) refresh(ctx context.Context, up *mcp.ServerSession, ready func() bool) {
 	v.await(ctx, func() []deviceView {
@@ -132,7 +133,7 @@ func (v *view) giveUp(jobs map[string]*refreshJob) {
 		// A job that has finished is no longer in v.jobs.
 		if job.patient && v.jobs[id] == job {
 			job.patient = false
-			v.missed[id] = true
+			v.missed[id] = time.Now()
 		}
 	}
 }
@@ -159,6 +160,12 @@ func (v *view) schedule(devices []deviceView, up *mcp.ServerSession) (map[string
 	active := map[string]deviceView{}
 	for _, d := range devices {
 		active[d.ID] = d
+	}
+	// Whatever comes back after being offline is a new connection.
+	for id := range v.missed {
+		if !active[id].Online {
+			delete(v.missed, id)
+		}
 	}
 	var retired []*mcpmux.Bridge
 	for id, p := range v.peers {
@@ -191,7 +198,7 @@ func (v *view) schedule(devices []deviceView, up *mcp.ServerSession) (map[string
 		if job == nil {
 			ctx, cancel := context.WithTimeout(v.tenant.ctx, 10*time.Second)
 			published := slices.ContainsFunc(keep, func(r target) bool { return r.device.ID == d.ID })
-			job = &refreshJob{generation: d.Generation, cancel: cancel, done: make(chan struct{}), patient: !published && !v.missed[d.ID]}
+			job = &refreshJob{generation: d.Generation, cancel: cancel, done: make(chan struct{}), patient: !published && time.Since(v.missed[d.ID]) > missedFor}
 			v.jobs[d.ID] = job
 			go v.refreshPeer(ctx, up, d, job, v.peers[d.ID])
 		}
