@@ -522,7 +522,8 @@ test('the CI home groups runners by project, keeps offline devices from the last
   const failed = { ...runner, id: 'second', name: 'deploy', target: 'owner/other', status: 'failed', source_id: 'gone' };
   const { page, click, field, call, mobile } = await setup(t, 'ci', {
     list: r => r.fulfill({ json: { items: [{ ...ci, repo: undefined }] } }),
-    'ci.list': r => r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }, failed, { ...runner, id: 'ext', managed: false }] } } }),
+    'ci.list': r => r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }, { ...runner, id: 'twin', name: 'build-2', source_id: ci.id }, failed,
+      { ...runner, id: 'ext', managed: false }] } } }),
   });
   const projects = page.locator('.st-root .st-panel:has(.st-fleet)');
   await expect(projects).toHaveCount(2);
@@ -531,7 +532,8 @@ test('the CI home groups runners by project, keeps offline devices from the last
   await expect(projects.nth(0)).toContainText('0 / 1 台正常');
   await expect(projects.nth(0).locator('.st-fleet')).toContainText('失败');
   await expect(projects.nth(1)).toContainText('1 台全部正常');
-  await expect(projects.nth(1).locator('.st-fleet > *')).toHaveCount(1);
+  // Two runners on one device count as one device.
+  await expect(projects.nth(1).locator('.st-fleet > *')).toHaveCount(2);
   await expect(page.locator('.st-root')).toContainText('乙设备 离线，暂时看不到其上的运行器。');
   await mobile();
 
@@ -555,6 +557,24 @@ test('the CI home groups runners by project, keeps offline devices from the last
   const deploy = await call('deploy');
   assert.equal(deploy.id, ci.id);
   assert.equal(deploy.input.target, ci.repo);
+});
+
+test('a project refuses a source that now points elsewhere, and the CI home does not wait for a slow device', async t => {
+  let answer;
+  const { page, click, calls } = await setup(t, 'ci', {
+    list: r => r.fulfill({ json: { items: [{ ...ci, repo: 'owner/new' }] } }),
+    'ci.list': r => { answer = () => r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }] } } }); },
+  });
+  await expect(page.getByRole('button', { name: '添加运行器', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '管理实例' }).first()).toBeEnabled();
+  await expect(page.locator('.st-root')).toContainText('正在读取各设备的运行器');
+  await expect.poll(() => typeof answer).toBe('function');
+  answer();
+  const project = page.locator('.st-root .st-panel:has(.st-fleet)');
+  await expect(project).toContainText(ci.repo);
+  await project.getByRole('button', { name: '添加设备' }).click();
+  await expect(page.locator('.st-root')).toContainText('已保存的来源不再指向这个项目');
+  assert.ok(!calls.some(c => c.op === 'deploy'));
 });
 
 test('CI registration tokens stay with the parsed target and scope changes clear the previous selection', async t => {

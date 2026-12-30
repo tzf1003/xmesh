@@ -456,28 +456,39 @@ async function fleet(v) {
   }
   fleetCache(next);
   const list = [...projects.values()];
-  for (const p of list) p.ok = p.members.filter(m => m.ok).length;
-  list.sort((a, b) => (a.ok === a.members.length) - (b.ok === b.members.length) || String(a.target).localeCompare(String(b.target)));
+  // One device can hold several runners for a project. It counts once, and only when all of them are healthy.
+  for (const p of list) {
+    const byDevice = Map.groupBy(p.members, m => m.d.device_id);
+    p.total = byDevice.size;
+    p.ok = [...byDevice.values()].filter(members => members.every(m => m.ok)).length;
+  }
+  list.sort((a, b) => (a.ok === a.total) - (b.ok === b.total) || String(a.target).localeCompare(String(b.target)));
   return { projects: list, unknown };
+}
+// A source may have been edited since a runner was added. Offer it for a project
+// only while it still reaches the same service and is not fixed to another target.
+function fitsProject(s, p) {
+  const scope = s.scope || (s.repo ? 'repo' : '');
+  return s.provider === p.provider && s.base_url === p.base_url &&
+    (!scope || (scope === p.scope && (s.target || s.repo || '') === (p.target || '')));
 }
 function projectCard(v, items, p) {
   const { api, act } = v;
-  const total = p.members.length;
+  const { total } = p;
   const rows = p.members.map(({ d, r, stale, failed, ok }) => bar(
     stack(row(title(deviceName(d)), stale ? pill(failed ? '读取失败' : '设备离线', 'st-warn') : stateBadge(r.status)),
       note([r.name || short(r.id), r.mode === 'isolated' ? '隔离环境' : '本机环境', r.labels?.join('、'),
         stale && `上次状态 · ${states.get(r.status) || '待确认'}`].filter(Boolean).join(' · '))),
     button('管理', () => api.open('ci', d.device_id))));
-  const source = items.find(s => s.id === p.source_id);
+  const source = items.find(s => s.id === p.source_id && fitsProject(s, p));
   return panel(bar(stack(title(p.target || p.base_url), note([vendorName(p.provider), scopes[p.provider]?.[p.scope], p.target && p.base_url].filter(Boolean).join(' · '))),
     row(pill(p.ok === total ? `${total} 台全部正常` : `${p.ok} / ${total} 台正常`, p.ok === total ? 'st-good' : 'st-warn'),
-      act('添加设备', () => deploy(v, source, null, null, { scope: p.scope, target: p.target })))),
+      act('添加设备', () => deploy(v, source, null, null, { provider: p.provider, base_url: p.base_url, scope: p.scope, target: p.target })))),
     el('div', 'st-fleet', ...rows));
 }
 async function catalog(v) {
   const { pi, api, page, act } = v;
   const items = await v.list();
-  const overview = pi ? null : await fleet(v);
   const cards = el('div', 'st-cards');
   for (const item of items) {
     cards.append(panel(describe(item, pi), row(
@@ -507,12 +518,21 @@ async function catalog(v) {
       : '保存 GitHub、GitLab、Gitea 或 Forgejo 的凭据，然后选择设备和仓库。点「添加运行器」一次完成。'))];
   const byDevice = panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices);
   if (pi) return page.replaceChildren(...sources, byDevice);
-  const { projects, unknown } = overview;
-  const missing = unknown.length ? note(`${unknown.map(u => deviceName(u.d)).join('、')} ${unknown.every(u => u.failed) ? '读取失败' : '离线'}，暂时看不到其上的运行器。`) : null;
-  page.replaceChildren(bar(title(`项目 · ${projects.length}`), act('添加运行器', () => deploy(v), 'primary')),
-    projects.length ? stack(...projects.map(p => projectCard(v, items, p)))
-      : panel(empty('还没有项目', '给设备添加运行器后，这里按仓库列出每台设备的运行器状态。')),
-    ...(missing ? [missing] : []), ...sources, byDevice);
+  // Sources and device links need only the central list. Project status arrives
+  // separately, so a busy or slow device never holds back the rest of the page.
+  const heading = title('项目'), body = stack(note('正在读取各设备的运行器…'));
+  page.replaceChildren(bar(heading, act('添加运行器', () => deploy(v), 'primary')), body, ...sources, byDevice);
+  fleet(v).then(({ projects, unknown }) => {
+    if (v.signal.aborted || !body.isConnected) return;
+    heading.textContent = `项目 · ${projects.length}`;
+    body.replaceChildren(...projects.map(p => projectCard(v, items, p)));
+    if (!projects.length) body.append(panel(empty('还没有项目', '给设备添加运行器后，这里按仓库列出每台设备的运行器状态。')));
+    if (unknown.length) body.append(note(`${unknown.map(u => deviceName(u.d)).join('、')} ${unknown.every(u => u.failed) ? '读取失败' : '离线'}，暂时看不到其上的运行器。`));
+  }).catch(error => {
+    if (v.signal.aborted || !body.isConnected) return;
+    if (error.status === 401) return v.report(error);
+    body.replaceChildren(note('暂时无法读取项目状态，请刷新重试。'));
+  });
 }
 function validateModel(m, protocol) {
   return m.length <= 160 && !/^sk-|^\d+\.\d+\.\d+\.\d+(:|$)/.test(m) &&
@@ -1011,12 +1031,18 @@ function validateTarget(scope, target, field) {
 }
 async function deploy(v, item, external, imported, preset) {
   const { pi, local, page, act, home, api } = v;
-  const items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
+  let items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
+  const stored = items.length;
+  if (preset) items = items.filter(s => fitsProject(s, preset));
   const noun = pi ? '模型配置' : '运行器来源';
   const back = act('返回', home);
-  if (!items.length && !pi && !external) return editor(v, items, null, true);
+  if (!stored && !pi && !external) {
+    // Keep the unsaved credential when the device reconnects.
+    page.dataset.editor = 'true';
+    return editor(v, items, null, true);
+  }
   if (!items.length) {
-    page.replaceChildren(panel(empty(external ? '暂无匹配的运行器来源' : `请先创建${noun}`, external ? '请核对来源是否已启用、凭据有效期、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
+    page.replaceChildren(panel(empty(external || preset ? '暂无匹配的运行器来源' : `请先创建${noun}`, preset ? '已保存的来源不再指向这个项目。请新建或修改来源后重试。' : external ? '请核对来源是否已启用、凭据有效期、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
       row(back, button(`管理${noun}`, () => api.open(pi ? 'pi' : 'ci')))));
     return;
   }
@@ -1061,6 +1087,7 @@ async function deploy(v, item, external, imported, preset) {
       updateDefault(s.default_model);
     } else {
       binding.populate(s);
+      if (preset && !s.scope && !s.repo) binding.choose(preset);
       if (singleRunner(s)) detail.append(note('此凭据仅限一台设备、一个并发。再次绑定前请轮换凭据。'));
     }
   }
@@ -1073,7 +1100,6 @@ async function deploy(v, item, external, imported, preset) {
   source.onchange = populate;
   modelList.onchange = () => updateDefault(preferred.value);
   if (!external) populate();
-  if (preset && binding && !selected().scope && !selected().repo) binding.choose(preset);
   const externalName = external && (external.name || short(external.id));
   const form = panel(bar(title(pi ? '下发模型' : external ? '接管外部运行器' : '添加运行器'), back),
     external || items.length > 1 ? field(noun, source) : null, detail);
