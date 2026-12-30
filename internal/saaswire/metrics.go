@@ -30,7 +30,9 @@ type Metrics struct {
 	Uptime    uint64       `json:"uptime,omitempty"`
 	Procs     []MetricProc `json:"procs,omitempty"`
 	Host      MetricHost   `json:"host"`
-	Jobs      []CIJob      `json:"jobs,omitempty"`
+	// Jobs is absent when unchanged. An empty list means the device has no
+	// job records, for instance after a restart.
+	Jobs []CIJob `json:"jobs,omitzero"`
 	// SampledAt is set by the platform when the report arrives.
 	SampledAt time.Time `json:"sampled_at,omitzero"`
 }

@@ -193,6 +193,38 @@ test('resource series times span the selected range, not the step of the call co
   assert.equal(last, '2026-01-16T09:36:00.000Z');
 });
 
+test('the CI chart keeps the partial day at the start of a rolling range', async t => {
+  const { page } = await fixture(t);
+  await page.goto(origin);
+  const counted = await page.evaluate(async () => {
+    const { localDays } = await import('/portal/history.js');
+    const now = new Date(2026, 0, 30, 12).getTime();
+    const oldest = { at: new Date(2026, 0, 16, 20).getTime() / 1000, ok: 1, failed: 0, cancelled: 0, other: 0 };
+    const days = localDays([oldest], 14, now);
+    return [days.length, days[0].at.getDate(), days[0].ok];
+  });
+  assert.deepEqual(counted, [15, 16, 1]);
+});
+
+test('an unreachable device opens its recorded history, which the refresh button rereads', async t => {
+  const gone = { ...device, online: false };
+  let reads = 0;
+  const history = { range: '24h', start: '2026-01-15T10:00:00Z', step_seconds: 1440, now: '2026-01-16T10:00:00Z',
+    metrics: null, trend: {}, days: Array(30).fill(''), calls: [], runs: [] };
+  const { page } = await fixture(t, {
+    overview: { json: { ...overview, devices: [gone] } },
+    dashboard: route => route.fulfill({ json: dashboardData() }),
+    [`devices/${gone.device_id}/history`]: route => { reads++; return route.fulfill({ json: history }); },
+  });
+  await page.goto(origin);
+  await page.locator('#alerts a').click();
+  await expect(page.locator('#agent-monitor')).toContainText('这台设备离线');
+  await expect(page.locator('#agent-view')).toBeHidden();
+  await expect(page.locator('#agent-body')).toBeHidden();
+  await page.locator('#agent-refresh').click();
+  await expect.poll(() => reads).toBe(2);
+});
+
 test('management selects an online device, validates the full config and restarts separately', async t => {
   const { page, requests, status } = await managed(t);
   const controls = page.locator('#devices .manage');

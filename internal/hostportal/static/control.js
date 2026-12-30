@@ -249,14 +249,16 @@ export function setupControl({ api, agent, dashboard, toast, signOut, renderTime
     if (overview && workModes.has(previous)) onReturn?.(signal);
     if (overview || work) return;
     if (detail) {
-      if (!device || (!canManage(device) && !agent.hasPending(id))) {
+      // Recorded history stays readable when nothing can reach the device.
+      const unreachable = !!device && !canManage(device) && !agent.hasPending(id);
+      if (!device || (kind !== 'device' && unreachable)) {
         toast('请在设备上线后打开详情。', 'error');
         return open('overview');
       }
       view.takeover = takeover;
       agent.open(id, device.name || id, short(id), canManage(device), kind, device, api, focus);
       if (kind === 'device') {
-        monitor.open(device, { managing: focus === 'access' || agent.hasPending(id) });
+        monitor.open(device, { managing: focus === 'access' || agent.hasPending(id), watching: unreachable });
         if (!$('agent').contains(document.activeElement)) $('agent').querySelector('.close').focus({ preventScroll: true });
       }
       return;

@@ -773,7 +773,9 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
   $('update-apply').addEventListener('click', () => updates.single(current) || confirmAction('安装最新签名版本？',
     `${$('agent-name').textContent} · 当前 ${current.status.version}，检查到 ${current.release.latest}。设备将重新验签、安装最新发布版本并重启。`,
     '确认更新', 'update.apply'));
-  $('agent-refresh').addEventListener('click', () => run());
+  $('agent-refresh').addEventListener('click', () => {
+    if (panel.dataset.view !== 'monitor') void run();
+  });
   $('agent-links').addEventListener('click', event => {
     const kind = event.target.closest('[data-open]')?.dataset.open;
     if (kind && current?.live) current.view.open(kind, current.id);

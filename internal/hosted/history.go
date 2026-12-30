@@ -123,7 +123,7 @@ var runStates = []string{"running", "succeeded", "failed", "cancelled", "complet
 // recordRuns merges a device's job list. The device keeps it in memory, so a
 // running job that dropped out of the list will never report its result.
 func (c *controlStore) recordRuns(tenant, device string, jobs []saaswire.CIJob) {
-	if len(jobs) == 0 || len(jobs) > saaswire.MaxMetricJobs {
+	if jobs == nil || len(jobs) > saaswire.MaxMetricJobs {
 		return
 	}
 	err := func() error {
@@ -154,7 +154,8 @@ func (c *controlStore) recordRuns(tenant, device string, jobs []saaswire.CIJob) 
 				return err
 			}
 		}
-		if len(listed) > 0 {
+		// Skip a list whose every entry was unreadable.
+		if len(listed) > 0 || len(jobs) == 0 {
 			if _, err = tx.Exec(`UPDATE ci_runs SET status='unknown' WHERE tenant=? AND device=? AND status='running'
 				AND id NOT IN (SELECT value FROM json_each(?))`, tenant, device, string(asRaw(listed))); err != nil {
 				return err

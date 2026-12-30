@@ -19,6 +19,9 @@ export function setupMonitor({ api, signOut, cached, close }) {
   }
   for (const option of $('agent-view').querySelectorAll('button')) option.addEventListener('click', () => view(option.dataset.view));
   mask.addEventListener('click', close);
+  $('agent-refresh').addEventListener('click', () => {
+    if (panelElement.dataset.view === 'monitor') void load();
+  });
   panelElement.addEventListener('keydown', event => {
     if (event.key === 'Escape' && current && !document.querySelector('dialog[open]')) close();
   });
@@ -123,14 +126,16 @@ export function setupMonitor({ api, signOut, cached, close }) {
   return {
     // Monitoring opens first only when there is something to show and the owner
     // did not come to change the configuration or read a pending result.
-    open(device, { managing = false } = {}) {
+    open(device, { managing = false, watching = false } = {}) {
       const same = current?.device.device_id === device.device_id;
       current = { device };
       panelElement.classList.add('drawer');
-      $('agent-view').hidden = mask.hidden = false;
-      if (same && panelElement.dataset.view) return;
+      // Watching offers no management view: there is no channel to manage over.
+      $('agent-view').hidden = watching;
+      mask.hidden = false;
+      if (same && panelElement.dataset.view && (!watching || panelElement.dataset.view === 'monitor')) return;
       box.replaceChildren();
-      view(!managing && cached(device.device_id) ? 'monitor' : 'manage');
+      view(watching || (!managing && cached(device.device_id)) ? 'monitor' : 'manage');
     },
     hide,
   };

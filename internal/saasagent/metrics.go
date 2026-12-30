@@ -45,10 +45,12 @@ func (s *Service) reportMetrics(ctx context.Context, send func(saaswire.Reply)) 
 		}
 		m := s.sample(ctx)
 		if s.ci != nil {
-			jobs := s.ci.Jobs()
-			jobs = jobs[:min(len(jobs), saaswire.MaxMetricJobs)]
-			if raw, err := json.Marshal(jobs); err == nil && len(jobs) > 0 && string(raw) != sent {
-				m.Jobs, sent = jobs, string(raw)
+			// A closing manager returns nil, which says nothing about the jobs.
+			if jobs := s.ci.Jobs(); jobs != nil {
+				jobs = jobs[:min(len(jobs), saaswire.MaxMetricJobs)]
+				if raw, err := json.Marshal(jobs); err == nil && string(raw) != sent {
+					m.Jobs, sent = jobs, string(raw)
+				}
 			}
 		}
 		if raw, err := json.Marshal(m); err == nil && ctx.Err() == nil && m.Valid() && len(raw) <= saaswire.MaxMessage-256 {

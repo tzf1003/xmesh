@@ -159,6 +159,18 @@ func TestJobHistorySurvivesDeviceRestarts(t *testing.T) {
 	if out.Summary.Total != 3 || out.Summary.OK != 1 || out.Summary.Failed != 1 || out.Summary.Average != 60000 || len(out.Hours) == 0 {
 		t.Fatalf("summary: %+v", out.Summary)
 	}
+	// An omitted list says nothing. An empty one means the job is gone.
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("d", "running", now.Add(-time.Second), "")})
+	for _, step := range []struct {
+		jobs []saaswire.CIJob
+		want string
+	}{{nil, "running"}, {[]saaswire.CIJob{}, "unknown"}} {
+		c.recordRuns(f.tenant.id, f.device.ID, step.jobs)
+		rows, err := c.runs(f.tenant.id, "", now.Add(-time.Hour), 1)
+		if err != nil || len(rows) != 1 || rows[0].Status != step.want {
+			t.Fatal("after", step.jobs, rows, err)
+		}
+	}
 }
 
 func TestPresenceMarksOutages(t *testing.T) {
@@ -237,5 +249,40 @@ func TestJobsTakeWorkflowNamesFromGitHub(t *testing.T) {
 	}
 	if again, _ := c.unnamedRuns(f.tenant.id); len(again) != 0 {
 		t.Fatal("a named job was looked up again")
+	}
+}
+
+// Short jobs on one runner start close together. Only a clear match is named.
+func TestNearbyJobsAreNotConfused(t *testing.T) {
+	f := newResultFixture(t)
+	source := f.takeoverSource(t, "ghp_0123456789abcdef0123456789abcdef0123")
+	base := time.Now().Add(-30 * time.Minute).UTC().Truncate(time.Second)
+	// Run 2 is listed first, as the newest. Each job id is its run number.
+	starts := map[string]time.Duration{"1": 0, "2": 40 * time.Second, "3": 10 * time.Minute, "4": 10*time.Minute + 8*time.Second}
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/octo/app/actions/runs" {
+			runs := []record{}
+			for _, id := range []int{4, 3, 2, 1} {
+				runs = append(runs, record{"id": id, "name": "CI", "run_number": id, "created_at": base.Add(-time.Minute), "updated_at": base.Add(20 * time.Minute)})
+			}
+			respond(w, 200, record{"workflow_runs": runs})
+			return
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/octo/app/actions/runs/"), "/jobs")
+		respond(w, 200, record{"jobs": []record{{"runner_name": "runner-1", "started_at": base.Add(starts[id])}}})
+	}))
+	defer api.Close()
+	c := f.p.control
+	c.githubAPI, c.githubClient = api.URL, api.Client()
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{
+		job("clear", "succeeded", base.Add(2*time.Second), source), job("doubtful", "succeeded", base.Add(10*time.Minute+3*time.Second), source)})
+	pending, err := c.unnamedRuns(f.tenant.id)
+	if err != nil || len(pending) != 2 {
+		t.Fatal("pending", pending, err)
+	}
+	c.nameRuns(t.Context(), f.tenant.id, pending)
+	runs, err := c.runs(f.tenant.id, "", base.Add(-time.Hour), 10)
+	if err != nil || len(runs) != 2 || runs[0].ID != "doubtful" || runs[0].Number != 0 || runs[1].Number != 1 {
+		t.Fatalf("named: %+v %v", runs, err)
 	}
 }

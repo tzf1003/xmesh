@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,6 +23,8 @@ const (
 	lookupAttempts = 3
 	lookupWindow   = 24 * time.Hour
 	lookupSkew     = 2 * time.Minute
+	// Another run this close in start time could be the one that ran here.
+	lookupDoubt = 15 * time.Second
 )
 
 type pendingRun struct {
@@ -123,6 +126,7 @@ func repoPath(repo string) (string, bool) {
 
 func (c *controlStore) nameRuns(ctx context.Context, tenant string, pending []pendingRun) {
 	type jobsOf struct {
+		read bool
 		Jobs []struct {
 			Runner  string    `json:"runner_name"`
 			Started time.Time `json:"started_at"`
@@ -156,6 +160,8 @@ func (c *controlStore) nameRuns(ctx context.Context, tenant string, pending []pe
 			}
 			lists[key] = runs
 		}
+		var best githubRun
+		closest, second, complete := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64), true
 		for _, run := range runs {
 			// The job must have started while its workflow run was alive.
 			if p.started.Before(run.Created.Add(-lookupSkew)) || p.started.After(run.Updated.Add(lookupSkew)) {
@@ -167,24 +173,30 @@ func (c *controlStore) nameRuns(ctx context.Context, tenant string, pending []pe
 					return
 				}
 				calls++
-				c.githubGet(ctx, token, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/jobs?per_page=100", &list)
+				list.read = c.githubGet(ctx, token, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/jobs?per_page=100", &list)
 				jobs[run.ID] = list
 			}
-			matched := false
+			complete = complete && list.read
+			off := time.Duration(math.MaxInt64)
 			for _, job := range list.Jobs {
-				if job.Runner == p.runner && job.Started.Sub(p.started).Abs() <= lookupSkew {
-					matched = true
-					break
+				if job.Runner == p.runner {
+					off = min(off, job.Started.Sub(p.started).Abs())
 				}
 			}
-			if !matched {
-				continue
+			switch {
+			case off < closest:
+				best, closest, second = run, off, closest
+			case off < second:
+				second = off
 			}
-			if _, err := c.db.Exec(`UPDATE ci_runs SET workflow=?,number=?,branch=?,event=? WHERE tenant=? AND device=? AND id=?`,
-				printable(run.Name, 120), run.Number, printable(run.Branch, 160), printable(run.Event, 40), tenant, p.device, p.id); err != nil {
-				return
-			}
-			break
+		}
+		// A doubtful match stays unnamed: a wrong name would never be corrected.
+		if !complete || closest > lookupSkew || (second <= lookupSkew && second-closest < lookupDoubt) {
+			continue
+		}
+		if _, err := c.db.Exec(`UPDATE ci_runs SET workflow=?,number=?,branch=?,event=? WHERE tenant=? AND device=? AND id=?`,
+			printable(best.Name, 120), best.Number, printable(best.Branch, 160), printable(best.Event, 40), tenant, p.device, p.id); err != nil {
+			return
 		}
 	}
 }
