@@ -28,6 +28,7 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 		}
 	}
 	changed := make(chan struct{}, 1)
+	wg.Go(func() { s.reportMetrics(ctx, send) })
 	wg.Go(func() {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()

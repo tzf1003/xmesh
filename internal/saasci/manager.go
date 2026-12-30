@@ -17,6 +17,7 @@ import (
 	"github.com/tzf1003/xmesh/internal/ci"
 	"github.com/tzf1003/xmesh/internal/config"
 	"github.com/tzf1003/xmesh/internal/saasmigrate"
+	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 // Runner is the entire owner-visible projection of a supervised instance.
@@ -123,6 +124,15 @@ func (m *Manager) config() config.CI {
 		}
 	}
 	return c
+}
+
+// Jobs lists the recent job records the supervised listeners produced, newest
+// first. They live in memory only, so a platform that wants history keeps them.
+func (m *Manager) Jobs() []saaswire.CIJob {
+	if m.ctx.Err() != nil || m.fleet == nil {
+		return nil
+	}
+	return m.fleet.jobs.list()
 }
 
 // Status returns a snapshot, sorted by repository, including draining instances.
