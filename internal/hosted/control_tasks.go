@@ -239,6 +239,11 @@ func (c *controlStore) queue(tx *sql.Tx, tenant string, r controlRequest, data r
 		if _, err := tx.Exec(`INSERT INTO jobs(tenant,id,device,generation,kind,ref,rev,name,action,state,payload,updated,created,binding,runner_name) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,NULLIF(?,''))`, tenant, j.id, device, generation, r.Kind, r.ID, r.Revision, data["name"], j.action, payload, now, time.Now().Unix(), binding, runnerName); err != nil {
 			return nil, fail
 		}
+		if ci, ok := parsed.(saaswire.CIRequest); ok && j.action == "ci.install" {
+			if expectCI(tx, tenant, device, j.id, r.ID, ciProject{ci.Source.Provider, ci.Source.BaseURL, ci.Scope, ci.Target}) != nil {
+				return nil, fail
+			}
+		}
 		if controlAudit(tx, tenant, j.id, j.action, device, "queued", "") != nil {
 			return nil, fail
 		}
@@ -622,6 +627,9 @@ func (t *tenant) verifyDeployment(ctx context.Context, j controlJob, ch *agentCh
 		return false
 	}
 	if j.kind == "ci" {
+		if name, ok := t.runnerDevice(j.device); ok && t.control != nil {
+			t.control.observeCI(t.id, j.device, name, reply.Result)
+		}
 		var in saaswire.CIRequest
 		var res saaswire.CIResult
 		if json.Unmarshal(raw, &in) != nil || json.Unmarshal(reply.Result, &res) != nil {

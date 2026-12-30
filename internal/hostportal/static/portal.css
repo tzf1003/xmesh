@@ -157,6 +157,10 @@ input::placeholder { color: #8898a9; font-size: 14px; }
 .endpoint .icon { width: 16px; height: 16px; }
 #guide, #connector-open { font-size: 13px; min-height: 28px; }
 
+.ci-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; padding: 12px 16px; border-radius: 12px; color: #8d5016; background: #fff4e0; font-size: 14px; text-decoration: none; }
+.ci-alert .icon { width: 18px; height: 18px; flex: none; }
+.ci-alert strong { margin-left: auto; font-size: 13px; }
+
 /* First-run guide */
 #quickstart { padding: 16px 24px 22px; border-top: 1px solid var(--line); background: #f9fbfc; }
 .quick-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

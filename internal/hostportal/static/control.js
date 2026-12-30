@@ -84,6 +84,19 @@ function choice(label, entries) {
   for (const [value, text] of entries) field.add(new Option(text, value));
   return field;
 }
+// The navigation entry carries the number of CI projects missing a device or
+// holding a faulty one, so it shows from any page.
+export function showCIAlerts(count) {
+  const link = document.querySelector('#console-nav a[data-kind="ci"]');
+  if (!link) return;
+  if (count > 0) {
+    link.dataset.alerts = count;
+    link.setAttribute('aria-description', `${count} 个项目缺台或异常`);
+  } else {
+    delete link.dataset.alerts;
+    link.removeAttribute('aria-description');
+  }
+}
 export function short(id) {
   return id.length > 26 ? `${id.slice(0, 13)}…${id.slice(-8)}` : id;
 }

@@ -1,7 +1,7 @@
 import { reportLine } from './device.js';
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
-import { canManage, setupControl, requestID } from './control.js';
+import { canManage, setupControl, requestID, showCIAlerts } from './control.js';
 import { setupUpdates } from './updates.js';
 import { setupAgent } from './agent.js';
 
@@ -152,6 +152,7 @@ function resetOverview({ keepData = false } = {}) {
   $('oauth').close();
   $('devices').replaceChildren();
   $('overview').hidden = $('quickstart').hidden = true;
+  renderCIAlerts(0);
   for (const id of ['device-stats', 'plan', 'period', 'device-count', 'request-count', 'rx', 'tx']) $(id).textContent = '';
   for (const bar of document.querySelectorAll('progress')) bar.removeAttribute('value');
   for (const id of ['mcp-url', 'updated', 'revoke-name', 'revoke-id', 'toast', 'console-error', 'billing-error']) notice(id);
@@ -386,6 +387,12 @@ function renderQuickstart(devices, usage) {
   $('quick-progress').textContent = `已完成 ${done.filter(Boolean).length} / ${done.length} 步`;
 }
 
+function renderCIAlerts(count) {
+  showCIAlerts(count);
+  $('ci-alert').hidden = !count;
+  $('ci-alert-text').textContent = count ? `${count} 个项目的 CI 运行器缺台或异常` : '';
+}
+
 function bytes(value) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
   let i = 0;
@@ -468,6 +475,7 @@ function render(data) {
   $('add').title = full ? '已达设备上限，请撤销闲置设备或升级套餐' : '';
   $('first-launch').disabled = $('quick-launch').disabled = false;
   renderQuickstart(devices, usage);
+  renderCIAlerts(Number.isInteger(data.ci_alerts) ? data.ci_alerts : 0);
   $('overview').hidden = false;
   control.update(devices);
   notice('updated', `更新于 ${clock.format(new Date())}`);
