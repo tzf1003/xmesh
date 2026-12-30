@@ -139,8 +139,9 @@ func summarize(rows []runRow, start time.Time) runSummary {
 	return s
 }
 
-// Both periods of a comparison fit well within this for one account.
-const maxRuns = 5000
+// Counts and averages cover every run of their periods, which retention bounds.
+// Only the listed history is cut short.
+const everyRun = -1 // SQLite reads a negative LIMIT as none
 
 func rangeName(r *http.Request, fallback string) string {
 	if name := r.URL.Query().Get("range"); ranges[name] != 0 {
@@ -195,7 +196,7 @@ func (t *tenant) dashboard(r *http.Request) (any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	runs, err := t.control.runs(t.id, "", w.Start, maxRuns)
+	runs, err := t.control.runs(t.id, "", w.Start, everyRun)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -306,7 +307,7 @@ func (t *tenant) runHistory(r *http.Request) (any, int, error) {
 	now := time.Now().UTC()
 	name := rangeName(r, "14d")
 	start := now.Add(-ranges[name])
-	rows, err := t.control.runs(t.id, "", start.Add(-ranges[name]), maxRuns)
+	rows, err := t.control.runs(t.id, "", start.Add(-ranges[name]), everyRun)
 	if err != nil {
 		return nil, 0, err
 	}

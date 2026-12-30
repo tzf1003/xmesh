@@ -317,3 +317,21 @@ func TestCallsCompareOnlyWithAFullPreviousPeriod(t *testing.T) {
 		t.Fatal("previous", got)
 	}
 }
+
+func TestCIFiguresCoverEveryRun(t *testing.T) {
+	f := newResultFixture(t)
+	const runs = 5100
+	if _, err := f.p.control.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+		INSERT INTO ci_runs(tenant,device,id,runner,runner_name,source,provider,target,status,started,finished,ms,log_url)
+		SELECT ?,?,'run-'||i,'','','','github','octo/app','succeeded',?-i*1000,?-i*1000+500,500,'' FROM n`,
+		runs, f.tenant.id, f.device.ID, time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Items   []runRow
+		Summary runSummary
+	}
+	if code := f.read(t, "/v1/ci/runs?range=7d", f.owner, &out); code != 200 || out.Summary.Total != runs || len(out.Items) != 300 {
+		t.Fatal(code, out.Summary.Total, len(out.Items))
+	}
+}
