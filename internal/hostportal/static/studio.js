@@ -429,11 +429,23 @@ function fleetCache(next) {
 }
 async function fleet(v) {
   const devices = v.api.devices(), cache = fleetCache(), next = {};
-  const answers = await Promise.all(devices.map(async d => {
+  // The server holds a result slot for every command in flight, so read a few devices at a time.
+  const listRunners = async d => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await v.send('ci.list', {}, d.device_id); }
+      catch (error) {
+        if (error.code !== 'result_cache_full' || attempt >= 2 || v.signal.aborted) throw error;
+        await new Promise(done => setTimeout(done, 400 * (attempt + 1)));
+      }
+    }
+  };
+  const answers = Array(devices.length);
+  let cursor = 0;
+  const read = async d => {
     const known = Array.isArray(cache[d.device_id]) ? cache[d.device_id] : null;
     if (!d.online) return { d, runners: known, stale: true };
     try {
-      const data = await v.send('ci.list', {}, d.device_id);
+      const data = await listRunners(d);
       const runners = (data.runners || data.bindings || []).filter(r => r && r.managed !== false).map(r => ({
         id: r.id, name: r.name, provider: r.provider, base_url: r.base_url, scope: r.scope, target: r.target || r.repo || r.source?.repo,
         status: r.status, mode: r.mode, labels: r.labels, source_id: r.source_id || r.source?.id }));
@@ -441,6 +453,12 @@ async function fleet(v) {
     } catch (error) {
       if (v.signal.aborted || error.status === 401) throw error;
       return { d, runners: known, stale: true, failed: true };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, devices.length) }, async () => {
+    while (cursor < devices.length) {
+      const index = cursor++;
+      answers[index] = await read(devices[index]);
     }
   }));
   const projects = new Map(), unknown = [];
