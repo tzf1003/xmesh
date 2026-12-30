@@ -227,7 +227,8 @@ func TestJobsTakeWorkflowNamesFromGitHub(t *testing.T) {
 		switch r.URL.Path {
 		case "/repos/octo/app/actions/runs":
 			respond(w, 200, record{"workflow_runs": []record{{"id": 7, "name": "CI", "run_number": 42, "head_branch": "main", "event": "push",
-				"created_at": started.Add(-time.Minute), "updated_at": started.Add(5 * time.Minute)}}})
+				// The job waited its turn: the run is still queued and unchanged since it began.
+				"status": "queued", "created_at": started.Add(-303 * time.Second), "updated_at": started.Add(-278 * time.Second)}}})
 		case "/repos/octo/app/actions/runs/7/jobs":
 			respond(w, 200, record{"jobs": []record{{"runner_name": "runner-1", "started_at": started.Add(20 * time.Second)}}})
 		default:
@@ -284,5 +285,35 @@ func TestNearbyJobsAreNotConfused(t *testing.T) {
 	runs, err := c.runs(f.tenant.id, "", base.Add(-time.Hour), 10)
 	if err != nil || len(runs) != 2 || runs[0].ID != "doubtful" || runs[0].Number != 0 || runs[1].Number != 1 {
 		t.Fatalf("named: %+v %v", runs, err)
+	}
+}
+
+func TestCallsCompareOnlyWithAFullPreviousPeriod(t *testing.T) {
+	f := newResultFixture(t)
+	c := f.p.control
+	now := time.Now().UTC()
+	add := func(age time.Duration) {
+		t.Helper()
+		if _, err := c.db.Exec(`INSERT INTO calls(tenant,at,device,tool,client,failed,ms,rx,tx) VALUES(?,?,'','fs_read','',0,1,0,0)`,
+			f.tenant.id, now.Add(-age).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := func() int {
+		t.Helper()
+		stats, err := c.callStats(f.tenant.id, newWindow("24h", now, 24))
+		if err != nil || stats.Total != 1 {
+			t.Fatal(stats, err)
+		}
+		return stats.Previous
+	}
+	add(time.Hour)
+	add(30 * time.Hour)
+	if got := previous(); got != 0 {
+		t.Fatal("compared with a partial period", got)
+	}
+	add(49 * time.Hour)
+	if got := previous(); got != 1 {
+		t.Fatal("previous", got)
 	}
 }

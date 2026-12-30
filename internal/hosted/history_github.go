@@ -38,6 +38,7 @@ type githubRun struct {
 	Number  int64     `json:"run_number"`
 	Branch  string    `json:"head_branch"`
 	Event   string    `json:"event"`
+	Status  string    `json:"status"`
 	Created time.Time `json:"created_at"`
 	Updated time.Time `json:"updated_at"`
 }
@@ -89,7 +90,8 @@ func (c *controlStore) sourceToken(tenant, id string) string {
 		return ""
 	}
 	data, err := c.openItem(tenant, "ci", id, rev, blob)
-	if err != nil || !usableSource(data) || data["provider"] != saaswire.CIProviderGitHub {
+	if err != nil || !usableSource(data) || data["provider"] != saaswire.CIProviderGitHub ||
+		data["auth_type"] != "pat" && data["auth_type"] != "app_token" {
 		return ""
 	}
 	base, _ := data["base_url"].(string)
@@ -163,8 +165,10 @@ func (c *controlStore) nameRuns(ctx context.Context, tenant string, pending []pe
 		var best githubRun
 		closest, second, complete := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64), true
 		for _, run := range runs {
-			// The job must have started while its workflow run was alive.
-			if p.started.Before(run.Created.Add(-lookupSkew)) || p.started.After(run.Updated.Add(lookupSkew)) {
+			// The job must have started while its workflow run was alive. Only a
+			// finished run has a final updated_at: queued and dependent jobs start
+			// long after the last change GitHub noted.
+			if p.started.Before(run.Created.Add(-lookupSkew)) || run.Status == "completed" && p.started.After(run.Updated.Add(lookupSkew)) {
 				continue
 			}
 			list, fetched := jobs[run.ID]

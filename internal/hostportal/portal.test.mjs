@@ -193,6 +193,23 @@ test('resource series times span the selected range, not the step of the call co
   assert.equal(last, '2026-01-16T09:36:00.000Z');
 });
 
+test('no stylesheet leaves declarations outside a rule, which would swallow the next one', async () => {
+  for (const name of ['portal', 'dashboard', 'workspace', 'agent', 'control', 'studio', 'updates']) {
+    const css = (await readFile(new URL(`static/${name}.css`, import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\/|"[^"\n]*"/g, '');
+    let depth = 0, prelude = '';
+    for (const char of css) {
+      if (char === '{') {
+        assert.ok(!prelude.includes(';') || prelude.trim().startsWith('@'), `${name}.css: stray declarations before {`);
+        depth++; prelude = '';
+      } else if (char === '}') {
+        assert.ok(--depth >= 0, `${name}.css: unmatched }`);
+        prelude = '';
+      } else prelude += char;
+    }
+    assert.equal(depth, 0, `${name}.css: unclosed rule`);
+  }
+});
+
 test('the CI chart keeps the partial day at the start of a rolling range', async t => {
   const { page } = await fixture(t);
   await page.goto(origin);
@@ -802,7 +819,7 @@ test('connector status separates actual path from policy and copies only the loc
   await expect(page.locator('#connector-health')).toBeHidden();
   await expect(page.locator('#connector-usage dt').nth(1)).toHaveText('票据确认耗时');
   await expect(page.locator('#connector-url')).toHaveText(status.connector.url);
-  await expect(page.locator('#connector-usage dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MiB', '2 KiB', '1', '0', '2 KiB', '1 MiB']);
+  await expect(page.locator('#connector-usage dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MB', '2 KB', '1', '0', '2 KB', '1 MB']);
   await expect(page.locator('#connector-trace')).toContainText(status.connector.trace_id);
   await capture(page, 'connector');
   await page.click('#copy-connector-url');
@@ -1252,7 +1269,7 @@ test('device state, OAuth, metering, safe rendering, cancel and confirm revocati
   await expect(page.locator('#devices h3').first()).toHaveText(device.name);
   await expect(page.locator('#devices time').nth(2)).toHaveText('暂无记录');
   await expect(page.locator('#request-count')).toHaveText('1,200 / 9,000');
-  await expect(page.locator('#rx')).toHaveText('2 KiB');
+  await expect(page.locator('#rx')).toHaveText('2 KB');
   await expect(page.locator('#portal')).toBeDisabled();
   await page.click('#copy-mcp');
   assert.equal(await page.evaluate(() => window.copied), mcp);
@@ -1355,8 +1372,8 @@ test('unlimited keeps usage, binding, pairing and subscription management availa
   await expect(page.locator('#request-count')).toHaveText('1,000,001 / 不限额');
   await expect(page.locator('#traffic-hint')).toBeVisible();
   await expect(page.locator('#traffic-hint')).toHaveText('流量不限额');
-  await expect(page.locator('#rx')).toHaveText('2 KiB');
-  await expect(page.locator('#tx')).toHaveText('1 MiB');
+  await expect(page.locator('#rx')).toHaveText('2 KB');
+  await expect(page.locator('#tx')).toHaveText('1 MB');
   await expect(page.locator('progress:visible')).toHaveCount(0);
   await expect(page.locator('#limit-hint')).toBeHidden();
   await expect(page.locator('#checkout')).toBeHidden();

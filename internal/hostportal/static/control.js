@@ -72,7 +72,7 @@ function group(style, ...children) {
   el.append(...children);
   return el;
 }
-function header(title, description, ...actions) {
+export function header(title, description, ...actions) {
   return group('control-heading', group('', node('h1', title), node('p', description)), group('actions', ...actions));
 }
 function list(result) {

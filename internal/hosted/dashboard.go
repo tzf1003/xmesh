@@ -234,7 +234,7 @@ func (t *tenant) deviceHistory(r *http.Request) (any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	days, err := t.control.uptime(t.id, id, newWindow("30d", now.Add(0), 30))
+	days, err := t.control.uptime(t.id, id, newWindow("30d", now, 30))
 	if err != nil {
 		return nil, 0, err
 	}

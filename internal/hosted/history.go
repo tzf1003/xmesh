@@ -168,6 +168,14 @@ func (c *controlStore) recordRuns(tenant, device string, jobs []saaswire.CIJob) 
 	}
 }
 
+// forgetDevice drops the last report of a removed device. Recorded history
+// ages out with the rest.
+func (c *controlStore) forgetDevice(tenant, device string) {
+	if _, err := c.db.Exec(`DELETE FROM device_state WHERE tenant=? AND device=?`, tenant, device); err != nil {
+		slog.Warn("device report cleanup failed", "tenant", tenant, "device", device)
+	}
+}
+
 // deviceMetrics returns the last report of each device under its current grant.
 func (c *controlStore) deviceMetrics(tenant string, devices []deviceView) (map[string]*saaswire.Metrics, error) {
 	rows, err := c.db.Query(`SELECT device,generation,data FROM device_state WHERE tenant=?`, tenant)
@@ -371,6 +379,13 @@ type callStats struct {
 func (c *controlStore) callStats(tenant string, w window) (callStats, error) {
 	span := w.end().Sub(w.Start)
 	out := callStats{Buckets: make([]callBucket, w.N), Tools: []toolCount{}}
+	// A partial previous period, whether pruned or not yet recorded, would make
+	// the change look far larger than it is.
+	var first sql.NullInt64
+	if err := c.db.QueryRow(`SELECT MIN(at) FROM calls WHERE tenant=?`, tenant).Scan(&first); err != nil {
+		return out, err
+	}
+	covered := first.Valid && first.Int64 <= w.Start.Add(-span).UnixMilli()
 	rows, err := c.db.Query(`SELECT at,tool,failed,ms FROM calls WHERE tenant=? AND at>=?`, tenant, w.Start.Add(-span).UnixMilli())
 	if err != nil {
 		return out, err
@@ -401,6 +416,9 @@ func (c *controlStore) callStats(tenant string, w window) (callStats, error) {
 		} else {
 			out.Buckets[i].OK++
 		}
+	}
+	if !covered {
+		out.Previous = 0
 	}
 	if len(durations) > 0 {
 		slices.Sort(durations)

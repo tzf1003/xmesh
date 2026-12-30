@@ -147,9 +147,6 @@ input::placeholder { color: #969699; font-size: 14px; }
 .heading { gap: 16px; align-items: baseline; }
 #updated, #device-stats { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
 #console-error { margin-bottom: 18px; }
-  grid-area: 1 / 2 / 3 / 3; display: flex; align-items: center; gap: 10px; min-width: 0;
-  padding: 6px 6px 6px 14px; border: 1px solid #dcdcde; border-radius: 11px; background: #f6f8fa;
-}
 
 
 /* First-run guide */
@@ -182,9 +179,6 @@ input::placeholder { color: #969699; font-size: 14px; }
 #empty p { line-height: 1.7; margin: 0 auto 20px; }
 #empty .actions { justify-content: center; flex-wrap: wrap; }
 #devices { list-style: none; padding: 0; }
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center;
-  gap: clamp(12px, 2.2vw, 34px); padding: 22px 20px 22px 25px;
-}
 .device-name { gap: 13px; min-width: 0; }
 .identity { min-width: 0; }
 .revoke { font-size: 13px; }

@@ -1,8 +1,8 @@
 // The call log and the CI run history, read from what the platform recorded.
 import { el, icon } from './kit.js';
-import { short } from './control.js';
+import { header, short } from './control.js';
 import { card, columns, day, duration, legend, number, panel, segmented } from './charts.js';
-import { callName, callsTable, ranges, runsTable } from './dashboard.js';
+import { callsTable, ranges, runsTable } from './dashboard.js';
 
 function select(label, entries, value, change) {
   const field = el('select', 'xm-select', ...entries.map(([key, name]) => new Option(name, key)));
@@ -11,10 +11,6 @@ function select(label, entries, value, change) {
   field.addEventListener('change', () => change(field.value));
   return field;
 }
-function heading(title, description, ...actions) {
-  return el('div', 'control-heading', el('div', '', el('h1', '', title), el('p', '', description)), el('div', 'actions', ...actions));
-}
-
 export function callsPage({ root, api, read, signal }) {
   let range = '24h', device = '', result = '', rows = [], next = 0, generation = 0;
   const body = el('div'), more = el('button', 'xm-more', '加载更多');
@@ -50,7 +46,7 @@ export function callsPage({ root, api, read, signal }) {
   }
   more.addEventListener('click', () => void load(true));
   const devices = api.devices().map(d => [d.device_id, d.name || short(d.device_id)]);
-  root.replaceChildren(heading('调用记录', '每次工具调用的来源、耗时和结果。只记录工具名称，不记录参数和输出，保留 30 天。',
+  root.replaceChildren(header('调用记录', '每次工具调用的来源、耗时和结果。只记录工具名称，不记录参数和输出，保留 30 天。',
     segmented('时间范围', ranges, range, key => { range = key; void load(); }),
     select('按设备筛选', [['', '全部设备'], ...devices], device, key => { device = key; void load(); }),
     segmented('结果', [['', '全部'], ['failed', '只看失败']], result, key => { result = key; void load(); })),

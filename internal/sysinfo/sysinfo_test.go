@@ -30,6 +30,7 @@ func TestOnlyFillableDisksAreReported(t *testing.T) {
 	}{
 		{"/", "ext4", "rw", false}, {"/", "apfs", "ro", false}, {"/data", "xfs", "rw", false}, {"C:", "NTFS", "rw", false},
 		{"/opt/image", "ext4", "ro", true}, {"/snap/core/1", "squashfs", "ro", true}, {"/run", "tmpfs", "rw", true}, {"/boot/efi", "vfat", "rw", true},
+		{"/mnt/share", "cifs", "rw", true}, {"/Volumes/nas", "smbfs", "rw", true}, {"/", "nfs4", "rw", false},
 	} {
 		if got := skipped(disk.PartitionStat{Mountpoint: c.mount, Fstype: c.fs, Opts: []string{c.opts}}); got != c.skip {
 			t.Errorf("skipped(%s %s %s) = %v", c.mount, c.fs, c.opts, got)

@@ -4,8 +4,8 @@
 import { el, icon } from './kit.js';
 import { short } from './control.js';
 import {
-  DISK_WARNING, age, bar, bytes, card, chip, clock, columns, day, dots, duration, legend, meter,
-  number, panel, percent, runChip, segmented, spark, speed, table, trend, when,
+  DISK_WARNING, age, bar, bytes, chip, clock, columns, day, dots, duration, meter,
+  number, percent, runChip, segmented, spark, speed, table, trend, when,
 } from './charts.js';
 
 const $ = id => document.getElementById(id);
@@ -110,7 +110,7 @@ export function setupDashboard({ api, signOut }) {
     $('stat-calls-range').textContent = $('stat-ci-range').textContent = rangeName(data?.range || range);
     $('stat-calls').textContent = calls ? number(calls.total) : '—';
     const delta = calls?.previous ? Math.round((calls.total - calls.previous) / calls.previous * 100) : null;
-    $('stat-calls-note').textContent = !calls ? '' : delta == null ? (calls.failed ? `失败 ${number(calls.failed)} 次` : '上一周期没有记录')
+    $('stat-calls-note').textContent = !calls ? '' : delta == null ? (calls.failed ? `失败 ${number(calls.failed)} 次` : '没有可比的上一周期')
       : `${delta >= 0 ? '+' : ''}${delta}% 比上一周期`;
     $('stat-calls-bars').replaceChildren(...(calls?.buckets || []).slice(-16).map(b => {
       const column = el('i');

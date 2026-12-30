@@ -2,7 +2,7 @@
 // agent.js, and the two share the drawer under a toggle.
 import { el, icon } from './kit.js';
 import {
-  DISK_WARNING, age, bar, bytes, card, chip, clock, dots, meter, panel, percent, segmented, speed, table, trend, when,
+  DISK_WARNING, age, bar, bytes, card, dots, panel, percent, segmented, speed, table, trend, when,
 } from './charts.js';
 import { callsTable, exactTime, fullestDisk, ranges, runsTable, share, timeline } from './dashboard.js';
 

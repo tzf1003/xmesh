@@ -140,7 +140,8 @@ func (c *Collector) cpuPercent(ctx context.Context) float64 {
 
 // Pseudo file systems and read only package images say nothing about the
 // space the owner can run out of.
-var skippedFS = []string{"autofs", "devfs", "devtmpfs", "iso9660", "nsfs", "overlay", "proc", "squashfs", "sysfs", "tmpfs", "udf", "cdfs", "fuse.snapfuse"}
+var skippedFS = []string{"autofs", "devfs", "devtmpfs", "iso9660", "nsfs", "overlay", "proc", "squashfs", "sysfs", "tmpfs", "udf", "cdfs", "fuse.snapfuse",
+	"nfs", "nfs4", "cifs", "smb3", "smbfs", "afpfs", "webdav", "fuse.sshfs", "9p"}
 var skippedMounts = []string{"/snap/", "/var/snap/", "/var/lib/docker/", "/var/lib/containers/", "/boot", "/System/Volumes/", "/private/var/vm", "/Library/Developer/"}
 
 // skipped reports a file system whose usage says nothing about space running
@@ -159,7 +160,7 @@ func disks(ctx context.Context) []saaswire.MetricDisk {
 	seen := map[string]bool{}
 	for _, p := range parts {
 		mount := p.Mountpoint
-		if skipped(p) {
+		if skipped(p) || remoteDrive(mount) {
 			continue
 		}
 		// Bind mounts and subvolumes repeat the device they live on.

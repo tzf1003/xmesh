@@ -579,6 +579,9 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 		t.links.RecheckTrust()
 		delete(t.lastReport, in.ID)
 		t.seen.Delete(in.ID)
+		if t.control != nil {
+			t.control.forgetDevice(t.id, in.ID)
+		}
 		respond(w, 200, map[string]bool{"ok": true})
 	}
 }

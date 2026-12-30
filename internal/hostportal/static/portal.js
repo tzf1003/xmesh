@@ -1,3 +1,4 @@
+import { bytes } from './charts.js';
 import { reportLine } from './device.js';
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
@@ -396,16 +397,6 @@ function renderCIAlerts(count) {
   showCIAlerts(count);
   $('ci-alert').hidden = !count;
   $('ci-alert-text').textContent = count ? `${count} 个项目的 CI 运行器缺台或异常` : '';
-}
-
-function bytes(value) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
-  let i = 0;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i++;
-  }
-  return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ${units[i]}`;
 }
 
 function validUsage(usage) {
