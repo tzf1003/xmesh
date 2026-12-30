@@ -1959,6 +1959,18 @@ test('connector distinguishes a locked login keyring, failed consent storage and
   }
 });
 
+test('an offline device with a saved report opens as offline and offers no workspace shortcuts', async t => {
+  const { page, status, routes } = await managedV2(t);
+  const report = { version: status.version, connector_state: 'ready', protocol: 'xmesh-agent-v2', reported_at: build.last_seen };
+  assert.equal(!!laptop.online, false);
+  routes.overview.json.devices = [studio, build, { ...laptop, report }];
+  await page.click('#refresh');
+  await page.locator('#devices .manage').last().click();
+  await expect(page.locator('#agent')).toBeVisible();
+  await expect(page.locator('#agent-state')).toHaveText('离线');
+  await expect(page.locator('#agent-links')).toBeHidden();
+});
+
 test('control v2 metadata saves independently of config, respects conflicts and distinguishes missing heartbeats', async t => {
   const fx = await managedV2(t);
   const { page, status, commands, routes } = fx;
