@@ -497,6 +497,27 @@ test('CI fixed repositories use a stable generated name through preview and expl
     mode: 'isolated', concurrency: 1, autostart: true, keep_awake: true });
 });
 
+test('the first CI runner goes from the source form straight to the device and repository', async t => {
+  const { page, click, field, call, calls, mobile } = await setup(t, 'ci', { list: r => r.fulfill({ json: { items: [] } }) });
+  await click('添加运行器');
+  await expect(page.locator('.st-root')).toContainText('第 1 步，共 2 步');
+  await field('secret').fill('fixture');
+  await mobile();
+  await click('保存并添加运行器');
+  assert.equal((await call('save')).data.secret, 'fixture');
+  await expect(page.locator('.st-root h3').filter({ hasText: /^添加运行器$/ })).toBeVisible();
+  await expect(field('target')).toBeVisible();
+  await expect(field('target')).toHaveAttribute('placeholder', 'owner/repo');
+  await field('target').fill('owner/project');
+  await page.getByLabel(/甲设备/).check();
+  await click('预览变更');
+  await click('确认绑定');
+  const deploy = await call('deploy');
+  assert.equal(deploy.id, 'saved');
+  assert.equal(deploy.input.target, 'owner/project');
+  assert.equal(calls.filter(c => c.op === 'save').length, 1);
+});
+
 test('CI registration tokens stay with the parsed target and scope changes clear the previous selection', async t => {
   const { page, click, field, calls } = await setup(t, 'ci');
   await click('新建运行器来源');

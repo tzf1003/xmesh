@@ -132,8 +132,10 @@ function validBaseURL(value, pi) {
     host.split('.').every(label => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
 }
 function devicePicker(devices, local) {
+  // A single device needs no choice. Preselect it and leave the box editable.
+  const only = !local && devices.length === 1;
   const choices = (local ? [local] : devices).map(d => {
-    const { box, label } = toggle(`${deviceName(d)} · ${d.online ? '在线' : '离线，等待上线'}`, !!local);
+    const { box, label } = toggle(`${deviceName(d)} · ${d.online ? '在线' : '离线，等待上线'}`, !!local || only);
     box.value = d.device_id;
     box.disabled = !!local;
     label.title = d.device_id;
@@ -148,7 +150,7 @@ function devicePicker(devices, local) {
     all.box.checked = n === choices.length;
     all.box.indeterminate = n > 0 && n < choices.length;
   };
-  return { selected, node: stack(bar(title('目标设备'), local ? null : all.label), choices.length ? node : note('请先绑定设备。')) };
+  return { selected, node: stack(bar(title('目标设备'), local || only ? null : all.label), choices.length ? node : note('请先绑定设备。')) };
 }
 
 // Only construct text nodes and known elements, including for partial streamed Markdown.
@@ -421,7 +423,7 @@ async function catalog(v) {
       pi ? act('测试连接', () => testProfile(v, item)) : canProbe(item) ? act('验证连接', () => testSource(v, item)) : null,
       act('关联任务', () => related(v, item)),
       pi ? act('撤销', () => revokeProfile(v, item), 'st-danger') : null,
-      act(pi ? '下发' : '添加运行器', () => deploy(v, item), 'primary'))));
+      act(pi ? '下发' : '用此来源添加', () => deploy(v, item), pi ? 'primary' : ''))));
   }
   const devices = stack();
   const search = input('devices', '', 'search', '按设备名称或 ID 搜索');
@@ -437,8 +439,10 @@ async function catalog(v) {
   filter();
   const label = pi ? '模型配置' : '运行器来源';
   search.hidden = api.devices().length <= 5;
-  page.replaceChildren(bar(title(`${label} · ${items.length}`), act(`新建${label}`, () => editor(v, items), 'primary')),
-    items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。' : '支持 GitHub、GitLab、Gitea 和 Forgejo。')),
+  const create = act(`新建${label}`, () => editor(v, items), pi ? 'primary' : '');
+  page.replaceChildren(bar(title(`${label} · ${items.length}`), pi ? create : row(create, act('添加运行器', () => deploy(v), 'primary'))),
+    items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。'
+      : '保存 GitHub、GitLab、Gitea 或 Forgejo 的凭据，然后选择设备和仓库。点「添加运行器」一次完成。')),
     panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices));
 }
 function validateModel(m, protocol) {
@@ -528,7 +532,7 @@ function modelPicker(items, provider, url, protocol, models, aliases, preferred,
   return { node, custom, refresh };
 }
 
-function editor(v, items, item) {
+function editor(v, items, item, next) {
   const { pi, api, act, page, home } = v;
   const noun = pi ? '模型配置' : '运行器来源';
   const choices = pi ? Object.entries(presets).map(([key, [label]]) => [key, label]) : Object.entries(vendors);
@@ -687,7 +691,7 @@ function editor(v, items, item) {
   });
   const importBox = el('details', 'st-import', el('summary', '', '从官方注册命令导入'), stack(
     field('注册命令', command, '在本地解析地址、令牌、名称及标签。请核对目标后保存。'), row(parse), preview));
-  const save = act('保存', async () => {
+  const persist = async proceed => {
     const data = { name: name.value.trim() || name.placeholder, provider: provider.value, base_url: url.value.trim() };
     check(data.name && bytes(data.name) <= 128 && !/\p{Cc}/u.test(data.name), '请填写有效的名称。', name);
     check(validBaseURL(data.base_url, pi) && bytes(data.base_url) <= (pi ? 1024 : 512),
@@ -733,9 +737,12 @@ function editor(v, items, item) {
     check(result.item?.id);
     secret.value = '';
     api.toast(`${noun}已保存`);
-    if (imported) return deploy(v, result.item, null, imported);
+    if (imported || proceed) return deploy(v, result.item, null, imported);
     return home();
-  }, 'primary');
+  };
+  // A new source exists to add a runner. Continue to the device and repository without a detour.
+  const proceed = !pi && !item && act('保存并添加运行器', () => persist(true), 'primary');
+  const save = act('保存', () => persist(false), proceed ? '' : 'primary');
   const remove = item && act('删除', async () => {
     if (!confirm(`确认删除${noun}「${item.name}」？请核对已下发的设备及上游凭据。`)) return;
     await v.control('delete', version(item));
@@ -747,10 +754,11 @@ function editor(v, items, item) {
     pi ? field('接口协议', protocol) : grid(field('授权范围', scope), repoField),
     pi ? settings.node : grid(field('到期时间（本地时间）', expires, '留空表示长期有效。'), row(disabled.label)));
   page.replaceChildren(panel(bar(title(`${item ? '编辑' : '新建'}${noun}`), item && pill(`版本 ${item.revision}`)),
+    next ? note('第 1 步，共 2 步：保存 Git 平台的凭据。下一步选择设备和仓库。') : null,
     providerRow, address, endpointHint,
     pi ? picker.node : stack(uuidField, keySlot, importBox),
     pi && item ? discovery(v, item, models, picker.refresh, settings.aliases) : null,
-    more, bar(summary, row(remove, act('取消', home), save))));
+    more, bar(summary, row(remove, act('取消', home), save, proceed))));
 }
 
 function testProfile(v, item) {
@@ -937,6 +945,7 @@ async function deploy(v, item, external, imported) {
   const items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
   const noun = pi ? '模型配置' : '运行器来源';
   const back = act('返回', home);
+  if (!items.length && !pi && !external) return editor(v, items, null, true);
   if (!items.length) {
     page.replaceChildren(panel(empty(external ? '暂无匹配的运行器来源' : `请先创建${noun}`, external ? '请核对来源是否已启用、凭据有效期、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
       row(back, button(`管理${noun}`, () => api.open(pi ? 'pi' : 'ci')))));
@@ -1577,7 +1586,7 @@ function bindingSettings() {
   function populate(s) {
     source = s;
     manual.hidden = !!(s.scope || s.repo);
-    manual.open = !manual.hidden && !canRead();
+    manual.open = !manual.hidden;
     countField.hidden = count.disabled = singleRunner(s);
     if (count.disabled) count.value = '1';
     target.value = s.target || s.repo || '';
