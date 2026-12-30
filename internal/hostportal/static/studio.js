@@ -417,13 +417,28 @@ function localDateTime(value) {
 // first lets it record what they run now.
 async function readRunners(v) {
   const failed = new Set();
-  await Promise.all(v.api.devices().filter(d => d.online).map(async d => {
+  // The server holds a result slot for every command in flight, so read a few devices at a time.
+  const listRunners = async d => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await v.send('ci.list', {}, d.device_id); }
+      catch (error) {
+        if (error.code !== 'result_cache_full' || attempt >= 2 || v.signal.aborted) throw error;
+        await new Promise(done => setTimeout(done, 400 * (attempt + 1)));
+      }
+    }
+  };
+  const devices = v.api.devices().filter(d => d.online);
+  let cursor = 0;
+  const read = async d => {
     try {
-      await v.send('ci.list', {}, d.device_id);
+      await listRunners(d);
     } catch (error) {
       if (v.signal.aborted || error.status === 401) throw error;
       failed.add(d.device_id);
     }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, devices.length) }, async () => {
+    while (cursor < devices.length) await read(devices[cursor++]);
   }));
   return failed;
 }

@@ -135,7 +135,8 @@
         "email": {"$ref": "#/$defs/Email"},
         "mcp_url": {"$ref": "#/$defs/MCP"},
         "devices": {"type": "array", "items": {"$ref": "#/$defs/Device"}},
-        "usage": {"$ref": "#/$defs/Usage"}
+        "usage": {"$ref": "#/$defs/Usage"},
+        "ci_alerts": {"type": "integer", "minimum": 0}
       }
     },
     "Revoke": {

@@ -583,6 +583,23 @@ test('a device that cannot be read is not counted as healthy', async t => {
   await expect(page.locator('.st-root')).toContainText('乙设备 离线，暂时看不到其上的运行器。');
 });
 
+test('the CI home retries a device when the server has no free result slot', async t => {
+  let reads = 0;
+  const { page } = await setup(t, 'ci', {
+    list: r => r.fulfill({ json: { items: [ci] } }),
+    'ci.list': r => ++reads === 1
+      ? r.fulfill({ status: 503, json: { error: 'result_cache_full' } })
+      : r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }] } } }),
+    projects: r => r.fulfill({ json: { reported: ['a'], items: [{ provider: ci.provider, base_url: ci.base_url, scope: 'repo', target: ci.repo,
+      total: 1, ok: 1, alert: false, devices: [{ device_id: 'a', name: '甲设备', state: 'ok', runners: [{ id: runner.id, name: 'build', status: 'idle' }] }] }] } }),
+  });
+  // The saved roster shows at once, so wait for the retry before reading the result.
+  await expect.poll(() => reads).toBe(2);
+  const project = page.locator('.st-root .st-panel:has(.st-fleet)');
+  await expect(project).toContainText('1 台全部正常');
+  await expect(page.locator('.st-root')).not.toContainText('读取失败');
+});
+
 test('a project refuses a source that now points elsewhere, and the CI home does not wait for a slow device', async t => {
   let answer;
   let items = [];
