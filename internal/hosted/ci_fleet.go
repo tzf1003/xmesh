@@ -21,8 +21,11 @@ import (
 // Everything here is public runner metadata. Credentials never reach it.
 const ciFleetSchema = `
 CREATE TABLE IF NOT EXISTS ci_fleet(tenant TEXT,device TEXT,provider TEXT,base_url TEXT,scope TEXT,target TEXT COLLATE NOCASE,
-	source TEXT NOT NULL DEFAULT '',job TEXT NOT NULL DEFAULT '',device_name TEXT NOT NULL DEFAULT '',runners BLOB,seen TEXT,
-	PRIMARY KEY(tenant,device,provider,base_url,scope,target));`
+	source TEXT NOT NULL DEFAULT '',device_name TEXT NOT NULL DEFAULT '',runners BLOB,seen TEXT,unread INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY(tenant,device,provider,base_url,scope,target));
+CREATE TABLE IF NOT EXISTS ci_installs(tenant TEXT,job TEXT,device TEXT,provider TEXT,base_url TEXT,scope TEXT,target TEXT COLLATE NOCASE,
+	PRIMARY KEY(tenant,job));
+CREATE INDEX IF NOT EXISTS ci_install_project ON ci_installs(tenant,device,provider,base_url,scope,target);`
 
 const (
 	ciRefreshEvery = time.Minute
@@ -47,7 +50,7 @@ type ciRunner struct {
 type ciMember struct {
 	Device string `json:"device_id"`
 	Name   string `json:"name"`
-	// ok, offline, removed, missing, unhealthy, pending, unconfirmed or failed.
+	// ok, offline, removed, unread, missing, unhealthy, pending, unconfirmed or failed.
 	State   string     `json:"state"`
 	Runners []ciRunner `json:"runners"`
 	Seen    string     `json:"seen,omitempty"`
@@ -70,31 +73,34 @@ func healthyRunner(status string) bool {
 	return false
 }
 
-// installState describes a member without runners by its installation task.
-func installState(job, otherwise string) string {
-	switch job {
-	case "queued", "running":
-		return "pending"
-	case "unknown":
-		// The task ran, but no readback has found its runner.
-		return "unconfirmed"
-	case "failed":
-		return "failed"
-	}
-	return otherwise
-}
+// Ranks of a member's installation tasks. The lowest one speaks for it, so a
+// task still under way outranks a failed one. Cancelled tasks do not count.
+const (
+	installPending     = 1
+	installUnconfirmed = 2 // The task ran, but no readback has found its runner.
+	installFailed      = 3
+	installDone        = 4
+)
+
+const installRank = `SELECT COALESCE(MIN(CASE j.state WHEN 'queued' THEN 1 WHEN 'running' THEN 1
+	WHEN 'unknown' THEN 2 WHEN 'failed' THEN 3 WHEN 'succeeded' THEN 4 END),0)
+	FROM ci_installs i JOIN jobs j ON j.tenant=i.tenant AND j.id=i.job
+	WHERE i.tenant=f.tenant AND i.device=f.device AND i.provider=f.provider AND i.base_url=f.base_url
+	AND i.scope=f.scope AND i.target=f.target`
 
 // A queued installation is expected, but nothing is wrong with it yet.
 func alertingMember(state string) bool { return state != "ok" && state != "pending" }
 
 // expectCI adds a device to a project when an installation is queued for it.
-// A member without runners only gains the task, so that cancelling it keeps
-// what the device reported before.
+// Earlier reports and tasks stay, so cancelling this one only undoes itself.
 func expectCI(tx *sql.Tx, tenant, device, job, source string, p ciProject) error {
-	_, err := tx.Exec(`INSERT INTO ci_fleet(tenant,device,provider,base_url,scope,target,source,job) VALUES(?,?,?,?,?,?,?,?)
-		ON CONFLICT DO UPDATE SET job=excluded.job,source=excluded.source
-		WHERE ci_fleet.seen IS NULL OR CAST(ci_fleet.runners AS TEXT)='[]'`,
-		tenant, device, p.Provider, p.BaseURL, p.Scope, p.Target, source, job)
+	if _, err := tx.Exec(`INSERT INTO ci_fleet(tenant,device,provider,base_url,scope,target,source) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT DO UPDATE SET source=excluded.source WHERE ci_fleet.seen IS NULL`,
+		tenant, device, p.Provider, p.BaseURL, p.Scope, p.Target, source); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO ci_installs(tenant,job,device,provider,base_url,scope,target) VALUES(?,?,?,?,?,?,?)`,
+		tenant, job, device, p.Provider, p.BaseURL, p.Scope, p.Target)
 	return err
 }
 
@@ -151,7 +157,7 @@ func (c *controlStore) observeCI(tenant, device, name string, raw []byte) {
 		now := stamp()
 		// A project this report no longer mentions has lost its runners. Rows
 		// never reported keep waiting for their installation.
-		if _, err = tx.Exec(`UPDATE ci_fleet SET runners='[]',seen=?,device_name=? WHERE tenant=? AND device=? AND seen IS NOT NULL`,
+		if _, err = tx.Exec(`UPDATE ci_fleet SET runners='[]',unread=0,seen=?,device_name=? WHERE tenant=? AND device=? AND seen IS NOT NULL`,
 			now, name, tenant, device); err != nil {
 			return err
 		}
@@ -162,8 +168,8 @@ func (c *controlStore) observeCI(tenant, device, name string, raw []byte) {
 		for key, runners := range groups {
 			p := projects[key]
 			if _, err = tx.Exec(`INSERT INTO ci_fleet(tenant,device,provider,base_url,scope,target,source,device_name,runners,seen)
-				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET source=excluded.source,device_name=excluded.device_name,job='',
-				runners=excluded.runners,seen=excluded.seen`,
+				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET source=excluded.source,device_name=excluded.device_name,
+				runners=excluded.runners,unread=0,seen=excluded.seen`,
 				tenant, device, p.Provider, p.BaseURL, p.Scope, p.Target, sources[key], name, []byte(asRaw(runners)), now); err != nil {
 				return err
 			}
@@ -171,6 +177,20 @@ func (c *controlStore) observeCI(tenant, device, name string, raw []byte) {
 		return tx.Commit()
 	}()
 	if err != nil {
+		slog.Warn("runner roster write failed", "tenant", tenant, "device", device)
+	}
+}
+
+// unreadCI notes that a device answered without its runners, so that their last
+// state no longer counts as current. A busy device says nothing either way, and
+// an installation under way holds back reads until it finishes.
+func (c *controlStore) unreadCI(tenant, device, code string) {
+	switch code {
+	case "", "agent_busy", "ci_busy":
+		return
+	}
+	if _, err := c.db.Exec(`UPDATE ci_fleet SET unread=1 WHERE tenant=?1 AND device=?2 AND provider!=''
+		AND NOT EXISTS(SELECT 1 FROM jobs WHERE tenant=?1 AND device=?2 AND kind='ci' AND state='running')`, tenant, device); err != nil {
 		slog.Warn("runner roster write failed", "tenant", tenant, "device", device)
 	}
 }
@@ -184,7 +204,10 @@ func (c *controlStore) removedCI(tenant, device, id string) {
 			return err
 		}
 		defer tx.Rollback()
-		rows, err := tx.Query(`SELECT rowid,job,runners FROM ci_fleet WHERE tenant=? AND device=? AND provider!=''`, tenant, device)
+		if _, err = tx.Exec(`DELETE FROM ci_installs WHERE tenant=? AND job=?`, tenant, id); err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT rowid,runners,(`+installRank+`) FROM ci_fleet f WHERE tenant=? AND device=? AND provider!=''`, tenant, device)
 		if err != nil {
 			return err
 		}
@@ -192,9 +215,9 @@ func (c *controlStore) removedCI(tenant, device, id string) {
 		drop, keep := []int64{}, map[int64][]ciRunner{}
 		for rows.Next() {
 			var row int64
-			var job string
+			var install int
 			var blob []byte
-			if err = rows.Scan(&row, &job, &blob); err != nil {
+			if err = rows.Scan(&row, &blob, &install); err != nil {
 				return err
 			}
 			var runners []ciRunner
@@ -203,9 +226,11 @@ func (c *controlStore) removedCI(tenant, device, id string) {
 			}
 			rest := slices.DeleteFunc(slices.Clone(runners), func(r ciRunner) bool { return r.ID == id })
 			switch {
-			case len(rest) == 0 && (len(runners) > 0 || job == id):
+			case len(rest) == len(runners):
+			// Another installation for this project is still to come.
+			case len(rest) == 0 && install != installPending && install != installUnconfirmed:
 				drop = append(drop, row)
-			case len(rest) != len(runners):
+			default:
 				keep[row] = rest
 			}
 		}
@@ -238,8 +263,8 @@ func (c *controlStore) ciProjects(ctx context.Context, t *tenant) ([]ciProjectVi
 	for _, d := range t.ownerDevices() {
 		devices[d.ID] = d
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT f.device,f.provider,f.base_url,f.scope,f.target,f.source,f.device_name,f.runners,COALESCE(f.seen,''),COALESCE(j.state,'')
-		FROM ci_fleet f LEFT JOIN jobs j ON j.tenant=f.tenant AND j.id=f.job WHERE f.tenant=? ORDER BY f.rowid`, t.id)
+	rows, err := c.db.QueryContext(ctx, `SELECT device,provider,base_url,scope,target,source,device_name,runners,COALESCE(seen,''),unread,(`+installRank+`)
+		FROM ci_fleet f WHERE tenant=? ORDER BY rowid`, t.id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -249,9 +274,11 @@ func (c *controlStore) ciProjects(ctx context.Context, t *tenant) ([]ciProjectVi
 	out := []ciProjectView{}
 	for rows.Next() {
 		var p ciProject
-		var id, source, name, seen, job string
+		var id, source, name, seen string
+		var unread bool
+		var install int
 		var blob []byte
-		if err = rows.Scan(&id, &p.Provider, &p.BaseURL, &p.Scope, &p.Target, &source, &name, &blob, &seen, &job); err != nil {
+		if err = rows.Scan(&id, &p.Provider, &p.BaseURL, &p.Scope, &p.Target, &source, &name, &blob, &seen, &unread, &install); err != nil {
 			return nil, nil, err
 		}
 		if p.Provider == "" {
@@ -270,18 +297,21 @@ func (c *controlStore) ciProjects(ctx context.Context, t *tenant) ([]ciProjectVi
 		}
 		// An installation that was cancelled before the device ever reported
 		// it leaves nothing to expect.
-		if seen == "" && (job == "" || job == "cancelled") {
+		if seen == "" && install == 0 {
 			continue
 		}
+		underway := map[int]string{installPending: "pending", installUnconfirmed: "unconfirmed"}
 		switch {
 		case !bound:
 			m.State = "removed"
 		case seen == "":
-			m.State = installState(job, "pending")
+			m.State = cmp.Or(underway[install], map[int]string{installFailed: "failed", installDone: "missing"}[install])
 		case !d.Online:
 			m.State = "offline"
+		case unread:
+			m.State = "unread"
 		case len(m.Runners) == 0:
-			m.State = installState(job, "missing")
+			m.State = cmp.Or(underway[install], "missing")
 		case slices.ContainsFunc(m.Runners, func(r ciRunner) bool { return !healthyRunner(r.Status) }):
 			m.State = "unhealthy"
 		default:
@@ -362,6 +392,10 @@ func (c *controlStore) ciRoster(ctx context.Context, t *tenant, r controlRequest
 	if n, _ := result.RowsAffected(); n != 1 {
 		return nil, "not_found"
 	}
+	if _, err = tx.Exec(`DELETE FROM ci_installs WHERE tenant=? AND device=? AND provider=? AND base_url=? AND scope=? AND target=?`,
+		t.id, r.Devices[0], p.Provider, p.BaseURL, p.Scope, p.Target); err != nil {
+		return nil, fail
+	}
 	if controlAudit(tx, t.id, "", "ci.forget", r.Devices[0], "succeeded", "") != nil || tx.Commit() != nil {
 		return nil, fail
 	}
@@ -408,8 +442,13 @@ func (c *controlStore) refreshCI(t *tenant) {
 			}
 			defer ch.release()
 			reply := t.exchange(t.ctx, id, ch, saaswire.Command{ID: trace, Action: "ci.status", Input: asRaw(record{})})
-			if name, ok := t.runnerDevice(id); ok && reply.Error == "" {
+			name, ok := t.runnerDevice(id)
+			switch {
+			case !ok || t.ctx.Err() != nil:
+			case reply.Error == "":
 				c.observeCI(t.id, id, name, reply.Result)
+			default:
+				c.unreadCI(t.id, id, reply.Error)
 			}
 		})
 	}

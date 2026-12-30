@@ -229,3 +229,45 @@ func TestCIRosterCancelledReplacementKeepsMember(t *testing.T) {
 		t.Fatalf("lost the earlier report %+v", m)
 	}
 }
+
+// Cancelling one of several queued installations leaves the others expected.
+func TestCIRosterTracksEveryQueuedInstallation(t *testing.T) {
+	f := newResultFixture(t)
+	f.ws.CloseNow()
+	in := record{"provider": "gitlab", "base_url": "https://gitlab.example.test", "auth_type": "api_token", "name": "build", "secret": rand.Text()}
+	ref := f.controlOperation(t, record{"op": "save", "kind": "ci", "data": in}, 200)["item"].(map[string]any)["id"]
+	var ids []string
+	for _, name := range []string{"first", "second"} {
+		deploy := record{"op": "deploy", "kind": "ci", "id": ref, "revision": 1, "input": record{"name": name, "target": "17", "scope": "project", "mode": "isolated"}, "devices": []string{f.device.ID}, "request_id": newTraceID()}
+		ids = append(ids, f.controlOperation(t, deploy, 200)["items"].([]any)[0].(map[string]any)["id"].(string))
+	}
+	f.controlOperation(t, record{"op": "cancel", "id": ids[1]}, 200)
+	wantMember(t, f.roster(t), "pending", false)
+	if _, err := f.p.control.db.Exec(`UPDATE jobs SET state='failed',error='ci_failed' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	wantMember(t, f.roster(t), "failed", true)
+}
+
+// An Agent that answers but cannot read its runners must not keep looking healthy.
+func TestCIRosterRecordsFailedBackgroundRead(t *testing.T) {
+	f := newResultFixture(t)
+	f.connectV2(t)
+	f.p.control.observeCI(f.tenant.id, f.device.ID, "laptop", runnerReport("one", "owner/project", "idle"))
+	f.overviewAlerts(t)
+	cmd := f.receive(t, "", "ci.status")
+	if err := saaswire.Send(t.Context(), f.ws, saaswire.Reply{ID: cmd.ID, Error: "ci_unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	unread := func() (n int) {
+		if err := f.p.control.db.QueryRow(`SELECT COUNT(*) FROM ci_fleet WHERE provider!='' AND unread=1`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for deadline := time.Now().Add(4 * time.Second); unread() != 1; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("failed read left the runner looking current")
+		}
+	}
+}

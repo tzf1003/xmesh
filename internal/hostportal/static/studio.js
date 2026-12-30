@@ -457,7 +457,7 @@ function projectCard(v, items, p) {
     const d = known.get(m.device_id);
     const name = d ? deviceName(d) : m.name || short(m.device_id);
     const stale = ['offline', 'removed', 'unread'].includes(m.state);
-    const forget = ['offline', 'removed', 'missing', 'unconfirmed', 'failed'].includes(m.state) && act('从项目移除', async () => {
+    const forget = ['offline', 'removed', 'unread', 'missing', 'unconfirmed', 'failed'].includes(m.state) && act('从项目移除', async () => {
       if (!confirm(`从项目「${p.target || p.base_url}」移除「${name}」？设备上的运行器保持原样，下次读到时会重新列出。`)) return;
       await v.control('forget', { devices: [m.device_id], data: identity });
       return v.home();
