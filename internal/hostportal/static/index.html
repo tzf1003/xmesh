@@ -229,14 +229,19 @@
       <div id="workspace-page" hidden></div>
       <section id="agent" class="card" aria-labelledby="agent-title agent-name" hidden>
         <header class="agent-header">
+          <button class="quiet close" aria-label="返回设备列表"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#back"/></svg><span>返回</span></button>
           <div class="device-icon"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg></div>
           <div class="identity">
-            <div><span id="agent-title">设备详情</span><code id="agent-id"></code></div>
+            <div><span id="agent-title">设备详情</span><span id="agent-state" class="status" hidden></span><code id="agent-id"></code></div>
             <h2 id="agent-name" dir="auto"></h2>
             <p id="device-path" hidden></p>
           </div>
+          <div id="agent-links" role="group" aria-label="在这台设备上打开" hidden>
+            <button data-open="tools"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#play"/></svg><span>调用测试</span></button>
+            <button data-open="files"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg><span>文件管理</span></button>
+            <button data-open="terminal"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg><span>终端</span></button>
+          </div>
           <button id="agent-refresh" aria-label="刷新设备状态"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg><span>刷新</span></button>
-          <button class="quiet close" aria-label="返回设备列表">返回列表</button>
         </header>
         <div id="agent-tabs" role="tablist" aria-label="设备管理" hidden>
           <button id="tab-config" role="tab" aria-controls="agent-config"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>设备配置</button>
@@ -479,7 +484,7 @@
   <dialog id="connect" aria-labelledby="connect-title">
     <div class="card-header"><h2 id="connect-title">命令启动</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
     <div id="launch-form">
-      <label for="client-target"><span class="step">1</span>选择客户端，在目标设备的终端运行命令</label>
+      <label for="client-target"><span class="step">1</span>选择目标设备上的客户端</label>
       <select id="client-target">
         <optgroup label="SaaS 免安装 · 下载并校验 SHA-256" id="saas-portable" hidden></optgroup>
         <optgroup label="SaaS 客户端">
@@ -511,6 +516,7 @@
         </label>
         <label id="forget-option" hidden><input type="checkbox" id="forget">已撤销的设备重新配对（本机确认后清除旧绑定）</label>
       </details>
+      <p class="step-title"><span class="step">2</span>在目标设备的终端运行这条命令</p>
       <div class="command-box">
         <code id="launch-command" dir="ltr" tabindex="0"></code>
         <button id="copy-rollback" hidden>复制回退命令</button>
@@ -525,7 +531,7 @@
       <div id="pairing">
       <p class="note" id="connect-full" hidden>已达设备上限，可重新启动已绑定的节点。添加新设备前，请先撤销闲置设备或升级套餐。</p>
       <form id="approve-form" method="post" autocomplete="off">
-        <label for="device-code"><span class="step">2</span>输入这台设备显示的配对码</label>
+        <label for="device-code"><span class="step">3</span>输入设备上显示的配对码</label>
         <div class="actions">
           <input id="device-code" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="19" dir="ltr" placeholder="XXXXX-XXXXX" required>
           <button class="primary" id="approve-code" type="submit">确认配对</button>

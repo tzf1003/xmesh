@@ -27,6 +27,26 @@
 #agent-name { margin-top: 3px; font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #device-path { font-size: 12px; line-height: 1.5; margin-top: 4px; color: var(--teal); overflow-wrap: anywhere; }
 #device-path::before { content: ''; display: inline-block; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+#agent .close {
+  flex: none; align-self: flex-start; gap: 6px; min-height: 35px; padding: 0 11px 0 8px; margin-right: 4px;
+  font-size: 13px; color: #40566b; border: 1px solid #d5e3e6; background: #fff;
+}
+#agent .close:hover { color: var(--teal); border-color: #9fd6cd; }
+#agent-state { flex: none; padding-block: 1px; }
+#agent-links { display: flex; gap: 8px; }
+#agent-links[hidden] { display: none; }
+#agent-links button { font-size: 13px; min-height: 35px; padding: 0 11px; white-space: nowrap; box-shadow: none; }
+#agent-links .icon { color: #497184; }
+#agent-links button:hover .icon { color: inherit; }
+@media (max-width: 1240px) {
+  .agent-header { flex-wrap: wrap; }
+  #agent-links { order: 5; flex-basis: 100%; }
+}
+@media (max-width: 700px) {
+  #agent .close { padding: 0; width: 36px; height: 36px; justify-content: center; align-self: center; margin: 0; }
+  #agent .close span { display: none; }
+  #agent-links button { flex: 1; justify-content: center; padding-inline: 4px; gap: 5px; }
+}
 #agent-refresh, #agent-restart, .pi-toolbar button { font-size: 13px; min-height: 35px; padding: 0 11px; white-space: nowrap; }
 #agent button .icon { width: 16px; height: 16px; }
 #agent-tabs { gap: 26px; border-bottom: 1px solid var(--line); padding: 0 var(--edge); }
