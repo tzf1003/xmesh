@@ -56,7 +56,7 @@ async function fixture(t, responses = {}) {
   const routes = {
     me: { json: identity }, overview: { json: overview },
     dashboard: route => route.fulfill({ json: dashboardData() }),
-    'ci/runs': { json: { range: '14d', items: [], hours: [], summary: runTotals } }, calls: { json: { items: [], next: 0 } },
+    'ci/runs': { json: { range: '14d', items: [], slots: [], summary: runTotals } }, calls: { json: { items: [], next: 0 } },
     ...responses,
   };
   const reads = name => ['me', 'overview', 'dashboard', 'calls', 'ci/runs'].includes(name) || /^devices\/[^/]+\/history$/.test(name);
@@ -208,6 +208,30 @@ test('no stylesheet leaves declarations outside a rule, which would swallow the 
     }
     assert.equal(depth, 0, `${name}.css: unclosed rule`);
   }
+});
+
+test('a poll that finds a device gone rereads the overview, once', async t => {
+  let online = true;
+  const { page, calls } = await fixture(t, {
+    overview: route => route.fulfill({ json: { ...overview, devices: [{ ...device, online }] } }),
+    dashboard: route => route.fulfill({ json: dashboardData({ devices: [{ device_id: device.device_id, online,
+      metrics: null, spark: [], trend: {}, hours: [], days: [] }] }) }),
+  });
+  const reads = name => calls.filter(call => call === name).length;
+  await page.clock.install();
+  await page.goto(origin);
+  await expect.poll(() => reads('dashboard')).toBe(1);
+  await page.clock.fastForward(31000);
+  await expect.poll(() => reads('dashboard')).toBe(2);
+  assert.equal(reads('overview'), 1);
+
+  online = false;
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#alerts')).toContainText(`${device.name} 离线`);
+  await expect(page.locator('#devices .status')).toHaveText('离线');
+  await expect(page.locator('#stat-online')).toHaveText('0 / 1');
+  await expect.poll(() => reads('dashboard')).toBe(4);
+  assert.equal(reads('overview'), 2);
 });
 
 test('the CI chart keeps the partial day at the start of a rolling range', async t => {

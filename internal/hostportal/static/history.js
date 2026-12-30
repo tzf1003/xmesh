@@ -57,17 +57,17 @@ export function callsPage({ root, api, read, signal }) {
 
 const spans = [['7d', '7 天'], ['14d', '14 天'], ['30d', '30 天']];
 
-// Groups hours into the viewer's own days. A rolling range of N days also
+// Groups quarter-hour slots into the viewer's own days. A rolling range of N days also
 // covers part of the day before, so that day is listed too.
-export function localDays(hours, count, now = Date.now()) {
+export function localDays(slots, count, now = Date.now()) {
   const days = [], at = new Date(now - count * 86400000);
   for (at.setHours(0, 0, 0, 0); at.getTime() <= now; at.setDate(at.getDate() + 1)) {
     days.push({ at: new Date(at), ok: 0, failed: 0, cancelled: 0, other: 0 });
   }
   const index = new Map(days.map(d => [d.at.toDateString(), d]));
-  for (const hour of hours) {
-    const target = index.get(new Date(hour.at * 1000).toDateString());
-    if (target) for (const key of ['ok', 'failed', 'cancelled', 'other']) target[key] += hour[key];
+  for (const slot of slots) {
+    const target = index.get(new Date(slot.at * 1000).toDateString());
+    if (target) for (const key of ['ok', 'failed', 'cancelled', 'other']) target[key] += slot[key];
   }
   return days;
 }
@@ -92,7 +92,7 @@ export function runHistory({ above, below, read, signal, message }) {
       stat('成功率', 'check', finished ? `${(s.ok / finished * 100).toFixed(1)}%` : '—', '按成功和失败的任务计算'),
       stat('平均耗时', 'history', s.avg_ms ? duration(s.avg_ms) : '—',
         change == null ? '上一周期没有记录' : `比上一周期${change <= 0 ? '快' : '慢'} ${duration(Math.abs(change))}`)));
-    const count = parseInt(range, 10), days = localDays(data.hours, count);
+    const count = parseInt(range, 10), days = localDays(data.slots, count);
     chart.replaceChildren(columns({
       items: days.map(d => ({ parts: [{ value: d.cancelled + d.other, tone: 'off' }, { value: d.failed, tone: 'bad' }, { value: d.ok, tone: 'good' }],
         tip: [day(d.at), `${d.ok + d.failed + d.cancelled + d.other} 次`, `成功 ${d.ok} · 失败 ${d.failed} · 其他 ${d.cancelled + d.other}`] })),
@@ -108,7 +108,7 @@ export function runHistory({ above, below, read, signal, message }) {
     try {
       const next = await read(`ci/runs?range=${range}`);
       if (signal.aborted || current !== generation) return;
-      if (!Array.isArray(next.items) || !Array.isArray(next.hours) || !next.summary) throw new Error();
+      if (!Array.isArray(next.items) || !Array.isArray(next.slots) || !next.summary) throw new Error();
       data = next;
       show();
     } catch (error) {

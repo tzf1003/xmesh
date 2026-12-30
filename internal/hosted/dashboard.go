@@ -152,6 +152,7 @@ func rangeName(r *http.Request, fallback string) string {
 
 type deviceUsage struct {
 	ID      string            `json:"device_id"`
+	Online  bool              `json:"online"`
 	Metrics *saaswire.Metrics `json:"metrics"`
 	Spark   []*float64        `json:"spark"`
 	Trend   series            `json:"trend"`
@@ -169,7 +170,7 @@ func (t *tenant) dashboard(r *http.Request) (any, int, error) {
 	}
 	out := []deviceUsage{}
 	for _, d := range devices {
-		u := deviceUsage{ID: d.ID, Metrics: latest[d.ID]}
+		u := deviceUsage{ID: d.ID, Online: d.Online, Metrics: latest[d.ID]}
 		spark, err := t.control.series(t.id, d.ID, newWindow("24h", now, 48))
 		if err != nil {
 			return nil, 0, err
@@ -266,28 +267,29 @@ func (t *tenant) callHistory(r *http.Request) (any, int, error) {
 	return record{"items": n.calls(rows), "next": next}, 0, nil
 }
 
-type runHour struct {
-	At        int64 `json:"at"` // Unix seconds at the start of the hour
+type runSlot struct {
+	At        int64 `json:"at"` // Unix seconds at the start of the quarter hour
 	OK        int   `json:"ok"`
 	Failed    int   `json:"failed"`
 	Cancelled int   `json:"cancelled"`
 	Other     int   `json:"other"`
 }
 
-// The console groups hours into the owner's local days.
-func hourly(rows []runRow, start time.Time) []runHour {
-	out := []runHour{}
+// The console groups slots into the owner's local days. Time zones differ from
+// UTC by whole quarter hours, so no slot straddles a local midnight.
+func quarterHourly(rows []runRow, start time.Time) []runSlot {
+	out := []runSlot{}
 	index := map[int64]int{}
 	for _, r := range rows {
 		if r.Started.Before(start) {
 			continue
 		}
-		at := r.Started.Unix() / 3600 * 3600
+		at := r.Started.Unix() / 900 * 900
 		i, ok := index[at]
 		if !ok {
 			i = len(out)
 			index[at] = i
-			out = append(out, runHour{At: at})
+			out = append(out, runSlot{At: at})
 		}
 		switch r.Status {
 		case "succeeded":
@@ -316,5 +318,5 @@ func (t *tenant) runHistory(r *http.Request) (any, int, error) {
 	if i := slices.IndexFunc(rows, func(r runRow) bool { return r.Started.Before(start) }); i >= 0 {
 		current = rows[:i]
 	}
-	return record{"range": name, "items": n.runs(current[:min(len(current), 300)]), "hours": hourly(rows, start), "summary": summarize(rows, start)}, 0, nil
+	return record{"range": name, "items": n.runs(current[:min(len(current), 300)]), "slots": quarterHourly(rows, start), "summary": summarize(rows, start)}, 0, nil
 }

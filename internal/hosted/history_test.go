@@ -52,7 +52,7 @@ func TestDashboardShowsAgentReportsAndCalls(t *testing.T) {
 		if code := f.read(t, "/v1/dashboard", f.owner, &view); code != 200 {
 			t.Fatal("dashboard", code)
 		}
-		if len(view.Devices) == 1 && view.Devices[0].Metrics != nil && ten.devices()[0].Online {
+		if len(view.Devices) == 1 && view.Devices[0].Metrics != nil && view.Devices[0].Online {
 			break
 		}
 		if time.Now().After(stop) {
@@ -143,7 +143,7 @@ func TestJobHistorySurvivesDeviceRestarts(t *testing.T) {
 	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("c", "succeeded", now.Add(-time.Minute), "")})
 	var out struct {
 		Items   []runRow
-		Hours   []runHour
+		Slots   []runSlot
 		Summary runSummary
 	}
 	if code := f.read(t, "/v1/ci/runs?range=7d", f.owner, &out); code != 200 {
@@ -156,7 +156,7 @@ func TestJobHistorySurvivesDeviceRestarts(t *testing.T) {
 	if got := strings.Join(states, " "); got != "c:succeeded a:unknown b:failed" {
 		t.Fatal("runs", got)
 	}
-	if out.Summary.Total != 3 || out.Summary.OK != 1 || out.Summary.Failed != 1 || out.Summary.Average != 60000 || len(out.Hours) == 0 {
+	if out.Summary.Total != 3 || out.Summary.OK != 1 || out.Summary.Failed != 1 || out.Summary.Average != 60000 || len(out.Slots) == 0 {
 		t.Fatalf("summary: %+v", out.Summary)
 	}
 	// An omitted list says nothing. An empty one means the job is gone.
@@ -170,6 +170,15 @@ func TestJobHistorySurvivesDeviceRestarts(t *testing.T) {
 		if err != nil || len(rows) != 1 || rows[0].Status != step.want {
 			t.Fatal("after", step.jobs, rows, err)
 		}
+	}
+}
+
+func TestRunSlotsKeepLocalDayBoundaries(t *testing.T) {
+	// 18:45 UTC is already the next day in India, unlike 18:00.
+	started := time.Date(2026, 1, 15, 18, 45, 30, 0, time.UTC)
+	got := quarterHourly([]runRow{{Status: "succeeded", Started: started}}, started.Add(-time.Hour))
+	if want := []runSlot{{At: started.Add(-30 * time.Second).Unix(), OK: 1}}; !slices.Equal(got, want) {
+		t.Fatal(got)
 	}
 }
 

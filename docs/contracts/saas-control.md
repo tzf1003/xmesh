@@ -85,10 +85,10 @@ GitHub 仓库级运行器的任务不带工作流名称。平台用账号为该�
 
 | 接口 | 返回 |
 | --- | --- |
-| `GET /v1/dashboard?range=24h\|7d\|14d\|30d` | 各设备最近报告、走势和在线记录，调用统计，CI 汇总与项目，最近调用、任务和上下线 |
+| `GET /v1/dashboard?range=24h\|7d\|14d\|30d` | 各设备当前是否在线、最近报告、走势和在线记录，调用统计，CI 汇总与项目，最近调用、任务和上下线 |
 | `GET /v1/devices/{id}/history?range=` | 单台设备的报告、走势、30 天在线、调用和任务 |
 | `GET /v1/calls?range=&device=&tool=&result=failed&before=` | 每页 50 条调用，`next` 作为下一页的 `before` |
-| `GET /v1/ci/runs?range=` | 任务列表（最多 300 条）、按小时的结果计数和汇总 |
+| `GET /v1/ci/runs?range=` | 任务列表（最多 300 条）、每 15 分钟一档的结果计数和汇总 |
 
 ### Agent 版本更新
 

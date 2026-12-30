@@ -14,6 +14,8 @@ const rangeName = key => ranges.find(([k]) => k === key)?.[1] || '';
 export const callName = tool => tool || '本地连接器会话';
 export const fullestDisk = metrics => (metrics?.disks || []).reduce((worst, disk) =>
   !worst || disk.used / disk.total > worst.used / worst.total ? disk : worst, null);
+// Which devices exist and which of them can be reached.
+const reachability = list => list.map(d => `${d.device_id}:${!!d.online}`).sort().join();
 export const share = (used, total) => total > 0 ? used / total * 100 : null;
 export const system = host => [host?.os, host?.cores && `${host.cores} 核`].filter(Boolean).join(' · ');
 
@@ -47,7 +49,7 @@ export function runsTable(runs, { device = true } = {}) {
   ]));
 }
 
-export function setupDashboard({ api, signOut }) {
+export function setupDashboard({ api, signOut, stale }) {
   let devices = [], data, range = '24h', metric = 'cpu', selected = '', filter = () => {}, generation = 0, timer;
 
   $('dash-range').append(segmented('时间范围', ranges, range, key => {
@@ -256,7 +258,7 @@ export function setupDashboard({ api, signOut }) {
     lists();
   }
 
-  async function load() {
+  async function load(polled) {
     const current = ++generation;
     clearTimeout(timer);
     try {
@@ -273,13 +275,17 @@ export function setupDashboard({ api, signOut }) {
       $('dash-error').textContent = data ? '运行数据暂时读取失败，当前显示上次读到的内容。' : '运行数据暂时读取失败，稍后会自动重试。';
     }
     schedule();
+    // The device rows and their actions come from the overview, so it is read
+    // again once a device has appeared, gone or changed reachability. Only a
+    // poll asks: the load that follows an overview must not ask for another.
+    if (polled && data && reachability(data.devices) !== reachability(devices)) stale();
   }
   // Keep the figures current while the owner is looking at them.
   function schedule() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (document.hidden || $('overview-page').hidden) return schedule();
-      void load();
+      void load(true);
     }, 30_000);
   }
 

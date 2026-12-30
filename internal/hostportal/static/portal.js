@@ -277,7 +277,8 @@ const updates = setupUpdates({ api, message, notice, toast, signOut, requestID,
   check: () => perform($('updates-refresh'), 'console-error', () => refresh()),
   tasks: id => control.open('tasks', id), busy: () => busy,
 });
-const dashboard = setupDashboard({ api, signOut });
+const dashboard = setupDashboard({ api, signOut,
+  stale: () => perform($('refresh'), 'console-error', () => refresh()) });
 const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut, updates,
   saveTemplate: config => control.fromDevice(config), tenant: () => account?.tenant_id,
   metadataSaved(device) {
