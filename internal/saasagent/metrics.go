@@ -12,8 +12,9 @@ import (
 
 const (
 	metricsEvery = 30 * time.Second
-	// Rates and CPU shares need two readings. The first report follows quickly
-	// so a freshly connected device does not look empty.
+	// Rates and CPU shares need two readings. A connection settles before the
+	// first one, and the first report follows the second, so a freshly connected
+	// device does not look empty for long.
 	metricsSettle = 2 * time.Second
 )
 
@@ -24,26 +25,47 @@ type metricsSource struct {
 	collector sysinfo.Collector
 }
 
-func (s *Service) sample(ctx context.Context) saaswire.Metrics {
-	s.metrics.Lock()
-	defer s.metrics.Unlock()
-	return s.metrics.collector.Sample(ctx)
+// sample reads the machine off the connection's goroutine. Some system queries
+// ignore cancellation, and closing a connection must not wait for them.
+func (s *Service) sample(ctx context.Context) (saaswire.Metrics, bool) {
+	out := make(chan saaswire.Metrics, 1)
+	go func() {
+		s.metrics.Lock()
+		defer s.metrics.Unlock()
+		if ctx.Err() == nil {
+			out <- s.metrics.collector.Sample(ctx)
+		}
+	}()
+	select {
+	case m := <-out:
+		return m, true
+	case <-ctx.Done():
+		return saaswire.Metrics{}, false
+	}
 }
 
 // reportMetrics sends the resource report until the connection ends. Job
 // records travel only when they changed, and always on a new connection.
 func (s *Service) reportMetrics(ctx context.Context, send func(saaswire.Reply)) {
-	s.sample(ctx)
 	wait := time.NewTimer(metricsSettle)
 	defer wait.Stop()
 	var sent string
+	primed := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-wait.C:
 		}
-		m := s.sample(ctx)
+		m, ok := s.sample(ctx)
+		if !ok {
+			return
+		}
+		if !primed {
+			primed = true
+			wait.Reset(metricsSettle)
+			continue
+		}
 		if s.ci != nil {
 			// A closing manager returns nil, which says nothing about the jobs.
 			if jobs := s.ci.Jobs(); jobs != nil {
