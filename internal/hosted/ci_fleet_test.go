@@ -190,3 +190,23 @@ func TestCIRosterOnlineDevice(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+// A lost acknowledgement leaves the task unknown for as long as readback does
+// not find the runner. That must not pass as an installation still under way.
+func TestCIRosterAlertsOnUnconfirmedInstallation(t *testing.T) {
+	f := newResultFixture(t)
+	f.connectV2(t)
+	in := record{"provider": "gitlab", "base_url": "https://gitlab.example.test", "auth_type": "api_token", "name": "build", "secret": rand.Text()}
+	ref := f.controlOperation(t, record{"op": "save", "kind": "ci", "data": in}, 200)["item"].(map[string]any)["id"]
+	deploy := record{"op": "deploy", "kind": "ci", "id": ref, "revision": 1, "input": record{"name": "worker", "target": "17", "scope": "project", "mode": "isolated"}, "devices": []string{f.device.ID}, "request_id": newTraceID()}
+	id := f.controlOperation(t, deploy, 200)["items"].([]any)[0].(map[string]any)["id"].(string)
+	cmd := f.receive(t, id, "ci.install")
+	if err := saaswire.Send(t.Context(), f.ws, saaswire.Reply{ID: cmd.ID, Error: "agent_unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	f.waitTask(t, id, "unknown")
+	wantMember(t, f.roster(t), "unconfirmed", true)
+	// A readback without the instance leaves the question open.
+	f.p.control.observeCI(f.tenant.id, f.device.ID, "laptop", []byte(`{"runners":[]}`))
+	wantMember(t, f.roster(t), "unconfirmed", true)
+}

@@ -433,7 +433,7 @@ async function roster(v) {
   return data;
 }
 const memberStates = {
-  offline: '设备离线', removed: '设备已移除', missing: '运行器缺失', pending: '等待安装', failed: '安装失败', unread: '读取失败',
+  offline: '设备离线', removed: '设备已移除', missing: '运行器缺失', pending: '等待安装', unconfirmed: '安装结果待确认', failed: '安装失败', unread: '读取失败',
 };
 // A device that could not be read just now cannot be called healthy.
 function withReadFailures(p, failed) {
@@ -457,7 +457,7 @@ function projectCard(v, items, p) {
     const d = known.get(m.device_id);
     const name = d ? deviceName(d) : m.name || short(m.device_id);
     const stale = ['offline', 'removed', 'unread'].includes(m.state);
-    const forget = ['offline', 'removed', 'missing', 'failed'].includes(m.state) && act('从项目移除', async () => {
+    const forget = ['offline', 'removed', 'missing', 'unconfirmed', 'failed'].includes(m.state) && act('从项目移除', async () => {
       if (!confirm(`从项目「${p.target || p.base_url}」移除「${name}」？设备上的运行器保持原样，下次读到时会重新列出。`)) return;
       await v.control('forget', { devices: [m.device_id], data: identity });
       return v.home();

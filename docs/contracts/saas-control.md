@@ -58,6 +58,7 @@
 | `removed` | 设备绑定已撤销 | 是 |
 | `missing` | 设备在线，项目的实例已不在设备上 | 是 |
 | `unhealthy` | 有实例处于失败、暂停、停止等状态 | 是 |
+| `unconfirmed` | 安装任务结果未知，回读还没有找到实例 | 是 |
 | `failed` | 安装任务失败 | 是 |
 
 `op=forget` 把一台设备从一个项目中去掉：`devices` 填一个设备 ID，`data` 填该项目的 `provider`、`base_url`、`scope` 和 `target`。设备上的运行器保持原样，下次读到时重新列出。`/v1/overview` 的 `ci_alerts` 是有告警设备的项目数。请求总览时，平台对名单内在线的 v2 Agent 发起 `ci.status`，每台每分钟最多一次，响应不等待结果，下一次请求可见。告警只显示在控制台，不发邮件或其他外部通知。

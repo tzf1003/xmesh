@@ -47,7 +47,7 @@ type ciRunner struct {
 type ciMember struct {
 	Device string `json:"device_id"`
 	Name   string `json:"name"`
-	// ok, offline, removed, missing, unhealthy, pending or failed.
+	// ok, offline, removed, missing, unhealthy, pending, unconfirmed or failed.
 	State   string     `json:"state"`
 	Runners []ciRunner `json:"runners"`
 	Seen    string     `json:"seen,omitempty"`
@@ -262,6 +262,9 @@ func (c *controlStore) ciProjects(ctx context.Context, t *tenant) ([]ciProjectVi
 			m.State = "removed"
 		case seen == "" && job == "failed":
 			m.State = "failed"
+		case seen == "" && job == "unknown":
+			// The task ran, but no readback has found its runner.
+			m.State = "unconfirmed"
 		case seen == "":
 			m.State = "pending"
 		case !d.Online:
