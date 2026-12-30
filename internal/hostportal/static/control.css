@@ -80,7 +80,6 @@
   .record-filters select { flex: 1; min-width: 0; padding-inline: 6px; }
   .config-actions { margin-top: 14px; padding-top: 14px; gap: 6px; }
   .config-actions button, #connector-controls button { padding-inline: 10px; font-size: 13px; }
-  #agent .close { flex: none; padding: 0; font-size: 13px; }
   #agent .identity { min-width: 0; }
   #connector-state { width: 100%; }
   .advanced { margin-top: 12px; }

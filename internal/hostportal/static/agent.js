@@ -288,6 +288,11 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-body').scrollTop = 0;
     if (!current.busy) feedback();
   }
+  function showState(online) {
+    $('agent-state').textContent = online ? '在线' : '离线';
+    $('agent-state').hidden = false;
+    panel.classList.toggle('online', !!online);
+  }
   function showSection(section) {
     confirmation.close();
     current.section = section;
@@ -295,6 +300,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     $('agent-title').textContent = services.get(section) || '设备详情';
     panel.querySelector('.close').setAttribute('aria-label', section === 'connector' ? '返回连接器列表' : '返回设备列表');
     $('agent-tabs').hidden = section !== 'device' || $('agent-body').hidden;
+    $('agent-links').hidden = section !== 'device' || !current.online;
     for (const key of services.keys()) $('agent-' + key).hidden = key !== section;
     selectTab(current.tab || tabs[0]);
   }
@@ -767,6 +773,10 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     `${$('agent-name').textContent} · 当前 ${current.status.version}，检查到 ${current.release.latest}。设备将重新验签、安装最新发布版本并重启。`,
     '确认更新', 'update.apply'));
   $('agent-refresh').addEventListener('click', () => run());
+  $('agent-links').addEventListener('click', event => {
+    const kind = event.target.closest('[data-open]')?.dataset.open;
+    if (kind && current?.online) current.view.open(kind, current.id);
+  });
   $('check-result').addEventListener('click', () => run('lookup'));
   $('dismiss-result').addEventListener('click', () => confirmAction('结束结果跟踪？',
     '请先确认设备上的执行记录。结束跟踪后，本页将清除查询编号，已提交的操作可能仍在执行。', '结束跟踪', 'dismiss'));
@@ -859,7 +869,7 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
     confirmation.close();
     panel.hidden = true;
     panel.dispatchEvent(new Event('close'));
-    $('agent-tabs').hidden = $('agent-body').hidden = true;
+    $('agent-tabs').hidden = $('agent-body').hidden = $('agent-links').hidden = $('agent-state').hidden = true;
     for (const form of panel.querySelectorAll('form')) form.reset();
     for (const id of ['agent-name', 'agent-id', 'agent-version', 'agent-route', 'agent-revision', 'runner-count', 'pi-current', 'confirm-text']) {
       $(id).textContent = '';
@@ -901,17 +911,20 @@ export function setupAgent({ api, message, notice, renderTime, bytes, signOut, s
         const refresh = panel.hidden || $('agent-body').hidden;
         panel.hidden = false;
         current.view = view;
+        current.online = online;
+        showState(online);
         showSection(section);
         if (online && !current.busy && refresh) void run();
         return;
       }
       if (current) close();
-      current = { id, device, view, originalName: device.metadata?.name ? null : device.name, controller: new AbortController() };
+      current = { id, device, view, online, originalName: device.metadata?.name ? null : device.name, controller: new AbortController() };
       profile(device, view.devices());
       showPending(pending.get(id));
       $('agent-name').textContent = name;
       $('agent-id').textContent = shortID;
       $('agent-id').title = id;
+      showState(online);
       showSection(section);
       panel.hidden = false;
       if (online) {

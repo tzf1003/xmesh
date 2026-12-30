@@ -353,13 +353,15 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 
 /* Pairing from the desktop or a terminal */
 #connect { width: min(600px, 100%); }
-#connect label { display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; margin-bottom: 12px; }
+#connect label, #connect .step-title { display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; margin-bottom: 12px; }
 #connect .step { display: inline-grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: var(--mint); color: var(--teal); font-size: 13px; }
 #client-target, #device-code, #saas-route { display: block; width: 100%; min-width: 0; height: 43px; padding: 0 12px; border: 1px solid #cad6e0; border-radius: 9px; font: inherit; background: #fff; color: var(--ink); }
 #client-target, #saas-route { font-size: 14px; font-weight: 400; }
 #connect #route-option { font-size: 13px; margin: 12px 0; gap: 14px; }
 #saas-route { flex: 1; height: 38px; }
-#launch-advanced { margin-block: 12px; }
+#launch-advanced { margin-block: 12px 0; }
+#connect .step-title { margin: 20px 0 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+#connect:has(#pairing[hidden]) .step-title { display: none; }
 #launch-advanced summary { color: var(--teal); font-size: 14px; font-weight: 550; cursor: pointer; }
 #launch-advanced[open] summary { margin-bottom: 14px; }
 #launch-summary { color: var(--muted); font-size: 13px; font-weight: 400; padding-left: 12px; }
@@ -373,16 +375,26 @@ dialog code, .handoff code { font-size: .93em; color: var(--teal); }
 #migration-refresh { font-size: 13px; margin-top: 5px; }
 .command-box { background: #10263b; padding: 15px; border-radius: 10px; margin: 10px 0; }
 .command-box code { user-select: all; display: block; max-height: 6lh; overflow: auto; color: #e0f7f3; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+#connect .command-box { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px 8px; padding: 10px 10px 14px 15px; margin-top: 0; }
+#connect .command-box::before { content: "终端"; color: #8fb0c0; font-size: 12px; letter-spacing: .04em; }
+#connect .command-box code { grid-area: 2 / 1 / 3 / -1; padding-right: 5px; }
+#connect .command-box button { margin: 0; float: none; }
+#connect #copy-command { grid-column: 3; color: #05261f; background: var(--rail-accent); border-color: var(--rail-accent); font-weight: 600; }
+#connect #copy-command:enabled:hover { color: #05261f; background: #8ff0db; }
+#connect #copy-command:disabled { opacity: .55; }
 .command-box button { display: flex; margin: 10px 0 0 auto; color: #e1fffa; background: #24445b; border-color: #456476; padding: 0 10px; min-height: 32px; font-size: 13px; }
 #copy-rollback { float: left; margin-left: 0; }
 .command-box button:enabled:hover { color: white; background: #31566e; }
 #saas-download { color: var(--teal); font-weight: 550; margin-bottom: 5px; }
 #connect:has(#pairing[hidden]) :is(#download-hint, .step), #connect:has(#saas-download:not([hidden])) #download-hint { display: none; }
 #connect .tip, #download-mac { font-size: 13px; line-height: 1.65; }
+#launch-hint, #download-hint, #connect-guide { color: var(--muted); }
+#connect #connect-guide { margin-top: 12px; padding: 0; background: none; border: 0; font-size: 12.5px; line-height: 1.65; }
 #command-feedback { color: var(--teal); }
 #approve-form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
-#device-code { text-transform: uppercase; font: 17px ui-monospace, monospace; letter-spacing: .075em; }
-#approve-code { height: 43px; white-space: nowrap; }
+#device-code { text-transform: uppercase; font: 18px ui-monospace, monospace; letter-spacing: .12em; height: 46px; }
+#device-code::placeholder { color: #a9b7c4; }
+#approve-code { height: 46px; padding-inline: 20px; white-space: nowrap; }
 #connect-error { margin-top: 12px; }
 #launch-done h3 { color: var(--teal); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
 #launch-refresh { margin-top: 20px; }

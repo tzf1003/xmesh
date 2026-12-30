@@ -392,6 +392,38 @@ test('a lost restart receipt is queried by its original ID until complete, with 
   assert.deepEqual(lookups, Array(3).fill({ device_id: build.device_id, request_id: ids[0] }));
 });
 
+test('the device header shows its state, leads back to the list and opens the workspace for this device', async t => {
+  const { page } = await managed(t);
+  await page.locator('.manage').nth(1).click();
+  await expect(page.locator('#agent-tabs')).toBeVisible();
+  await expect(page.locator('#agent-state')).toHaveText('在线');
+  await expect(page.locator('#agent-links button')).toHaveText(['调用测试', '文件管理', '终端']);
+  await expect(page.locator('#agent .agent-header > :first-child')).toHaveAttribute('aria-label', '返回设备列表');
+  await page.click('[data-kind=pi]');
+  await expect(page.locator('#agent-links')).toBeHidden();
+  await page.click('[data-kind=overview]');
+  await page.locator('.manage').nth(1).click();
+  await page.click('#agent-links [data-open=files]');
+  await expect(page).toHaveURL(/#files\/.+/);
+  await expect(page.locator('#agent')).toBeHidden();
+  await page.goBack();
+  await page.click('#agent .close');
+  await expect(page.locator('#agent')).toBeHidden();
+  await expect(page.locator('#overview-page')).toBeVisible();
+});
+
+test('the command launch walks through client, command and pairing code, and the connector keeps only the command', async t => {
+  const { page } = await managed(t);
+  await page.click('#launch');
+  await expect(page.locator('#connect .step:visible')).toHaveText(['1', '2', '3']);
+  await expect(page.locator('#connect .step-title')).toContainText('在目标设备的终端运行这条命令');
+  await expect(page.locator('#launch-command')).toContainText('xmesh-saas connect');
+  await page.selectOption('#client-target', 'connector');
+  await expect(page.locator('#connect .step:visible')).toHaveCount(0);
+  await expect(page.locator('#connect .step-title')).toBeHidden();
+  await expect(page.locator('#copy-command')).toBeVisible();
+});
+
 test('interrupted Pi turns recover exactly one literal reply, including after a panel close', async t => {
   const { page, responses, requests, ids, lookups } = await managed(t);
   responses['pi.chat'] = { status: 504, body: '<html>gateway failure</html>' };
