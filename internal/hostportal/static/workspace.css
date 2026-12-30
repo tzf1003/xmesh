@@ -5,17 +5,18 @@
 #nav-more { display: none; }
 #nav-services { display: contents; }
 #console .bar { gap: 8px; }
-#console .brand span { margin: 2px 0 0 3px; padding: 4px 6px; letter-spacing: .02em; border: 0; border-radius: 5px; color: #13776e; background: #e2f6f2; font: 650 11px/1.1 system-ui, sans-serif; }
+#console .brand span { margin: 2px 0 0 3px; padding: 4px 6px; letter-spacing: .02em; border: 0; border-radius: 5px; color: var(--rail-accent); background: #6fe6cd22; font: 650 11px/1.1 system-ui, sans-serif; }
 #console-nav a { display: flex; align-items: center; gap: 11px; }
-#console-nav a.has-session::after { content: ''; width: 7px; height: 7px; background: #00a78b; border-radius: 50%; margin-left: auto; }
+#console-nav a.has-session::after { content: ''; width: 7px; height: 7px; background: var(--rail-accent); border-radius: 50%; margin-left: auto; }
+#console-nav a { color: var(--rail-text); }
+#console-nav a:hover, #console-nav a[aria-current] { color: var(--rail-accent); }
+#console-nav { scrollbar-color: #3a4d63 transparent; }
 .nav-caption { display: none; }
 #console :is(h1, h2) { letter-spacing: -.02em; }
 #console h1 { font-size: clamp(22px, 2vw, 29px); }
 #console .toolbar button { min-height: 38px; }
 #console #refresh { background: transparent; border-color: transparent; box-shadow: none; }
 #console #refresh:hover { border-color: var(--line); background: white; }
-#console .endpoint { border-radius: 14px; padding: 22px clamp(20px, 2vw, 32px); }
-#console #mcp-url { margin-block: 8px 15px; font-weight: 500; }
 #console .columns { gap: 20px; margin-top: 20px; }
 .devices .card-header { gap: 8px; padding: 21px 23px; flex-wrap: wrap; }
 .devices:has(#device-filter:not([hidden])) .card-header { border-bottom: 0; padding-bottom: 13px; }
@@ -24,36 +25,43 @@
 #device-unmatched { text-align: center; padding: 46px 16px; }
 #devices .device-name { align-self: start; }
 #devices .device-report { line-height: 1.55; }
-#devices li { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 18px; padding: 21px 23px; }
+.devices { container: devices / inline-size; }
+#devices li { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 18px; padding: 20px 23px; }
 #devices .dates { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; gap: 0 16px; padding-left: 57px; }
 #devices .dates time { display: inline; }
-.device-shortcuts { grid-column: 1/-1; display: flex; gap: 10px; margin: 5px 0 0 57px; }
-.device-shortcuts button { padding: 0 12px; font-size: 13px; min-height: 34px; flex-shrink: 0; border-radius: 8px; }
+.device-shortcuts { grid-column: 1/-1; display: flex; gap: 8px; margin: 4px 0 0 57px; }
+.device-shortcuts button { padding: 0 11px; font-size: 13px; min-height: 32px; flex-shrink: 0; border-radius: 8px; box-shadow: none; }
 .device-shortcuts .icon { width: 16px; height: 16px; color: #497184; }
-.device-shortcuts button:first-child { background: #ecf9f6; border-color: #c8ece6; color: #056e61; }
-.device-shortcuts button:first-child .icon { color: inherit; }
-.device-shortcuts button:first-child:enabled:hover { border-color: #78c5b7; }
+.device-shortcuts button:enabled:hover .icon { color: inherit; }
 #devices li:not(.online) .device-shortcuts { display: none; }
+/* With room to spare, the shortcuts and the dates share one line. */
+@container devices (min-width: 720px) {
+  #devices li.online .device-shortcuts { grid-area: 2 / 1 / 3 / 2; align-self: center; }
+  #devices li.online .dates { grid-area: 2 / 2 / 3 / -1; align-self: center; justify-content: flex-end; padding-left: 0; }
+  #devices li.online .device-update { grid-row: 3; }
+}
 #devices .revoke { color: #637487; }
 #devices .revoke:enabled:hover { color: var(--danger); }
 #console .usage { padding: 21px 22px; }
 .usage-note { display: block; color: var(--muted); margin-top: 5px; font-size: 12px; }
 @media (min-width: 1101px) {
   #console { padding-left: var(--side); }
-  #console .header { position: fixed; inset: 0 auto 0 0; display: flex; width: var(--side); flex-direction: column; border: 0; border-right: 1px solid var(--line); }
+  #console .header { position: fixed; inset: 0 auto 0 0; display: flex; width: var(--side); flex-direction: column; border: 0; }
   #console .bar { display: contents; }
   #console .brand { padding: 30px 24px 25px; font-size: 24px; }
   #console .brand img { width: 30px; }
   #console-nav { flex-direction: column; margin: 0; width: 100%; gap: 3px; flex: 1; padding: 0 15px 20px; overflow-y: auto; }
-  #console-nav .nav-caption { display: block; padding: 22px 13px 6px; font-weight: 550; font-size: 12px; color: #718399; }
+  #console-nav .nav-caption { display: block; padding: 22px 13px 6px; font-weight: 550; font-size: 12px; color: #6f8499; }
   #console-nav > .nav-caption:first-child { padding-top: 3px; }
-  #console-nav a { padding: 11px 14px; border: 0; border-radius: 9px; color: #455b71; }
-  #console-nav a .icon { width: 19px; height: 19px; }
-  #console-nav a:hover { color: #123f49; background: #f4f7f9; }
-  #console-nav a[aria-current] { color: #006f63; font-weight: 650; background: #def4ef; }
-  #console .account { order: 2; margin: 0; padding: 17px 17px; border-top: 1px solid var(--line); font-size: 13px; }
+  #console-nav a { padding: 10px 14px; border: 0; border-radius: 9px; }
+  #console-nav a .icon { width: 19px; height: 19px; opacity: .8; }
+  #console-nav a:hover { color: white; background: #ffffff0f; }
+  #console-nav a[aria-current] { color: white; font-weight: 650; background: #ffffff1a; }
+  #console-nav a[aria-current] .icon { color: var(--rail-accent); opacity: 1; }
+  #console .account { order: 2; margin: 0; padding: 15px 56px 15px 17px; border-top: 1px solid #ffffff17; font-size: 13px; }
   #console #account-email { max-width: none; }
-  #console #logout { order: 3; margin: 0 15px 14px; color: #596e82; justify-content: start; padding: 0 15px; font-size: 13px; }
+  #console #logout { position: absolute; right: 12px; bottom: 13px; width: 36px; min-height: 36px; margin: 0; padding: 0; }
+  #console #logout span { display: none; }
   #console .workspace { width: min(1320px, 100% - 2 * var(--pad)); padding: 34px 0 40px; }
   #console .columns { grid-template-columns: minmax(0, 1fr) clamp(280px, 27%, 346px); }
   #console .usage .traffic { gap: 8px; }
@@ -75,14 +83,16 @@
   #console-nav { position: relative; overflow: visible; gap: 6px; }
   #console-nav a { min-height: 42px; justify-content: center; }
   #nav-more { display: inline-flex; min-height: 38px; padding: 0; width: 36px; }
-  #nav-more[aria-expanded=true], #nav-more:has(+ #nav-services [aria-current]) { color: var(--teal); background: #def4ef; }
+  #nav-more { color: var(--rail-text); }
+  #nav-more:enabled:hover { color: white; background: #ffffff14; }
+  #nav-more[aria-expanded=true], #nav-more:has(+ #nav-services [aria-current]) { color: var(--rail-accent); background: #ffffff1a; }
   #console-nav #nav-services { display: none; position: absolute; inset: calc(100% + 4px) 10px auto auto;
     width: min(320px, 100% - 20px); grid-template-columns: 1fr 1fr; gap: 4px; background: white;
     border: 1px solid var(--line); border-radius: 13px; padding: 10px; box-shadow: 0 12px 30px #21374b22; }
   #nav-more[aria-expanded=true] + #nav-services { display: grid; }
-  #console-nav #nav-services a { justify-content: flex-start; gap: 10px; border: 0; padding: 10px; border-radius: 7px; }
+  #console-nav #nav-services a { justify-content: flex-start; gap: 10px; border: 0; padding: 10px; border-radius: 7px; color: var(--text); }
   #console-nav #nav-services .icon { display: block; }
-  #console-nav #nav-services a:is(:hover, [aria-current]) { background: #ecf9f6; }
+  #console-nav #nav-services a:is(:hover, [aria-current]) { color: var(--teal); background: #ecf9f6; }
 }
 
 /* Shared workspace controls */

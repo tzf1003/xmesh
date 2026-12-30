@@ -1,6 +1,6 @@
 #console-nav { display: flex; gap: clamp(15px, 2.6vw, 40px); overflow-x: auto; scrollbar-width: thin; }
-#console-nav a { flex: none; color: var(--muted); padding: 12px 1px; font-size: 14px; font-weight: 550; text-decoration: none; border-bottom: 3px solid transparent; }
-#console-nav a:hover, #console-nav a[aria-current] { color: var(--teal); border-color: currentColor; }
+#console-nav a { flex: none; padding: 12px 1px; font-size: 14px; font-weight: 550; text-decoration: none; border-bottom: 3px solid transparent; }
+#console-nav a:hover, #console-nav a[aria-current] { border-color: currentColor; }
 #console-nav a:focus-visible { outline-offset: -3px; }
 #toast.failure { background: #922936; }
 #control-page { overflow-wrap: anywhere; }

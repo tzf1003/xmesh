@@ -132,8 +132,10 @@ function validBaseURL(value, pi) {
     host.split('.').every(label => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
 }
 function devicePicker(devices, local) {
+  // A single device needs no choice. Preselect it and leave the box editable.
+  const only = !local && devices.length === 1;
   const choices = (local ? [local] : devices).map(d => {
-    const { box, label } = toggle(`${deviceName(d)} · ${d.online ? '在线' : '离线，等待上线'}`, !!local);
+    const { box, label } = toggle(`${deviceName(d)} · ${d.online ? '在线' : '离线，等待上线'}`, !!local || only);
     box.value = d.device_id;
     box.disabled = !!local;
     label.title = d.device_id;
@@ -148,7 +150,7 @@ function devicePicker(devices, local) {
     all.box.checked = n === choices.length;
     all.box.indeterminate = n > 0 && n < choices.length;
   };
-  return { selected, node: stack(bar(title('目标设备'), local ? null : all.label), choices.length ? node : note('请先绑定设备。')) };
+  return { selected, node: stack(bar(title('目标设备'), local || only ? null : all.label), choices.length ? node : note('请先绑定设备。')) };
 }
 
 // Only construct text nodes and known elements, including for partial streamed Markdown.
@@ -411,6 +413,97 @@ function localDateTime(value) {
   const date = new Date(timestamp);
   return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+// Runner state lives on each device. The project view asks every online device
+// and keeps the last answer in this browser, so an offline device still shows
+// which projects it belongs to.
+const fleetKey = 'xmesh.ci.fleet';
+const healthy = ['online', 'idle', 'busy', 'running', 'active'];
+function fleetCache(next) {
+  try {
+    if (next) localStorage.setItem(fleetKey, JSON.stringify(next));
+    else return JSON.parse(localStorage.getItem(fleetKey)) || {};
+  } catch {
+    // Storage can be unavailable or hold an older shape. Offline devices then show no runners.
+  }
+  return {};
+}
+async function fleet(v) {
+  const devices = v.api.devices(), cache = fleetCache(), next = {};
+  // The server holds a result slot for every command in flight, so read a few devices at a time.
+  const listRunners = async d => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await v.send('ci.list', {}, d.device_id); }
+      catch (error) {
+        if (error.code !== 'result_cache_full' || attempt >= 2 || v.signal.aborted) throw error;
+        await new Promise(done => setTimeout(done, 400 * (attempt + 1)));
+      }
+    }
+  };
+  const answers = Array(devices.length);
+  let cursor = 0;
+  const read = async d => {
+    const known = Array.isArray(cache[d.device_id]) ? cache[d.device_id] : null;
+    if (!d.online) return { d, runners: known, stale: true };
+    try {
+      const data = await listRunners(d);
+      const runners = (data.runners || data.bindings || []).filter(r => r && r.managed !== false).map(r => ({
+        id: r.id, name: r.name, provider: r.provider, base_url: r.base_url, scope: r.scope, target: r.target || r.repo || r.source?.repo,
+        status: r.status, mode: r.mode, labels: r.labels, source_id: r.source_id || r.source?.id }));
+      return { d, runners };
+    } catch (error) {
+      if (v.signal.aborted || error.status === 401) throw error;
+      return { d, runners: known, stale: true, failed: true };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, devices.length) }, async () => {
+    while (cursor < devices.length) {
+      const index = cursor++;
+      answers[index] = await read(devices[index]);
+    }
+  }));
+  const projects = new Map(), unknown = [];
+  for (const { d, runners, stale, failed } of answers) {
+    if (runners) next[d.device_id] = runners;
+    else unknown.push({ d, failed });
+    for (const r of runners || []) {
+      if (!r || typeof r.provider !== 'string') continue;
+      const key = [r.provider, r.base_url, r.scope, r.target].join('\n');
+      if (!projects.has(key)) projects.set(key, { ...r, members: [] });
+      projects.get(key).members.push({ d, r, stale, failed, ok: !stale && healthy.includes(r.status) });
+    }
+  }
+  fleetCache(next);
+  const list = [...projects.values()];
+  // One device can hold several runners for a project. It counts once, and only when all of them are healthy.
+  for (const p of list) {
+    const byDevice = Map.groupBy(p.members, m => m.d.device_id);
+    p.total = byDevice.size;
+    p.ok = [...byDevice.values()].filter(members => members.every(m => m.ok)).length;
+  }
+  list.sort((a, b) => (a.ok === a.total) - (b.ok === b.total) || String(a.target).localeCompare(String(b.target)));
+  return { projects: list, unknown };
+}
+// A source may have been edited since a runner was added. Offer it for a project
+// only while it still reaches the same service and is not fixed to another target.
+function fitsProject(s, p) {
+  const scope = s.scope || (s.repo ? 'repo' : '');
+  return s.provider === p.provider && s.base_url === p.base_url &&
+    (!scope || (scope === p.scope && (s.target || s.repo || '') === (p.target || '')));
+}
+function projectCard(v, items, p) {
+  const { api, act } = v;
+  const { total } = p;
+  const rows = p.members.map(({ d, r, stale, failed, ok }) => bar(
+    stack(row(title(deviceName(d)), stale ? pill(failed ? '读取失败' : '设备离线', 'st-warn') : stateBadge(r.status)),
+      note([r.name || short(r.id), r.mode === 'isolated' ? '隔离环境' : '本机环境', r.labels?.join('、'),
+        stale && `上次状态 · ${states.get(r.status) || '待确认'}`].filter(Boolean).join(' · '))),
+    button('管理', () => api.open('ci', d.device_id))));
+  const source = items.find(s => s.id === p.source_id && fitsProject(s, p));
+  return panel(bar(stack(title(p.target || p.base_url), note([vendorName(p.provider), scopes[p.provider]?.[p.scope], p.target && p.base_url].filter(Boolean).join(' · '))),
+    row(pill(p.ok === total ? `${total} 台全部正常` : `${p.ok} / ${total} 台正常`, p.ok === total ? 'st-good' : 'st-warn'),
+      act('添加设备', () => deploy(v, source, null, null, { provider: p.provider, base_url: p.base_url, scope: p.scope, target: p.target })))),
+    el('div', 'st-fleet', ...rows));
+}
 async function catalog(v) {
   const { pi, api, page, act } = v;
   const items = await v.list();
@@ -421,7 +514,7 @@ async function catalog(v) {
       pi ? act('测试连接', () => testProfile(v, item)) : canProbe(item) ? act('验证连接', () => testSource(v, item)) : null,
       act('关联任务', () => related(v, item)),
       pi ? act('撤销', () => revokeProfile(v, item), 'st-danger') : null,
-      act(pi ? '下发' : '添加运行器', () => deploy(v, item), 'primary'))));
+      act(pi ? '下发' : '用此来源添加', () => deploy(v, item), pi ? 'primary' : ''))));
   }
   const devices = stack();
   const search = input('devices', '', 'search', '按设备名称或 ID 搜索');
@@ -437,9 +530,27 @@ async function catalog(v) {
   filter();
   const label = pi ? '模型配置' : '运行器来源';
   search.hidden = api.devices().length <= 5;
-  page.replaceChildren(bar(title(`${label} · ${items.length}`), act(`新建${label}`, () => editor(v, items), 'primary')),
-    items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。' : '支持 GitHub、GitLab、Gitea 和 Forgejo。')),
-    panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices));
+  const create = act(`新建${label}`, () => editor(v, items), pi ? 'primary' : '');
+  const sources = [bar(title(`${label} · ${items.length}`), create),
+    items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。'
+      : '保存 GitHub、GitLab、Gitea 或 Forgejo 的凭据，然后选择设备和仓库。点「添加运行器」一次完成。'))];
+  const byDevice = panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices);
+  if (pi) return page.replaceChildren(...sources, byDevice);
+  // Sources and device links need only the central list. Project status arrives
+  // separately, so a busy or slow device never holds back the rest of the page.
+  const heading = title('项目'), body = stack(note('正在读取各设备的运行器…'));
+  page.replaceChildren(bar(heading, act('添加运行器', () => deploy(v), 'primary')), body, ...sources, byDevice);
+  fleet(v).then(({ projects, unknown }) => {
+    if (v.signal.aborted || !body.isConnected) return;
+    heading.textContent = `项目 · ${projects.length}`;
+    body.replaceChildren(...projects.map(p => projectCard(v, items, p)));
+    if (!projects.length) body.append(panel(empty('还没有项目', '给设备添加运行器后，这里按仓库列出每台设备的运行器状态。')));
+    if (unknown.length) body.append(note(`${unknown.map(u => deviceName(u.d)).join('、')} ${unknown.every(u => u.failed) ? '读取失败' : '离线'}，暂时看不到其上的运行器。`));
+  }).catch(error => {
+    if (v.signal.aborted || !body.isConnected) return;
+    if (error.status === 401) return v.report(error);
+    body.replaceChildren(note('暂时无法读取项目状态，请刷新重试。'));
+  });
 }
 function validateModel(m, protocol) {
   return m.length <= 160 && !/^sk-|^\d+\.\d+\.\d+\.\d+(:|$)/.test(m) &&
@@ -528,7 +639,7 @@ function modelPicker(items, provider, url, protocol, models, aliases, preferred,
   return { node, custom, refresh };
 }
 
-function editor(v, items, item) {
+function editor(v, items, item, next) {
   const { pi, api, act, page, home } = v;
   const noun = pi ? '模型配置' : '运行器来源';
   const choices = pi ? Object.entries(presets).map(([key, [label]]) => [key, label]) : Object.entries(vendors);
@@ -687,7 +798,7 @@ function editor(v, items, item) {
   });
   const importBox = el('details', 'st-import', el('summary', '', '从官方注册命令导入'), stack(
     field('注册命令', command, '在本地解析地址、令牌、名称及标签。请核对目标后保存。'), row(parse), preview));
-  const save = act('保存', async () => {
+  const persist = async proceed => {
     const data = { name: name.value.trim() || name.placeholder, provider: provider.value, base_url: url.value.trim() };
     check(data.name && bytes(data.name) <= 128 && !/\p{Cc}/u.test(data.name), '请填写有效的名称。', name);
     check(validBaseURL(data.base_url, pi) && bytes(data.base_url) <= (pi ? 1024 : 512),
@@ -733,9 +844,12 @@ function editor(v, items, item) {
     check(result.item?.id);
     secret.value = '';
     api.toast(`${noun}已保存`);
-    if (imported) return deploy(v, result.item, null, imported);
+    if (imported || proceed) return deploy(v, result.item, null, imported);
     return home();
-  }, 'primary');
+  };
+  // A new source exists to add a runner. Continue to the device and repository without a detour.
+  const proceed = !pi && !item && act('保存并添加运行器', () => persist(true), 'primary');
+  const save = act('保存', () => persist(false), proceed ? '' : 'primary');
   const remove = item && act('删除', async () => {
     if (!confirm(`确认删除${noun}「${item.name}」？请核对已下发的设备及上游凭据。`)) return;
     await v.control('delete', version(item));
@@ -747,10 +861,11 @@ function editor(v, items, item) {
     pi ? field('接口协议', protocol) : grid(field('授权范围', scope), repoField),
     pi ? settings.node : grid(field('到期时间（本地时间）', expires, '留空表示长期有效。'), row(disabled.label)));
   page.replaceChildren(panel(bar(title(`${item ? '编辑' : '新建'}${noun}`), item && pill(`版本 ${item.revision}`)),
+    next ? note('第 1 步，共 2 步：保存 Git 平台的凭据。下一步选择设备和仓库。') : null,
     providerRow, address, endpointHint,
     pi ? picker.node : stack(uuidField, keySlot, importBox),
     pi && item ? discovery(v, item, models, picker.refresh, settings.aliases) : null,
-    more, bar(summary, row(remove, act('取消', home), save))));
+    more, bar(summary, row(remove, act('取消', home), save, proceed))));
 }
 
 function testProfile(v, item) {
@@ -932,13 +1047,20 @@ function validateTarget(scope, target, field) {
   if (['project', 'group'].includes(scope)) return check(/^[1-9][0-9]{0,17}$/.test(target), '请填写项目或群组的数字 ID。', field);
   check(ciWord.test(target), '请检查目标名称。', field);
 }
-async function deploy(v, item, external, imported) {
+async function deploy(v, item, external, imported, preset) {
   const { pi, local, page, act, home, api } = v;
-  const items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
+  let items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
+  const stored = items.length;
+  if (preset) items = items.filter(s => fitsProject(s, preset));
   const noun = pi ? '模型配置' : '运行器来源';
   const back = act('返回', home);
+  if (!stored && !pi && !external) {
+    // Keep the unsaved credential when the device reconnects.
+    page.dataset.editor = 'true';
+    return editor(v, items, null, true);
+  }
   if (!items.length) {
-    page.replaceChildren(panel(empty(external ? '暂无匹配的运行器来源' : `请先创建${noun}`, external ? '请核对来源是否已启用、凭据有效期、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
+    page.replaceChildren(panel(empty(external || preset ? '暂无匹配的运行器来源' : `请先创建${noun}`, preset ? '已保存的来源不再指向这个项目。请新建或修改来源后重试。' : external ? '请核对来源是否已启用、凭据有效期、服务地址和仓库授权。' : `在中心保存${noun}后即可选择。`),
       row(back, button(`管理${noun}`, () => api.open(pi ? 'pi' : 'ci')))));
     return;
   }
@@ -983,6 +1105,7 @@ async function deploy(v, item, external, imported) {
       updateDefault(s.default_model);
     } else {
       binding.populate(s);
+      if (preset && !s.scope && !s.repo) binding.choose(preset);
       if (singleRunner(s)) detail.append(note('此凭据仅限一台设备、一个并发。再次绑定前请轮换凭据。'));
     }
   }
@@ -1577,7 +1700,7 @@ function bindingSettings() {
   function populate(s) {
     source = s;
     manual.hidden = !!(s.scope || s.repo);
-    manual.open = !manual.hidden && !canRead();
+    manual.open = !manual.hidden;
     countField.hidden = count.disabled = singleRunner(s);
     if (count.disabled) count.value = '1';
     target.value = s.target || s.repo || '';
