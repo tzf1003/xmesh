@@ -1,6 +1,8 @@
 import { editor, validConfig, differences } from './config.js';
 import { setupWorkspace, workModes } from './workspace.js';
 import { updateLabel, updateFailure } from './updates.js';
+import { setupMonitor } from './monitor.js';
+import { callsPage, runHistory } from './history.js';
 
 // The authenticated management channel can reconnect before the tool link.
 export const canManage = device => !!(device?.online || device?.report?.reported_at);
@@ -110,7 +112,7 @@ function identity(name, id) {
   return group('record-title', node('strong', name), code);
 }
 
-export function setupControl({ api, agent, toast, signOut, renderTime, message, reportLine, onReturn }) {
+export function setupControl({ api, agent, dashboard, toast, signOut, renderTime, message, reportLine, onReturn }) {
   const nav = $('console-nav'), page = $('control-page');
   const more = $('nav-more');
   const collapse = () => more.setAttribute('aria-expanded', 'false');
@@ -124,6 +126,22 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     }
   });
   const links = [...nav.querySelectorAll('a')];
+  // A wide sidebar lists CI and the call log right under the overview. A narrow
+  // bar keeps them in the menu. Moving the links keeps the tab order as shown.
+  const wide = matchMedia('(min-width: 1101px)');
+  const [ciLink, callsLink] = ['ci', 'calls'].map(kind => nav.querySelector(`a[data-kind="${kind}"]`));
+  const home = [ciLink, callsLink].map(link => ({ link, parent: link.parentElement, next: link.nextElementSibling }));
+  function place() {
+    if (wide.matches) links[0].after(ciLink, callsLink);
+    else for (const { link, parent, next } of home) parent.insertBefore(link, next);
+  }
+  wide.addEventListener('change', place);
+  place();
+  const read = (path, signal) => api(path, undefined, { signal }).catch(error => {
+    if (!signal.aborted && error.status === 401) signOut('登录已过期，请重新登录。');
+    throw error;
+  });
+  const monitor = setupMonitor({ api, signOut, cached: id => dashboard?.metrics(id), close: () => open('overview') });
   const services = new Set(['connector', 'ci', 'pi']);
   function linkDevice(device, kind) {
     for (const link of links) {
@@ -149,10 +167,11 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     rejectedSources.clear();
     devices = [];
     linkDevice();
+    monitor.hide();
     agent.close();
     page.replaceChildren();
     page.hidden = nav.hidden = true;
-    $('overview-page').hidden = false;
+    $('overview-page').hidden = $('overview-page').inert = false;
     if (location.hash) history.replaceState(null, '', location.pathname);
   }
   function open(kind, id = '', focus) {
@@ -219,11 +238,14 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
     const draft = seed;
     seed = undefined;
     const overview = !kind || kind === 'overview';
-    $('overview-page').hidden = !overview;
+    // A device opens in a drawer over the overview.
+    $('overview-page').hidden = !overview && kind !== 'device';
+    $('overview-page').inert = kind === 'device';
+    if (kind !== 'device') monitor.hide();
     page.replaceChildren(root);
     page.hidden = overview || detail || work;
     document.title = `${kind === 'device' ? '设备详情' : nav.querySelector('[aria-current]')?.textContent || '云控制台'} · xmesh`;
-    window.scrollTo(0, 0);
+    if (kind !== 'device' || !wide.matches) window.scrollTo(0, 0);
     if (overview && workModes.has(previous)) onReturn?.(signal);
     if (overview || work) return;
     if (detail) {
@@ -233,18 +255,29 @@ export function setupControl({ api, agent, toast, signOut, renderTime, message, 
       }
       view.takeover = takeover;
       agent.open(id, device.name || id, short(id), canManage(device), kind, device, api, focus);
+      if (kind === 'device') {
+        monitor.open(device, { managing: focus === 'access' || agent.hasPending(id) });
+        if (!$('agent').contains(document.activeElement)) $('agent').querySelector('.close').focus({ preventScroll: true });
+      }
       return;
     }
     if (scoped) agent.suspend(id, api);
     root.append(node('p', '正在加载…', 'control-empty'));
-    const render = renderers.get(kind) || { template: templates, connector: connectors, tasks: records, audit: records }[kind];
+    const render = renderers.get(kind) || { template: templates, connector: connectors, tasks: records, audit: records, calls: callsPage }[kind];
     if (!render) return root.replaceChildren(node('p', '正在加载工作区…', 'control-empty'));
-    const context = { root, kind, id, api, signal, draft, renderTime, reportLine, takeover };
+    const context = { root, kind, id, api, signal, draft, renderTime, reportLine, takeover, read: path => read(path, signal) };
     if (kind === 'ci' && device) {
       if (!rejectedSources.has(id)) rejectedSources.set(id, new Set());
       context.rejected = rejectedSources.get(id);
     }
     if (renderers.has(kind)) root.replaceChildren();
+    // The CI catalog shows recorded runs: figures under its title, history below it.
+    if (kind === 'ci' && !id) {
+      const below = node('div', null, 'xm-history');
+      context.summary = node('div');
+      page.append(below);
+      void runHistory({ above: context.summary, below, read: context.read, signal, message: describe });
+    }
     Promise.resolve().then(() => render(context)).catch(error => {
       if (!signal.aborted) root.replaceChildren(group('card control-empty', node('p', describe(error), 'error'), button('重新加载', route)));
     });
@@ -280,7 +313,7 @@ function connectors({ root, api, renderTime, reportLine }) {
     }
     rows.append(group('record', device, node('span', online ? '设备在线' : '设备离线', online ? 'badge good' : 'badge'), show));
   }
-  if (!rows.childElementCount) rows.append(node('p', '请先在设备总览中绑定设备。', 'control-empty'));
+  if (!rows.childElementCount) rows.append(node('p', '请先在 Dashboard 中绑定设备。', 'control-empty'));
   root.replaceChildren(header('连接器', '选择在线设备查看本地 MCP 地址、连接路径和传输质量。',
     button('启用指南', () => $('connector-open').click())), rows);
 }

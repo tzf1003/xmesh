@@ -30,7 +30,7 @@ const boot = agentVersion => `
     { device_id: 'b', name: '乙设备', online: false }];
   const control = setupControl({
     api: async (path, body, opts) => {
-      const res = await fetch('/v1/' + path, { method: 'POST', body: JSON.stringify(body), signal: opts.signal });
+      const res = await fetch('/v1/' + path, body === undefined ? { signal: opts.signal } : { method: 'POST', body: JSON.stringify(body), signal: opts.signal });
       const data = await res.json();
       if (!res.ok) throw { code: data.error, status: res.status };
       return data;
@@ -58,9 +58,12 @@ async function setup(t, route, overrides = {}, agentVersion) {
     if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'" },
       body: shell });
     if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot(agentVersion) });
-    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
+    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
       body: await readFile(new URL(`./static/${pathname.slice(8)}`, import.meta.url)),
       contentType: pathname.endsWith('svg') ? 'image/svg+xml' : pathname.endsWith('js') ? 'text/javascript' : 'text/css' });
+    // The CI page also lists recorded runs below the runners.
+    if (pathname === '/v1/ci/runs' && req.method() === 'GET') return r.fulfill({ json: { range: '14d', items: [], hours: [],
+      summary: { ok: 0, failed: 0, cancelled: 0, running: 0, total: 0, avg_ms: 0, previous_avg_ms: 0 } } });
     if (!['/v1/control', '/v1/agent', '/v1/pi/chat'].includes(pathname) || req.method() !== 'POST') {
       errors.push('unexpected request'); return r.abort();
     }

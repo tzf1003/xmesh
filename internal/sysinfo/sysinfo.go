@@ -143,6 +143,13 @@ func (c *Collector) cpuPercent(ctx context.Context) float64 {
 var skippedFS = []string{"autofs", "devfs", "devtmpfs", "iso9660", "nsfs", "overlay", "proc", "squashfs", "sysfs", "tmpfs", "udf", "cdfs", "fuse.snapfuse"}
 var skippedMounts = []string{"/snap/", "/var/snap/", "/var/lib/docker/", "/var/lib/containers/", "/boot", "/System/Volumes/", "/private/var/vm", "/Library/Developer/"}
 
+// skipped reports a file system whose usage says nothing about space running
+// out. The root always counts, even where the system keeps it read only.
+func skipped(p disk.PartitionStat) bool {
+	return p.Mountpoint != "/" && (slices.Contains(p.Opts, "ro") || slices.Contains(skippedFS, strings.ToLower(p.Fstype)) ||
+		slices.ContainsFunc(skippedMounts, func(prefix string) bool { return strings.HasPrefix(p.Mountpoint, prefix) }))
+}
+
 func disks(ctx context.Context) []saaswire.MetricDisk {
 	parts, err := disk.PartitionsWithContext(ctx, false)
 	if err != nil {
@@ -152,8 +159,7 @@ func disks(ctx context.Context) []saaswire.MetricDisk {
 	seen := map[string]bool{}
 	for _, p := range parts {
 		mount := p.Mountpoint
-		if mount != "/" && (slices.Contains(skippedFS, strings.ToLower(p.Fstype)) ||
-			slices.ContainsFunc(skippedMounts, func(prefix string) bool { return strings.HasPrefix(mount, prefix) })) {
+		if skipped(p) {
 			continue
 		}
 		// Bind mounts and subvolumes repeat the device they live on.
@@ -181,11 +187,28 @@ func disks(ctx context.Context) []saaswire.MetricDisk {
 }
 
 // Loopback, container and tunnel interfaces would count the same bytes twice.
-var virtualNICs = []string{"lo", "docker", "veth", "br-", "virbr", "utun", "tun", "tap", "awdl", "llw", "bridge", "gif", "stf", "anpi", "ap1", "tailscale", "wg", "zt", "vethernet", "loopback", "isatap", "teredo", "npcap", "cni", "flannel", "cali"}
+var virtualNICs = []string{"lo", "docker", "veth", "br-", "virbr", "utun", "tun", "tap", "awdl", "llw", "bridge", "gif", "stf", "anpi", "ap1", "wg", "zt", "vethernet", "loopback", "isatap", "teredo", "npcap", "cni", "flannel", "cali"}
 
 func physical(name string) bool {
 	name = strings.ToLower(name)
 	return name != "" && !slices.ContainsFunc(virtualNICs, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+}
+
+// hardware names the interfaces that have a hardware address. Userspace
+// tunnels and VPN adapters carry none, whatever they are called. It returns nil
+// where the system does not list interfaces, leaving only the names to go by.
+func hardware(ctx context.Context) map[string]bool {
+	list, err := net.InterfacesWithContext(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, n := range list {
+		if n.HardwareAddr != "" {
+			out[n.Name] = true
+		}
+	}
+	return out
 }
 
 func traffic(ctx context.Context) (rx, tx uint64, ok bool) {
@@ -193,8 +216,9 @@ func traffic(ctx context.Context) (rx, tx uint64, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
+	addressed := hardware(ctx)
 	for _, n := range all {
-		if physical(n.Name) {
+		if physical(n.Name) && (addressed == nil || addressed[n.Name]) {
 			rx, tx, ok = rx+n.BytesRecv, tx+n.BytesSent, true
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/disk"
 )
 
 func TestSampleReportsThisMachine(t *testing.T) {
@@ -18,6 +20,20 @@ func TestSampleReportsThisMachine(t *testing.T) {
 	}
 	if m.MemTotal == 0 || m.Host.Cores == 0 || m.Uptime == 0 || len(m.Disks) == 0 || len(m.Procs) == 0 {
 		t.Fatalf("missing fields on %s: %+v", runtime.GOOS, m)
+	}
+}
+
+func TestOnlyFillableDisksAreReported(t *testing.T) {
+	for _, c := range []struct {
+		mount, fs, opts string
+		skip            bool
+	}{
+		{"/", "ext4", "rw", false}, {"/", "apfs", "ro", false}, {"/data", "xfs", "rw", false}, {"C:", "NTFS", "rw", false},
+		{"/opt/image", "ext4", "ro", true}, {"/snap/core/1", "squashfs", "ro", true}, {"/run", "tmpfs", "rw", true}, {"/boot/efi", "vfat", "rw", true},
+	} {
+		if got := skipped(disk.PartitionStat{Mountpoint: c.mount, Fstype: c.fs, Opts: []string{c.opts}}); got != c.skip {
+			t.Errorf("skipped(%s %s %s) = %v", c.mount, c.fs, c.opts, got)
+		}
 	}
 }
 

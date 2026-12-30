@@ -17,7 +17,7 @@ export function reportLine(device, renderTime) {
   const time = document.createElement('time');
   renderTime(time, report.reported_at);
   const state = connectorStates.get(report.connector_state) || '状态未知';
-  label.append([report.version, report.protocol, `连接器${state}`].filter(Boolean).join(' · '), document.createElement('br'), '最近上报 ', time);
+  label.append([report.version, report.protocol, `连接器${state}`].filter(Boolean).join(' · '), ' ', document.createElement('br'), '最近上报 ', time);
   return label;
 }
 

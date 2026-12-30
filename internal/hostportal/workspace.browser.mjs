@@ -710,7 +710,9 @@ test('device navigation stays responsive during a slow automatic overview refres
       await request;
       await expect(refresh).toBeDisabled();
       await row.locator(kind === 'device' ? '.manage' : '[data-work=' + kind + ']').click();
-      await expect(page.locator('#overview-page')).toBeHidden({ timeout: 2500 });
+      // The device opens in a drawer over the overview, the other views replace it.
+      if (kind === 'device') await expect(page.locator('#agent')).toBeVisible({ timeout: 2500 });
+      else await expect(page.locator('#overview-page')).toBeHidden({ timeout: 2500 });
     } finally {
       release();
     }

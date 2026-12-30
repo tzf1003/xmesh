@@ -207,8 +207,12 @@ func (t *tenant) dashboard(r *http.Request) (any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	projects, _, err := t.control.ciProjects(r.Context(), t)
+	if err != nil {
+		return nil, 0, err
+	}
 	n := t.names(devices)
-	return record{"range": name, "start": w.Start, "step_seconds": int(w.Step / time.Second), "now": now, "devices": out,
+	return record{"range": name, "start": w.Start, "step_seconds": int(w.Step / time.Second), "now": now, "devices": out, "projects": projects,
 		"calls": calls, "recent_calls": n.calls(recent), "ci": summarize(runs, w.Start), "recent_runs": n.runs(latestRuns), "events": n.events(events)}, 0, nil
 }
 

@@ -31,11 +31,12 @@ func (f *resultFixture) read(t *testing.T, path string, cookie *http.Cookie, out
 }
 
 type dashboardReply struct {
-	Devices     []deviceUsage `json:"devices"`
-	Calls       callStats     `json:"calls"`
-	RecentCalls []callRow     `json:"recent_calls"`
-	CI          runSummary    `json:"ci"`
-	RecentRuns  []runRow      `json:"recent_runs"`
+	Devices     []deviceUsage   `json:"devices"`
+	Calls       callStats       `json:"calls"`
+	RecentCalls []callRow       `json:"recent_calls"`
+	CI          runSummary      `json:"ci"`
+	RecentRuns  []runRow        `json:"recent_runs"`
+	Projects    []ciProjectView `json:"projects"`
 }
 
 // A real Agent reports its resources, and a tool call through the MCP surface
@@ -81,6 +82,13 @@ func TestDashboardShowsAgentReportsAndCalls(t *testing.T) {
 	f.read(t, "/v1/dashboard?range=7d", f.owner, &view)
 	if view.Calls.Total != 1 || len(view.Calls.Buckets) != 28 || view.Calls.Buckets[27].OK != 1 || len(view.RecentCalls) != 1 {
 		t.Fatalf("statistics: %+v", view.Calls)
+	}
+
+	// The overview lists runner projects without a second request.
+	f.p.control.observeCI(ten.id, opt.Binding.DeviceID, "laptop", runnerReport("one", "owner/project", "idle"))
+	f.read(t, "/v1/dashboard", f.owner, &view)
+	if len(view.Projects) != 1 || view.Projects[0].Target != "owner/project" || view.Projects[0].Total != 1 {
+		t.Fatalf("projects: %+v", view.Projects)
 	}
 
 	var one struct {

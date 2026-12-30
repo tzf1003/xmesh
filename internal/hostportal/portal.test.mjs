@@ -24,6 +24,13 @@ const unlimited = {
   checkout_enabled: false, portal_enabled: true,
 };
 const overview = { ...identity, mcp_url: mcp, devices: [device], usage };
+const runTotals = { ok: 0, failed: 0, cancelled: 0, running: 0, total: 0, avg_ms: 0, previous_avg_ms: 0 };
+// What the platform has recorded. A new account has no history yet.
+const dashboardData = (extra = {}) => ({
+  range: '24h', start: '2026-01-15T10:00:00Z', step_seconds: 1440, now: '2026-01-16T10:00:00Z', devices: [], projects: [],
+  calls: { total: 0, previous: 0, failed: 0, avg_ms: 0, p95_ms: 0, buckets: Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 })), tools: [] },
+  recent_calls: [], ci: runTotals, recent_runs: [], events: [], ...extra,
+});
 const anonymous = { status: 401, json: { error: 'unauthenticated' } };
 const fields = `token=xmb1_${randomBytes(32).toString('base64url')}&fp=${'a'.repeat(64)}`;
 const deepLink = `xmesh://bind?v=1&server=${encodeURIComponent(origin)}&${fields}`;
@@ -46,7 +53,13 @@ async function fixture(t, responses = {}) {
     document.addEventListener('securitypolicyviolation', event => window.violations.push(event.violatedDirective));
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
   });
-  const routes = { me: { json: identity }, overview: { json: overview }, ...responses };
+  const routes = {
+    me: { json: identity }, overview: { json: overview },
+    dashboard: route => route.fulfill({ json: dashboardData() }),
+    'ci/runs': { json: { range: '14d', items: [], hours: [], summary: runTotals } }, calls: { json: { items: [], next: 0 } },
+    ...responses,
+  };
+  const reads = name => ['me', 'overview', 'dashboard', 'calls', 'ci/runs'].includes(name) || /^devices\/[^/]+\/history$/.test(name);
   await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -56,7 +69,7 @@ async function fixture(t, responses = {}) {
       calls.push(`navigation${path}`);
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Billing</title>' });
     }
-    if (url.origin !== origin || url.search || url.hash) {
+    if (url.origin !== origin || url.hash || url.search && !(url.pathname.startsWith('/v1/') && reads(url.pathname.slice(4)))) {
       faults.push('unexpected request destination');
       return route.abort();
     }
@@ -69,7 +82,7 @@ async function fixture(t, responses = {}) {
     if (path.startsWith('/v1/')) {
       const name = path.slice(4);
       calls.push(name);
-      const post = !['me', 'overview'].includes(name);
+      const post = !reads(name);
       const headers = request.headers();
       if (request.method() !== (post ? 'POST' : 'GET') || (post &&
         (headers.origin !== origin || headers['content-type'] !== 'application/json'))) faults.push(`bad headers for ${name}`);
@@ -169,6 +182,16 @@ async function setDirectory(page, path) {
   if (!await input.isVisible()) await page.selectOption('#config-form [name=directory_choice]', 'custom');
   await input.fill(path);
 }
+
+test('resource series times span the selected range, not the step of the call counts', async t => {
+  const { page } = await fixture(t);
+  await page.goto(origin);
+  const last = await page.evaluate(async () => {
+    const { timeline } = await import('/portal/dashboard.js');
+    return timeline({ start: '2026-01-15T10:00:00Z', now: '2026-01-16T10:00:00Z', step_seconds: 3600 })(59).toISOString();
+  });
+  assert.equal(last, '2026-01-16T09:36:00.000Z');
+});
 
 test('management selects an online device, validates the full config and restarts separately', async t => {
   const { page, requests, status } = await managed(t);
