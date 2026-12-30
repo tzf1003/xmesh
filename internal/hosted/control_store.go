@@ -43,7 +43,7 @@ CREATE INDEX IF NOT EXISTS work ON jobs(state,tenant,device,created);
 CREATE INDEX IF NOT EXISTS takeovers ON jobs(tenant,device,generation,binding) WHERE action='ci.takeover';
 CREATE TABLE IF NOT EXISTS events(tenant TEXT,id TEXT,action TEXT,device TEXT,state TEXT,error TEXT,updated TEXT);
 CREATE INDEX IF NOT EXISTS timeline ON events(tenant,updated);
-UPDATE jobs SET state='unknown',error='result_unknown' WHERE state='running';`
+UPDATE jobs SET state='unknown',error='result_unknown' WHERE state='running';` + ciFleetSchema
 
 // A deployment may mount a 32-byte key independently of its volume. Once a
 // database exists we must never silently generate a replacement key.
@@ -280,6 +280,12 @@ func (c *controlStore) execute(ctx context.Context, t *tenant, r controlRequest)
 	}
 	if r.Op == "pi_mode" {
 		return c.setPiMode(ctx, t, r)
+	}
+	if r.Op == "projects" || r.Op == "forget" {
+		if r.Kind != "ci" {
+			return nil, bad
+		}
+		return c.ciRoster(ctx, t, r)
 	}
 	// Snapshot the grant before acquiring the single SQLite writer. Queued work
 	// is always checked against this generation again on dispatch.

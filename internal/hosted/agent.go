@@ -246,6 +246,17 @@ func (t *tenant) manageAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if t.control != nil && reply.Error == "" && strings.HasPrefix(cmd.Action, "ci.") {
+		if ci, ok := input.(saaswire.CIRequest); ok && cmd.Action == "ci.remove" {
+			t.control.removedCI(t.id, id, ci.ID)
+		}
+		if name, ok := t.runnerDevice(id); ok {
+			t.control.observeCI(t.id, id, name, reply.Result)
+		}
+	}
+	if t.control != nil && (cmd.Action == "ci.list" || cmd.Action == "ci.status") {
+		t.control.unreadCI(t.id, id, reply.Error)
+	}
 	// Billing can block on storage. Check the grant again before returning
 	// or publishing a reply from the device.
 	outcome := t.finishCommand(key, tracked, ch, reply)

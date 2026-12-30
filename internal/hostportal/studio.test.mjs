@@ -518,37 +518,49 @@ test('the first CI runner goes from the source form straight to the device and r
   assert.equal(calls.filter(c => c.op === 'save').length, 1);
 });
 
-test('the CI home groups runners by project, keeps offline devices from the last read and adds a device to a project', async t => {
-  const failed = { ...runner, id: 'second', name: 'deploy', target: 'owner/other', status: 'failed', source_id: 'gone' };
+test('the CI home lists each project roster from the platform, warns about missing devices and adds or drops one', async t => {
+  const failed = { id: 'second', name: 'deploy', status: 'failed', mode: 'host' };
+  const project = (target, devices) => ({ provider: ci.provider, base_url: ci.base_url, scope: 'repo', target, source_id: ci.id,
+    total: devices.length, ok: devices.filter(d => d.state === 'ok').length, alert: devices.some(d => !['ok', 'pending'].includes(d.state)), devices });
+  const build = { id: runner.id, name: runner.name, status: 'idle', mode: 'host', labels: ['macos'] };
+  let items = [
+    project(ci.repo, [{ device_id: 'a', name: '甲设备', state: 'ok', runners: [build, { ...build, id: 'twin', name: 'build-2' }] },
+      { device_id: 'b', name: '乙设备', state: 'offline', runners: [build] },
+      { device_id: 'gone', name: '旧设备', state: 'removed', runners: [build] }]),
+    project('owner/other', [{ device_id: 'a', name: '甲设备', state: 'unhealthy', runners: [failed] }]),
+  ];
   const { page, click, field, call, mobile } = await setup(t, 'ci', {
     list: r => r.fulfill({ json: { items: [{ ...ci, repo: undefined }] } }),
-    'ci.list': r => r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }, { ...runner, id: 'twin', name: 'build-2', source_id: ci.id }, failed,
-      { ...runner, id: 'ext', managed: false }] } } }),
+    projects: r => r.fulfill({ json: { items, reported: ['a'] } }),
+    forget: (r, body) => {
+      const devices = items[0].devices.filter(d => d.device_id !== body.devices[0]);
+      items = [project(ci.repo, devices), items[1]];
+      return r.fulfill({ json: { item: { device_id: body.devices[0] } } });
+    },
   });
   const projects = page.locator('.st-root .st-panel:has(.st-fleet)');
   await expect(projects).toHaveCount(2);
-  // The project with a failed runner comes first.
-  await expect(projects.nth(0)).toContainText('owner/other');
-  await expect(projects.nth(0)).toContainText('0 / 1 台正常');
-  await expect(projects.nth(0).locator('.st-fleet')).toContainText('失败');
-  await expect(projects.nth(1)).toContainText('1 台全部正常');
-  // Two runners on one device count as one device.
-  await expect(projects.nth(1).locator('.st-fleet > *')).toHaveCount(2);
-  await expect(page.locator('.st-root')).toContainText('乙设备 离线，暂时看不到其上的运行器。');
+  await expect(page.locator('.st-alert')).toContainText('2 个项目缺台或异常');
+  await expect(page.locator('#console-nav a[data-kind="ci"]')).toHaveAttribute('data-alerts', '2');
+  const main = projects.filter({ hasText: ci.repo });
+  await expect(main).toContainText('1 / 3 台正常');
+  // Two runners on one device are two rows and one device.
+  await expect(main.locator('.st-fleet > *')).toHaveCount(4);
+  await expect(main.locator('.st-fleet')).toContainText('乙设备设备离线');
+  await expect(main.locator('.st-fleet')).toContainText('上次状态 · 空闲');
+  await expect(main.locator('.st-fleet')).toContainText('旧设备设备已移除');
+  await expect(projects.filter({ hasText: 'owner/other' }).locator('.st-fleet')).toContainText('失败');
+  await expect(page.locator('.st-root')).not.toContainText('暂时看不到');
+  await expect(page.locator('.st-root')).not.toContainText('null');
   await mobile();
 
-  await page.evaluate(runner => {
-    const cache = JSON.parse(localStorage.getItem('xmesh.ci.fleet'));
-    localStorage.setItem('xmesh.ci.fleet', JSON.stringify({ ...cache, b: [{ ...runner, id: 'cached' }] }));
-  }, runner);
-  await click('刷新');
-  const project = projects.filter({ hasText: ci.repo });
-  await expect(project).toContainText('1 / 2 台正常');
-  await expect(project.locator('.st-fleet')).toContainText('乙设备设备离线');
-  await expect(project.locator('.st-fleet')).toContainText('上次状态 · 空闲');
-  await expect(page.locator('.st-root')).not.toContainText('null');
+  page.once('dialog', d => d.accept());
+  await main.locator('.st-fleet > *').filter({ hasText: '旧设备' }).getByRole('button', { name: '从项目移除' }).click();
+  await expect(main).toContainText('1 / 2 台正常');
+  const forget = await call('forget');
+  assert.deepEqual(forget, { op: 'forget', kind: 'ci', devices: ['gone'], data: { provider: ci.provider, base_url: ci.base_url, scope: 'repo', target: ci.repo } });
 
-  await project.getByRole('button', { name: '添加设备' }).click();
+  await main.getByRole('button', { name: '添加设备' }).click();
   await expect(field('target')).toBeHidden();
   await expect(page.locator('.st-root')).toContainText(`仓库 · ${ci.repo}`);
   await page.getByLabel(/甲设备/).check();
@@ -559,6 +571,18 @@ test('the CI home groups runners by project, keeps offline devices from the last
   assert.equal(deploy.input.target, ci.repo);
 });
 
+test('a device that cannot be read is not counted as healthy', async t => {
+  const { page } = await setup(t, 'ci', {
+    'ci.list': r => r.fulfill({ status: 409, json: { error: 'agent_unavailable' } }),
+    projects: r => r.fulfill({ json: { reported: ['a'], items: [{ provider: ci.provider, base_url: ci.base_url, scope: 'repo', target: ci.repo,
+      total: 1, ok: 1, alert: false, devices: [{ device_id: 'a', name: '甲设备', state: 'ok', runners: [{ id: runner.id, name: 'build', status: 'idle' }] }] }] } }),
+  });
+  const project = page.locator('.st-root .st-panel:has(.st-fleet)');
+  await expect(project.locator('.st-fleet')).toContainText('甲设备读取失败');
+  await expect(project).toContainText('0 / 1 台正常');
+  await expect(page.locator('.st-root')).toContainText('乙设备 离线，暂时看不到其上的运行器。');
+});
+
 test('the CI home retries a device when the server has no free result slot', async t => {
   let reads = 0;
   const { page } = await setup(t, 'ci', {
@@ -566,18 +590,29 @@ test('the CI home retries a device when the server has no free result slot', asy
     'ci.list': r => ++reads === 1
       ? r.fulfill({ status: 503, json: { error: 'result_cache_full' } })
       : r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }] } } }),
+    projects: r => r.fulfill({ json: { reported: ['a'], items: [{ provider: ci.provider, base_url: ci.base_url, scope: 'repo', target: ci.repo,
+      total: 1, ok: 1, alert: false, devices: [{ device_id: 'a', name: '甲设备', state: 'ok', runners: [{ id: runner.id, name: 'build', status: 'idle' }] }] }] } }),
   });
+  // The saved roster shows at once, so wait for the retry before reading the result.
+  await expect.poll(() => reads).toBe(2);
   const project = page.locator('.st-root .st-panel:has(.st-fleet)');
   await expect(project).toContainText('1 台全部正常');
   await expect(page.locator('.st-root')).not.toContainText('读取失败');
-  assert.equal(reads, 2);
 });
 
 test('a project refuses a source that now points elsewhere, and the CI home does not wait for a slow device', async t => {
   let answer;
+  let items = [];
   const { page, click, calls } = await setup(t, 'ci', {
     list: r => r.fulfill({ json: { items: [{ ...ci, repo: 'owner/new' }] } }),
-    'ci.list': r => { answer = () => r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }] } } }); },
+    projects: r => r.fulfill({ json: { items } }),
+    'ci.list': r => {
+      answer = () => {
+        items = [{ provider: ci.provider, base_url: ci.base_url, scope: 'repo', target: ci.repo, source_id: ci.id, total: 1, ok: 1,
+          alert: false, devices: [{ device_id: 'a', name: '甲设备', state: 'ok', runners: [{ id: runner.id, name: 'build', status: 'idle' }] }] }];
+        return r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }] } } });
+      };
+    },
   });
   await expect(page.getByRole('button', { name: '添加运行器', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '管理实例' }).first()).toBeEnabled();

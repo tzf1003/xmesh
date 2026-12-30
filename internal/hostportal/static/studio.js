@@ -1,5 +1,5 @@
 // The portal owns navigation and authentication. Each mount owns its DOM and requests.
-import { ciFailure, recordFailure, requestID, reselectSource, short, takeoverTitle } from './control.js';
+import { ciFailure, recordFailure, requestID, reselectSource, short, showCIAlerts, takeoverTitle } from './control.js';
 import { agentAtLeast } from './updates.js';
 import { modelShortcuts, presetInput } from './config.js';
 
@@ -413,22 +413,10 @@ function localDateTime(value) {
   const date = new Date(timestamp);
   return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
-// Runner state lives on each device. The project view asks every online device
-// and keeps the last answer in this browser, so an offline device still shows
-// which projects it belongs to.
-const fleetKey = 'xmesh.ci.fleet';
-const healthy = ['online', 'idle', 'busy', 'running', 'active'];
-function fleetCache(next) {
-  try {
-    if (next) localStorage.setItem(fleetKey, JSON.stringify(next));
-    else return JSON.parse(localStorage.getItem(fleetKey)) || {};
-  } catch {
-    // Storage can be unavailable or hold an older shape. Offline devices then show no runners.
-  }
-  return {};
-}
-async function fleet(v) {
-  const devices = v.api.devices(), cache = fleetCache(), next = {};
+// The platform keeps each project's device list. Reading the online devices
+// first lets it record what they run now.
+async function readRunners(v) {
+  const failed = new Set();
   // The server holds a result slot for every command in flight, so read a few devices at a time.
   const listRunners = async d => {
     for (let attempt = 0; ; attempt++) {
@@ -439,49 +427,34 @@ async function fleet(v) {
       }
     }
   };
-  const answers = Array(devices.length);
+  const devices = v.api.devices().filter(d => d.online);
   let cursor = 0;
   const read = async d => {
-    const known = Array.isArray(cache[d.device_id]) ? cache[d.device_id] : null;
-    if (!d.online) return { d, runners: known, stale: true };
     try {
-      const data = await listRunners(d);
-      const runners = (data.runners || data.bindings || []).filter(r => r && r.managed !== false).map(r => ({
-        id: r.id, name: r.name, provider: r.provider, base_url: r.base_url, scope: r.scope, target: r.target || r.repo || r.source?.repo,
-        status: r.status, mode: r.mode, labels: r.labels, source_id: r.source_id || r.source?.id }));
-      return { d, runners };
+      await listRunners(d);
     } catch (error) {
       if (v.signal.aborted || error.status === 401) throw error;
-      return { d, runners: known, stale: true, failed: true };
+      failed.add(d.device_id);
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, devices.length) }, async () => {
-    while (cursor < devices.length) {
-      const index = cursor++;
-      answers[index] = await read(devices[index]);
-    }
+    while (cursor < devices.length) await read(devices[cursor++]);
   }));
-  const projects = new Map(), unknown = [];
-  for (const { d, runners, stale, failed } of answers) {
-    if (runners) next[d.device_id] = runners;
-    else unknown.push({ d, failed });
-    for (const r of runners || []) {
-      if (!r || typeof r.provider !== 'string') continue;
-      const key = [r.provider, r.base_url, r.scope, r.target].join('\n');
-      if (!projects.has(key)) projects.set(key, { ...r, members: [] });
-      projects.get(key).members.push({ d, r, stale, failed, ok: !stale && healthy.includes(r.status) });
-    }
-  }
-  fleetCache(next);
-  const list = [...projects.values()];
-  // One device can hold several runners for a project. It counts once, and only when all of them are healthy.
-  for (const p of list) {
-    const byDevice = Map.groupBy(p.members, m => m.d.device_id);
-    p.total = byDevice.size;
-    p.ok = [...byDevice.values()].filter(members => members.every(m => m.ok)).length;
-  }
-  list.sort((a, b) => (a.ok === a.total) - (b.ok === b.total) || String(a.target).localeCompare(String(b.target)));
-  return { projects: list, unknown };
+  return failed;
+}
+async function roster(v) {
+  const data = await v.control('projects');
+  check(Array.isArray(data.items));
+  return data;
+}
+const memberStates = {
+  offline: '设备离线', removed: '设备已移除', missing: '运行器缺失', pending: '等待安装', unconfirmed: '安装结果待确认', failed: '安装失败', unread: '读取失败',
+};
+// A device that could not be read just now cannot be called healthy.
+function withReadFailures(p, failed) {
+  const devices = p.devices.map(m => failed.has(m.device_id) && ['ok', 'unhealthy', 'missing'].includes(m.state) ? { ...m, state: 'unread' } : m);
+  const ok = devices.filter(m => m.state === 'ok').length;
+  return { ...p, devices, ok, alert: devices.some(m => !['ok', 'pending'].includes(m.state)) };
 }
 // A source may have been edited since a runner was added. Offer it for a project
 // only while it still reaches the same service and is not fixed to another target.
@@ -493,15 +466,27 @@ function fitsProject(s, p) {
 function projectCard(v, items, p) {
   const { api, act } = v;
   const { total } = p;
-  const rows = p.members.map(({ d, r, stale, failed, ok }) => bar(
-    stack(row(title(deviceName(d)), stale ? pill(failed ? '读取失败' : '设备离线', 'st-warn') : stateBadge(r.status)),
-      note([r.name || short(r.id), r.mode === 'isolated' ? '隔离环境' : '本机环境', r.labels?.join('、'),
-        stale && `上次状态 · ${states.get(r.status) || '待确认'}`].filter(Boolean).join(' · '))),
-    button('管理', () => api.open('ci', d.device_id))));
+  const identity = { provider: p.provider, base_url: p.base_url, scope: p.scope, target: p.target };
+  const known = new Map(api.devices().map(d => [d.device_id, d]));
+  const rows = p.devices.flatMap(m => {
+    const d = known.get(m.device_id);
+    const name = d ? deviceName(d) : m.name || short(m.device_id);
+    const stale = ['offline', 'removed', 'unread'].includes(m.state);
+    const forget = ['offline', 'removed', 'unread', 'missing', 'unconfirmed', 'failed'].includes(m.state) && act('从项目移除', async () => {
+      if (!confirm(`从项目「${p.target || p.base_url}」移除「${name}」？设备上的运行器保持原样，下次读到时会重新列出。`)) return;
+      await v.control('forget', { devices: [m.device_id], data: identity });
+      return v.home();
+    }, 'quiet');
+    return (m.runners.length ? m.runners : [null]).map((r, i) => bar(
+      stack(row(title(name), memberStates[m.state] ? pill(memberStates[m.state], 'st-warn') : stateBadge(r.status)),
+        r && note([r.name || short(r.id), r.mode === 'isolated' ? '隔离环境' : '本机环境', r.labels?.join('、'),
+          stale && `上次状态 · ${states.get(r.status) || '待确认'}`].filter(Boolean).join(' · '))),
+      row(!i && forget, !i && d && button('管理', () => api.open('ci', m.device_id)))));
+  });
   const source = items.find(s => s.id === p.source_id && fitsProject(s, p));
   return panel(bar(stack(title(p.target || p.base_url), note([vendorName(p.provider), scopes[p.provider]?.[p.scope], p.target && p.base_url].filter(Boolean).join(' · '))),
     row(pill(p.ok === total ? `${total} 台全部正常` : `${p.ok} / ${total} 台正常`, p.ok === total ? 'st-good' : 'st-warn'),
-      act('添加设备', () => deploy(v, source, null, null, { provider: p.provider, base_url: p.base_url, scope: p.scope, target: p.target })))),
+      act('添加设备', () => deploy(v, source, null, null, identity)))),
     el('div', 'st-fleet', ...rows));
 }
 async function catalog(v) {
@@ -540,14 +525,35 @@ async function catalog(v) {
   // separately, so a busy or slow device never holds back the rest of the page.
   const heading = title('项目'), body = stack(note('正在读取各设备的运行器…'));
   page.replaceChildren(bar(heading, act('添加运行器', () => deploy(v), 'primary')), body, ...sources, byDevice);
-  fleet(v).then(({ projects, unknown }) => {
-    if (v.signal.aborted || !body.isConnected) return;
+  const live = () => !v.signal.aborted && body.isConnected;
+  function show(data, failed, reading) {
+    const projects = data.items.map(p => withReadFailures(p, failed))
+      .sort((a, b) => (a.ok === a.total) - (b.ok === b.total));
+    const alerts = projects.filter(p => p.alert);
     heading.textContent = `项目 · ${projects.length}`;
     body.replaceChildren(...projects.map(p => projectCard(v, items, p)));
+    if (alerts.length) {
+      const warning = el('p', 'st-alert', `${alerts.length} 个项目缺台或异常：${alerts.map(p => p.target || p.base_url).join('、')}`);
+      warning.setAttribute('role', 'alert');
+      body.prepend(warning);
+    }
+    if (reading) return body.prepend(note('正在读取各设备的运行器…'));
+    showCIAlerts(alerts.length);
     if (!projects.length) body.append(panel(empty('还没有项目', '给设备添加运行器后，这里按仓库列出每台设备的运行器状态。')));
-    if (unknown.length) body.append(note(`${unknown.map(u => deviceName(u.d)).join('、')} ${unknown.every(u => u.failed) ? '读取失败' : '离线'}，暂时看不到其上的运行器。`));
+    // Devices the platform has never heard from may hold runners it cannot list yet.
+    const listed = new Set([...data.reported || [], ...projects.flatMap(p => p.devices.map(m => m.device_id))]);
+    const unknown = api.devices().filter(d => !listed.has(d.device_id) && (!d.online || failed.has(d.device_id)));
+    if (unknown.length) body.append(note(`${unknown.map(deviceName).join('、')} ${unknown.every(d => failed.has(d.device_id)) ? '读取失败' : '离线'}，暂时看不到其上的运行器。`));
+  }
+  // The saved list shows at once. Reading the online devices then brings it up to date.
+  let current = false;
+  roster(v).then(data => { if (!current && live() && data.items.length) show(data, new Set(), true); }).catch(() => {});
+  readRunners(v).then(async failed => {
+    const data = await roster(v);
+    current = true;
+    if (live()) show(data, failed);
   }).catch(error => {
-    if (v.signal.aborted || !body.isConnected) return;
+    if (!live()) return;
     if (error.status === 401) return v.report(error);
     body.replaceChildren(note('暂时无法读取项目状态，请刷新重试。'));
   });

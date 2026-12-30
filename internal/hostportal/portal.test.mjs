@@ -2237,6 +2237,22 @@ test('the first-run guide follows devices and requests, opens each step and stay
   await expect(guide).toBeHidden();
 });
 
+test('the overview and navigation warn about CI projects missing a device until they recover', async t => {
+  let current = { ...overview, ci_alerts: 2 };
+  const { page } = await fixture(t, { overview: route => route.fulfill({ json: current }) });
+  await page.goto(origin);
+  const warning = page.locator('#ci-alert');
+  await expect(warning).toContainText('2 个项目的 CI 运行器缺台或异常');
+  await expect(warning).toHaveAttribute('href', '#ci');
+  await expect(page.locator('#console-nav [data-kind="ci"]')).toHaveAttribute('data-alerts', '2');
+  await checkWidths(page);
+
+  current = { ...current, ci_alerts: 0 };
+  await page.click('#refresh');
+  await expect(warning).toBeHidden();
+  await expect(page.locator('#console-nav [data-kind="ci"]')).not.toHaveAttribute('data-alerts');
+});
+
 async function updatePage(t) {
   const latest = 'v0.1.0-saas.10';
   const managed = (d, version) => ({ ...d, report: { version, reported_at: d.last_seen, protocol: 'xmesh-agent-v2', connector_state: 'ready' } });

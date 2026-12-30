@@ -89,6 +89,7 @@ type tenant struct {
 	workspaces  chan struct{}
 	maintenance maintenanceGate
 	lastReport  map[string]cachedReport // guarded by enrollment
+	ciRead      map[string]time.Time    // last background runner read, guarded by enrollment
 }
 
 // Browser TLS and device mTLS share one port. A device advertises a marker
@@ -511,6 +512,12 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 			view["agent_release"] = p.control.release
 			if data, code := p.control.execute(r.Context(), t, controlRequest{Op: "updates"}); code == "" {
 				view["agent_updates"] = data["items"]
+			}
+		}
+		if t.control != nil {
+			p.control.refreshCI(t)
+			if n, err := p.control.ciAlerts(r.Context(), t); err == nil {
+				view["ci_alerts"] = n
 			}
 		}
 		respond(w, 200, view)

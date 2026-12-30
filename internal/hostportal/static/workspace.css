@@ -9,6 +9,7 @@
 #console-nav a { display: flex; align-items: center; gap: 11px; }
 #console-nav a.has-session::after { content: ''; width: 7px; height: 7px; background: var(--rail-accent); border-radius: 50%; margin-left: auto; }
 #console-nav a { color: var(--rail-text); }
+#console-nav a[data-alerts]::after { content: attr(data-alerts); margin-left: auto; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #f5a623; color: #17212f; font: 700 11px/18px system-ui, sans-serif; text-align: center; }
 #console-nav a:hover, #console-nav a[aria-current] { color: var(--rail-accent); }
 #console-nav { scrollbar-color: #3a4d63 transparent; }
 .nav-caption { display: none; }

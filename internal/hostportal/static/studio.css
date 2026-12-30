@@ -24,6 +24,7 @@
 .st-pill { width: fit-content; padding: 4px 9px; border-radius: 7px; background: #eef3f7; color: var(--text); font-size: 12px; font-weight: 550; }
 .st-good { color: var(--teal); background: var(--mint); }
 .st-warn { color: #8d5016; background: #fff4e0; }
+.st-alert { margin: 0; padding: 12px 16px; border-radius: 12px; color: #8d5016; background: #fff4e0; font-size: 14px; font-weight: 550; overflow-wrap: anywhere; }
 .st-fleet { display: grid; min-width: 0; border: 1px solid var(--line); border-radius: 12px; }
 .st-fleet > .st-bar { padding: 12px 16px; }
 .st-fleet > .st-bar + .st-bar { border-top: 1px solid var(--line); }
