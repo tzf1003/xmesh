@@ -70,13 +70,29 @@ func healthyRunner(status string) bool {
 	return false
 }
 
+// installState describes a member without runners by its installation task.
+func installState(job, otherwise string) string {
+	switch job {
+	case "queued", "running":
+		return "pending"
+	case "unknown":
+		// The task ran, but no readback has found its runner.
+		return "unconfirmed"
+	case "failed":
+		return "failed"
+	}
+	return otherwise
+}
+
 // A queued installation is expected, but nothing is wrong with it yet.
 func alertingMember(state string) bool { return state != "ok" && state != "pending" }
 
 // expectCI adds a device to a project when an installation is queued for it.
+// A member without runners only gains the task, so that cancelling it keeps
+// what the device reported before.
 func expectCI(tx *sql.Tx, tenant, device, job, source string, p ciProject) error {
 	_, err := tx.Exec(`INSERT INTO ci_fleet(tenant,device,provider,base_url,scope,target,source,job) VALUES(?,?,?,?,?,?,?,?)
-		ON CONFLICT DO UPDATE SET job=excluded.job,source=excluded.source,runners=NULL,seen=NULL
+		ON CONFLICT DO UPDATE SET job=excluded.job,source=excluded.source
 		WHERE ci_fleet.seen IS NULL OR CAST(ci_fleet.runners AS TEXT)='[]'`,
 		tenant, device, p.Provider, p.BaseURL, p.Scope, p.Target, source, job)
 	return err
@@ -146,7 +162,7 @@ func (c *controlStore) observeCI(tenant, device, name string, raw []byte) {
 		for key, runners := range groups {
 			p := projects[key]
 			if _, err = tx.Exec(`INSERT INTO ci_fleet(tenant,device,provider,base_url,scope,target,source,device_name,runners,seen)
-				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET source=excluded.source,device_name=excluded.device_name,
+				VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET source=excluded.source,device_name=excluded.device_name,job='',
 				runners=excluded.runners,seen=excluded.seen`,
 				tenant, device, p.Provider, p.BaseURL, p.Scope, p.Target, sources[key], name, []byte(asRaw(runners)), now); err != nil {
 				return err
@@ -260,17 +276,12 @@ func (c *controlStore) ciProjects(ctx context.Context, t *tenant) ([]ciProjectVi
 		switch {
 		case !bound:
 			m.State = "removed"
-		case seen == "" && job == "failed":
-			m.State = "failed"
-		case seen == "" && job == "unknown":
-			// The task ran, but no readback has found its runner.
-			m.State = "unconfirmed"
 		case seen == "":
-			m.State = "pending"
+			m.State = installState(job, "pending")
 		case !d.Online:
 			m.State = "offline"
 		case len(m.Runners) == 0:
-			m.State = "missing"
+			m.State = installState(job, "missing")
 		case slices.ContainsFunc(m.Runners, func(r ciRunner) bool { return !healthyRunner(r.Status) }):
 			m.State = "unhealthy"
 		default:

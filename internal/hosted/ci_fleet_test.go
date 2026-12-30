@@ -210,3 +210,22 @@ func TestCIRosterAlertsOnUnconfirmedInstallation(t *testing.T) {
 	f.p.control.observeCI(f.tenant.id, f.device.ID, "laptop", []byte(`{"runners":[]}`))
 	wantMember(t, f.roster(t), "unconfirmed", true)
 }
+
+// Cancelling a replacement installation leaves the membership it was meant to repair.
+func TestCIRosterCancelledReplacementKeepsMember(t *testing.T) {
+	f := newResultFixture(t)
+	f.ws.CloseNow()
+	in := record{"provider": "gitlab", "base_url": "https://gitlab.example.test", "auth_type": "api_token", "name": "build", "secret": rand.Text()}
+	ref := f.controlOperation(t, record{"op": "save", "kind": "ci", "data": in}, 200)["item"].(map[string]any)["id"]
+	f.p.control.observeCI(f.tenant.id, f.device.ID, "laptop", asRaw(record{"runners": []record{{"id": "one", "managed": true,
+		"provider": "gitlab", "base_url": "https://gitlab.example.test", "scope": "project", "target": "17", "status": "online"}}}))
+	f.p.control.observeCI(f.tenant.id, f.device.ID, "laptop", []byte(`{"runners":[]}`))
+	deploy := record{"op": "deploy", "kind": "ci", "id": ref, "revision": 1, "input": record{"name": "worker", "target": "17", "scope": "project", "mode": "isolated"}, "devices": []string{f.device.ID}, "request_id": newTraceID()}
+	id := f.controlOperation(t, deploy, 200)["items"].([]any)[0].(map[string]any)["id"].(string)
+	// A device that was already a member is still offline while the task waits.
+	wantMember(t, f.roster(t), "offline", true)
+	f.controlOperation(t, record{"op": "cancel", "id": id}, 200)
+	if m := wantMember(t, f.roster(t), "offline", true); m.Seen == "" {
+		t.Fatalf("lost the earlier report %+v", m)
+	}
+}
