@@ -413,9 +413,71 @@ function localDateTime(value) {
   const date = new Date(timestamp);
   return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+// Runner state lives on each device. The project view asks every online device
+// and keeps the last answer in this browser, so an offline device still shows
+// which projects it belongs to.
+const fleetKey = 'xmesh.ci.fleet';
+const healthy = ['online', 'idle', 'busy', 'running', 'active'];
+function fleetCache(next) {
+  try {
+    if (next) localStorage.setItem(fleetKey, JSON.stringify(next));
+    else return JSON.parse(localStorage.getItem(fleetKey)) || {};
+  } catch {
+    // Storage can be unavailable or hold an older shape. Offline devices then show no runners.
+  }
+  return {};
+}
+async function fleet(v) {
+  const devices = v.api.devices(), cache = fleetCache(), next = {};
+  const answers = await Promise.all(devices.map(async d => {
+    const known = Array.isArray(cache[d.device_id]) ? cache[d.device_id] : null;
+    if (!d.online) return { d, runners: known, stale: true };
+    try {
+      const data = await v.send('ci.list', {}, d.device_id);
+      const runners = (data.runners || data.bindings || []).filter(r => r && r.managed !== false).map(r => ({
+        id: r.id, name: r.name, provider: r.provider, base_url: r.base_url, scope: r.scope, target: r.target || r.repo || r.source?.repo,
+        status: r.status, mode: r.mode, labels: r.labels, source_id: r.source_id || r.source?.id }));
+      return { d, runners };
+    } catch (error) {
+      if (v.signal.aborted || error.status === 401) throw error;
+      return { d, runners: known, stale: true, failed: true };
+    }
+  }));
+  const projects = new Map(), unknown = [];
+  for (const { d, runners, stale, failed } of answers) {
+    if (runners) next[d.device_id] = runners;
+    else unknown.push({ d, failed });
+    for (const r of runners || []) {
+      if (!r || typeof r.provider !== 'string') continue;
+      const key = [r.provider, r.base_url, r.scope, r.target].join('\n');
+      if (!projects.has(key)) projects.set(key, { ...r, members: [] });
+      projects.get(key).members.push({ d, r, stale, failed, ok: !stale && healthy.includes(r.status) });
+    }
+  }
+  fleetCache(next);
+  const list = [...projects.values()];
+  for (const p of list) p.ok = p.members.filter(m => m.ok).length;
+  list.sort((a, b) => (a.ok === a.members.length) - (b.ok === b.members.length) || String(a.target).localeCompare(String(b.target)));
+  return { projects: list, unknown };
+}
+function projectCard(v, items, p) {
+  const { api, act } = v;
+  const total = p.members.length;
+  const rows = p.members.map(({ d, r, stale, failed, ok }) => bar(
+    stack(row(title(deviceName(d)), stale ? pill(failed ? '读取失败' : '设备离线', 'st-warn') : stateBadge(r.status)),
+      note([r.name || short(r.id), r.mode === 'isolated' ? '隔离环境' : '本机环境', r.labels?.join('、'),
+        stale && `上次状态 · ${states.get(r.status) || '待确认'}`].filter(Boolean).join(' · '))),
+    button('管理', () => api.open('ci', d.device_id))));
+  const source = items.find(s => s.id === p.source_id);
+  return panel(bar(stack(title(p.target || p.base_url), note([vendorName(p.provider), scopes[p.provider]?.[p.scope], p.target && p.base_url].filter(Boolean).join(' · '))),
+    row(pill(p.ok === total ? `${total} 台全部正常` : `${p.ok} / ${total} 台正常`, p.ok === total ? 'st-good' : 'st-warn'),
+      act('添加设备', () => deploy(v, source, null, null, { scope: p.scope, target: p.target })))),
+    el('div', 'st-fleet', ...rows));
+}
 async function catalog(v) {
   const { pi, api, page, act } = v;
   const items = await v.list();
+  const overview = pi ? null : await fleet(v);
   const cards = el('div', 'st-cards');
   for (const item of items) {
     cards.append(panel(describe(item, pi), row(
@@ -440,10 +502,17 @@ async function catalog(v) {
   const label = pi ? '模型配置' : '运行器来源';
   search.hidden = api.devices().length <= 5;
   const create = act(`新建${label}`, () => editor(v, items), pi ? 'primary' : '');
-  page.replaceChildren(bar(title(`${label} · ${items.length}`), pi ? create : row(create, act('添加运行器', () => deploy(v), 'primary'))),
+  const sources = [bar(title(`${label} · ${items.length}`), create),
     items.length ? cards : panel(empty(`添加首个${label}`, pi ? '配置接口和模型后，选择要使用这些模型的设备。'
-      : '保存 GitHub、GitLab、Gitea 或 Forgejo 的凭据，然后选择设备和仓库。点「添加运行器」一次完成。')),
-    panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices));
+      : '保存 GitHub、GitLab、Gitea 或 Forgejo 的凭据，然后选择设备和仓库。点「添加运行器」一次完成。'))];
+  const byDevice = panel(bar(title(pi ? '设备对话与配置' : '设备实例与接管'), search), devices);
+  if (pi) return page.replaceChildren(...sources, byDevice);
+  const { projects, unknown } = overview;
+  const missing = unknown.length ? note(`${unknown.map(u => deviceName(u.d)).join('、')} ${unknown.every(u => u.failed) ? '读取失败' : '离线'}，暂时看不到其上的运行器。`) : null;
+  page.replaceChildren(bar(title(`项目 · ${projects.length}`), act('添加运行器', () => deploy(v), 'primary')),
+    projects.length ? stack(...projects.map(p => projectCard(v, items, p)))
+      : panel(empty('还没有项目', '给设备添加运行器后，这里按仓库列出每台设备的运行器状态。')),
+    ...(missing ? [missing] : []), ...sources, byDevice);
 }
 function validateModel(m, protocol) {
   return m.length <= 160 && !/^sk-|^\d+\.\d+\.\d+\.\d+(:|$)/.test(m) &&
@@ -940,7 +1009,7 @@ function validateTarget(scope, target, field) {
   if (['project', 'group'].includes(scope)) return check(/^[1-9][0-9]{0,17}$/.test(target), '请填写项目或群组的数字 ID。', field);
   check(ciWord.test(target), '请检查目标名称。', field);
 }
-async function deploy(v, item, external, imported) {
+async function deploy(v, item, external, imported, preset) {
   const { pi, local, page, act, home, api } = v;
   const items = item ? [item] : external ? takeoverSources(await v.list(), external) : await v.list();
   const noun = pi ? '模型配置' : '运行器来源';
@@ -1004,6 +1073,7 @@ async function deploy(v, item, external, imported) {
   source.onchange = populate;
   modelList.onchange = () => updateDefault(preferred.value);
   if (!external) populate();
+  if (preset && binding && !selected().scope && !selected().repo) binding.choose(preset);
   const externalName = external && (external.name || short(external.id));
   const form = panel(bar(title(pi ? '下发模型' : external ? '接管外部运行器' : '添加运行器'), back),
     external || items.length > 1 ? field(noun, source) : null, detail);

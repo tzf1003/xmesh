@@ -518,6 +518,45 @@ test('the first CI runner goes from the source form straight to the device and r
   assert.equal(calls.filter(c => c.op === 'save').length, 1);
 });
 
+test('the CI home groups runners by project, keeps offline devices from the last read and adds a device to a project', async t => {
+  const failed = { ...runner, id: 'second', name: 'deploy', target: 'owner/other', status: 'failed', source_id: 'gone' };
+  const { page, click, field, call, mobile } = await setup(t, 'ci', {
+    list: r => r.fulfill({ json: { items: [{ ...ci, repo: undefined }] } }),
+    'ci.list': r => r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }, failed, { ...runner, id: 'ext', managed: false }] } } }),
+  });
+  const projects = page.locator('.st-root .st-panel:has(.st-fleet)');
+  await expect(projects).toHaveCount(2);
+  // The project with a failed runner comes first.
+  await expect(projects.nth(0)).toContainText('owner/other');
+  await expect(projects.nth(0)).toContainText('0 / 1 台正常');
+  await expect(projects.nth(0).locator('.st-fleet')).toContainText('失败');
+  await expect(projects.nth(1)).toContainText('1 台全部正常');
+  await expect(projects.nth(1).locator('.st-fleet > *')).toHaveCount(1);
+  await expect(page.locator('.st-root')).toContainText('乙设备 离线，暂时看不到其上的运行器。');
+  await mobile();
+
+  await page.evaluate(runner => {
+    const cache = JSON.parse(localStorage.getItem('xmesh.ci.fleet'));
+    localStorage.setItem('xmesh.ci.fleet', JSON.stringify({ ...cache, b: [{ ...runner, id: 'cached' }] }));
+  }, runner);
+  await click('刷新');
+  const project = projects.filter({ hasText: ci.repo });
+  await expect(project).toContainText('1 / 2 台正常');
+  await expect(project.locator('.st-fleet')).toContainText('乙设备设备离线');
+  await expect(project.locator('.st-fleet')).toContainText('上次状态 · 空闲');
+  await expect(page.locator('.st-root')).not.toContainText('null');
+
+  await project.getByRole('button', { name: '添加设备' }).click();
+  await expect(field('target')).toBeHidden();
+  await expect(page.locator('.st-root')).toContainText(`仓库 · ${ci.repo}`);
+  await page.getByLabel(/甲设备/).check();
+  await click('预览变更');
+  await click('确认绑定');
+  const deploy = await call('deploy');
+  assert.equal(deploy.id, ci.id);
+  assert.equal(deploy.input.target, ci.repo);
+});
+
 test('CI registration tokens stay with the parsed target and scope changes clear the previous selection', async t => {
   const { page, click, field, calls } = await setup(t, 'ci');
   await click('新建运行器来源');
