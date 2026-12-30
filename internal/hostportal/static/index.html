@@ -92,19 +92,50 @@
           <div class="heading"><h1>设备总览</h1><span id="updated" role="status"></span></div>
           <div class="actions">
             <button id="refresh"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg>刷新状态</button>
-            <button id="add" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>添加设备</button>
+            <button id="add" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>绑定链接</button>
             <button id="launch" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
           </div>
         </div>
         <div id="overview" hidden>
-          <section class="endpoint" aria-labelledby="endpoint-title">
-            <h2 id="endpoint-title"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>专属 MCP 地址</h2>
-            <code id="mcp-url" dir="ltr"></code>
-            <div class="actions">
-              <button id="copy-mcp"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
-              <button id="guide" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>OAuth 连接指南<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
-              <button id="connector-open" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>本地连接器</button>
+          <section class="endpoint card" aria-labelledby="endpoint-title">
+            <div class="endpoint-main">
+              <div class="endpoint-title">
+                <h2 id="endpoint-title"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>专属 MCP 地址</h2>
+                <p>添加到支持 Streamable HTTP 的 AI 客户端，授权后即可使用下方设备。</p>
+              </div>
+              <div class="endpoint-field">
+                <code id="mcp-url" dir="ltr"></code>
+                <button id="copy-mcp" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
+              </div>
+              <div class="actions">
+                <button id="guide" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>OAuth 连接指南<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
+                <button id="connector-open" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>本地连接器</button>
+              </div>
             </div>
+            <section id="quickstart" aria-labelledby="quick-title" hidden>
+              <div class="quick-head">
+                <h3 id="quick-title">开始使用</h3>
+                <span id="quick-progress" role="status"></span>
+                <button id="quick-dismiss" class="quiet">收起引导</button>
+              </div>
+              <ol>
+                <li id="quick-device">
+                  <h4>添加设备</h4>
+                  <p>在要接入的设备上运行一条命令，再回到这里输入设备显示的配对码。</p>
+                  <button id="quick-launch"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
+                </li>
+                <li id="quick-address">
+                  <h4>添加 MCP 地址</h4>
+                  <p>在 AI 客户端添加远程 MCP 服务器，粘贴上方的专属地址。</p>
+                  <button id="quick-copy"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
+                </li>
+                <li id="quick-call">
+                  <h4>授权并发起调用</h4>
+                  <p>用当前账号完成 OAuth 授权，然后调用 <code>devices_list</code> 查看设备。</p>
+                  <button id="quick-guide"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>查看连接指南</button>
+                </li>
+              </ol>
+            </section>
           </section>
           <div class="columns">
             <section class="card devices" aria-labelledby="devices-title">
@@ -132,9 +163,12 @@
               <p id="device-unmatched" role="status" hidden>没有匹配的设备，请换个关键词或调整筛选条件。</p>
               <div id="empty" hidden>
                 <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#empty"/></svg>
-                <h3>绑定第一台设备</h3>
-                <p>选择「命令启动」，用一条命令接入 SaaS 客户端或快速迁移已有节点。桌面端也可以使用绑定链接。</p>
-                <button id="first-device"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#plus"/></svg>生成绑定链接</button>
+                <h3>还没有设备</h3>
+                <p>用「命令启动」在任意设备上运行一条命令即可接入，也能迁移已有节点。已安装桌面版 xmesh 的设备可以改用绑定链接。</p>
+                <div class="actions">
+                  <button id="first-launch" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
+                  <button id="first-device"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>生成绑定链接</button>
+                </div>
               </div>
               <ul id="devices"></ul>
               <template id="device-row">
@@ -508,7 +542,7 @@
   </dialog>
 
   <dialog id="binding" aria-labelledby="binding-title">
-    <div class="card-header"><h2 id="binding-title">添加设备</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
+    <div class="card-header"><h2 id="binding-title">用绑定链接添加设备</h2><button class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#close"/></svg></button></div>
     <p>在目标设备上完成本机设置（setup）并启动 xmesh。打开绑定链接后，核对服务地址和权限，在客户端确认绑定。</p>
     <div class="binding-meta">
       <strong id="bind-host"></strong>

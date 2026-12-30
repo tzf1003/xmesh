@@ -141,7 +141,7 @@ function resetOverview({ keepData = false } = {}) {
   $('binding').close();
   $('connect').close();
   clearBinding();
-  for (const id of ['add', 'first-device', 'renew', 'launch', 'connector-open', 'approve-code', 'checkout', 'portal']) $(id).disabled = true;
+  for (const id of ['add', 'first-device', 'first-launch', 'quick-launch', 'renew', 'launch', 'connector-open', 'approve-code', 'checkout', 'portal']) $(id).disabled = true;
   if (keepData) return;
   selectedID = null;
   $('device-search').value = $('device-status').value = '';
@@ -151,7 +151,7 @@ function resetOverview({ keepData = false } = {}) {
   $('revoke').close();
   $('oauth').close();
   $('devices').replaceChildren();
-  $('overview').hidden = true;
+  $('overview').hidden = $('quickstart').hidden = true;
   for (const id of ['device-stats', 'plan', 'period', 'device-count', 'request-count', 'rx', 'tx']) $(id).textContent = '';
   for (const bar of document.querySelectorAll('progress')) bar.removeAttribute('value');
   for (const id of ['mcp-url', 'updated', 'revoke-name', 'revoke-id', 'toast', 'console-error', 'billing-error']) notice(id);
@@ -362,6 +362,30 @@ function deviceRow(device) {
   return row;
 }
 
+// The first-run guide follows what the account has already done. It stays
+// until the first tool request, or until the owner hides it in this browser.
+const quickKey = () => `xmesh.quickstart.${account.tenant_id}`;
+function quickHidden() {
+  try {
+    return localStorage.getItem(quickKey()) === 'hidden';
+  } catch {
+    return false;
+  }
+}
+function renderQuickstart(devices, usage) {
+  const done = [devices.length > 0, usage.requests > 0, usage.requests > 0];
+  $('quickstart').hidden = done.every(Boolean) || quickHidden();
+  const next = done.indexOf(false);
+  for (const [i, id] of ['quick-device', 'quick-address', 'quick-call'].entries()) {
+    const step = $(id);
+    step.classList.toggle('done', done[i]);
+    if (i === next) step.setAttribute('aria-current', 'step');
+    else step.removeAttribute('aria-current');
+    step.querySelector('button').classList.toggle('primary', i === next);
+  }
+  $('quick-progress').textContent = `已完成 ${done.filter(Boolean).length} / ${done.length} 步`;
+}
+
 function bytes(value) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
   let i = 0;
@@ -442,6 +466,8 @@ function render(data) {
   $('add').disabled = $('first-device').disabled = $('renew').disabled = full;
   $('limit-hint').hidden = !full;
   $('add').title = full ? '已达设备上限，请撤销闲置设备或升级套餐' : '';
+  $('first-launch').disabled = $('quick-launch').disabled = false;
+  renderQuickstart(devices, usage);
   $('overview').hidden = false;
   control.update(devices);
   notice('updated', `更新于 ${clock.format(new Date())}`);
@@ -517,6 +543,18 @@ $('copy-mcp').addEventListener('click', async () => {
     toast('已复制 MCP 地址');
   } catch {
     toast('复制失败，请选中地址手动复制。');
+  }
+});
+
+for (const [id, target] of [['first-launch', 'launch'], ['quick-launch', 'launch'], ['quick-copy', 'copy-mcp'], ['quick-guide', 'guide']]) {
+  $(id).addEventListener('click', () => $(target).click());
+}
+$('quick-dismiss').addEventListener('click', () => {
+  $('quickstart').hidden = true;
+  try {
+    localStorage.setItem(quickKey(), 'hidden');
+  } catch {
+    // Private browsing can refuse storage. The guide returns after a reload.
   }
 });
 

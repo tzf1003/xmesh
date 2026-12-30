@@ -2195,6 +2195,48 @@ test('new accounts can go directly from any workspace section to local setup', a
   await expect(page.locator('#launch-command')).toContainText('xmesh-saas connect');
 });
 
+test('the first-run guide follows devices and requests, opens each step and stays hidden once dismissed', async t => {
+  let current = { ...overview, devices: [], usage: { ...usage, requests: 0 } };
+  const { page } = await fixture(t, { overview: route => route.fulfill({ json: current }) });
+  await page.goto(origin);
+  const guide = page.locator('#quickstart');
+  await expect(guide).toBeVisible();
+  await expect(page.locator('#quick-progress')).toHaveText('已完成 0 / 3 步');
+  await expect(guide.locator('[aria-current=step]')).toHaveAttribute('id', 'quick-device');
+  await checkWidths(page);
+  await page.click('#first-launch');
+  await expect(page.locator('#launch-command')).toContainText('xmesh-saas connect');
+  await page.locator('#connect .close').first().click();
+  await page.click('#quick-launch');
+  await expect(page.locator('#connect')).toBeVisible();
+  await page.locator('#connect .close').first().click();
+
+  current = { ...current, devices: [device] };
+  await page.click('#refresh');
+  await expect(page.locator('#quick-progress')).toHaveText('已完成 1 / 3 步');
+  await expect(page.locator('#quick-device')).toHaveClass('done');
+  await expect(page.locator('#quick-launch')).toBeHidden();
+  await expect(guide.locator('[aria-current=step]')).toHaveAttribute('id', 'quick-address');
+  await page.click('#quick-copy');
+  assert.equal(await page.evaluate(() => window.copied), mcp);
+  await page.click('#quick-guide');
+  await expect(page.locator('#oauth')).toBeVisible();
+  await page.locator('#oauth .close').click();
+  await checkWidths(page);
+
+  await page.click('#quick-dismiss');
+  await expect(guide).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#devices li')).toHaveCount(1);
+  await expect(guide).toBeHidden();
+
+  await page.evaluate(() => localStorage.clear());
+  current = { ...current, usage: { ...usage, requests: 1 } };
+  await page.reload();
+  await expect(page.locator('#devices li')).toHaveCount(1);
+  await expect(guide).toBeHidden();
+});
+
 async function updatePage(t) {
   const latest = 'v0.1.0-saas.10';
   const managed = (d, version) => ({ ...d, report: { version, reported_at: d.last_seen, protocol: 'xmesh-agent-v2', connector_state: 'ready' } });
