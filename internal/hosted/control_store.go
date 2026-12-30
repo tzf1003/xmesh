@@ -23,11 +23,13 @@ import (
 )
 
 type controlStore struct {
-	release string
-	db      *sql.DB
-	box     cipher.AEAD
-	wg      sync.WaitGroup
-	wake    chan struct{}
+	release      string
+	githubAPI    string
+	githubClient *http.Client
+	db           *sql.DB
+	box          cipher.AEAD
+	wg           sync.WaitGroup
+	wake         chan struct{}
 }
 
 const controlSchema = `
@@ -43,7 +45,7 @@ CREATE INDEX IF NOT EXISTS work ON jobs(state,tenant,device,created);
 CREATE INDEX IF NOT EXISTS takeovers ON jobs(tenant,device,generation,binding) WHERE action='ci.takeover';
 CREATE TABLE IF NOT EXISTS events(tenant TEXT,id TEXT,action TEXT,device TEXT,state TEXT,error TEXT,updated TEXT);
 CREATE INDEX IF NOT EXISTS timeline ON events(tenant,updated);
-UPDATE jobs SET state='unknown',error='result_unknown' WHERE state='running';` + ciFleetSchema
+UPDATE jobs SET state='unknown',error='result_unknown' WHERE state='running';` + ciFleetSchema + historySchema
 
 // A deployment may mount a 32-byte key independently of its volume. Once a
 // database exists we must never silently generate a replacement key.
@@ -90,7 +92,10 @@ func openControl(dir string) (*controlStore, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	c := &controlStore{db: db, box: box, wake: make(chan struct{}, 1)}
+	c := &controlStore{db: db, box: box, wake: make(chan struct{}, 1), githubAPI: "https://api.github.com", githubClient: &http.Client{
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 	ok := false
 	defer func() {
 		if !ok {

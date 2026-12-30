@@ -1,0 +1,233 @@
+package hosted
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tzf1003/xmesh/internal/oauth"
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+func (f *resultFixture) read(t *testing.T, path string, cookie *http.Cookie, out any) int {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, f.p.opts.Issuer+path, nil)
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	w := httptest.NewRecorder()
+	f.p.ServeHTTP(w, r)
+	if w.Code == 200 {
+		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+			t.Fatal(path, err)
+		}
+	}
+	return w.Code
+}
+
+type dashboardReply struct {
+	Devices     []deviceUsage `json:"devices"`
+	Calls       callStats     `json:"calls"`
+	RecentCalls []callRow     `json:"recent_calls"`
+	CI          runSummary    `json:"ci"`
+	RecentRuns  []runRow      `json:"recent_runs"`
+}
+
+// A real Agent reports its resources, and a tool call through the MCP surface
+// reaches the owner's history with the tool it selected.
+func TestDashboardShowsAgentReportsAndCalls(t *testing.T) {
+	f, opt := newControlAgent(t)
+	ten, err := f.p.getTenant(opt.Binding.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view dashboardReply
+	for stop := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if code := f.read(t, "/v1/dashboard", f.owner, &view); code != 200 {
+			t.Fatal("dashboard", code)
+		}
+		if len(view.Devices) == 1 && view.Devices[0].Metrics != nil && ten.devices()[0].Online {
+			break
+		}
+		if time.Now().After(stop) {
+			t.Fatal("no resource report from the Agent")
+		}
+	}
+	m := view.Devices[0].Metrics
+	if m.MemTotal == 0 || m.Host.Cores == 0 || m.SampledAt.IsZero() {
+		t.Fatalf("incomplete report: %+v", m)
+	}
+	if !slices.ContainsFunc(view.Devices[0].Spark, func(v *float64) bool { return v != nil }) {
+		t.Fatal("the report did not enter the series")
+	}
+
+	client := viewClient(t, ten.newView(oauth.Token{ClientID: "claude", Family: "family", Scopes: f.p.opts.Scopes}))
+	listNames(t, client)
+	reply, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "tools_call", Arguments: map[string]any{"device": "laptop", "tool": "sys_info", "arguments": map[string]any{}}})
+	if err != nil || reply.IsError {
+		t.Fatal("sys_info", err)
+	}
+	var calls struct{ Items []callRow }
+	f.read(t, "/v1/calls", f.owner, &calls)
+	if len(calls.Items) != 1 || calls.Items[0].Tool != "sys_info" || calls.Items[0].Client != "client" ||
+		calls.Items[0].Device != opt.Binding.DeviceID || calls.Items[0].Name != "laptop" || calls.Items[0].Failed {
+		t.Fatalf("history: %+v", calls.Items)
+	}
+	f.read(t, "/v1/dashboard?range=7d", f.owner, &view)
+	if view.Calls.Total != 1 || len(view.Calls.Buckets) != 28 || view.Calls.Buckets[27].OK != 1 || len(view.RecentCalls) != 1 {
+		t.Fatalf("statistics: %+v", view.Calls)
+	}
+
+	var one struct {
+		Metrics *saaswire.Metrics
+		Calls   []callRow
+	}
+	if code := f.read(t, "/v1/devices/"+opt.Binding.DeviceID+"/history", f.owner, &one); code != 200 || one.Metrics == nil || len(one.Calls) != 1 {
+		t.Fatal("device history", code)
+	}
+	if code := f.read(t, "/v1/devices/dev-unknown/history", f.owner, &one); code != 404 {
+		t.Fatal("unknown device", code)
+	}
+}
+
+func TestHistoryBelongsToItsOwner(t *testing.T) {
+	f := newResultFixture(t)
+	f.p.control.recordCall(UsageEvent{TenantContext: TenantContext{TenantID: f.tenant.id, DeviceID: f.device.ID}, Tool: "exec_run", Client: "x\x00y"})
+	_, other := connectAccount(t, f.p, "second@example.test")
+	var calls struct{ Items []callRow }
+	for _, path := range []string{"/v1/dashboard", "/v1/calls", "/v1/ci/runs"} {
+		if code := f.read(t, path, nil, &calls); code != 401 {
+			t.Fatal(path, "without a session", code)
+		}
+	}
+	if f.read(t, "/v1/calls", other, &calls); len(calls.Items) != 0 {
+		t.Fatal("another account read the history")
+	}
+	var one struct{}
+	if code := f.read(t, "/v1/devices/"+f.device.ID+"/history", other, &one); code != 404 {
+		t.Fatal("another account read a device", code)
+	}
+	if f.read(t, "/v1/calls", f.owner, &calls); len(calls.Items) != 1 || calls.Items[0].Client != "xy" {
+		t.Fatalf("owner history: %+v", calls.Items)
+	}
+}
+
+func job(id, status string, started time.Time, source string) saaswire.CIJob {
+	j := saaswire.CIJob{ID: id, RunnerName: "runner-1", SourceID: source, Provider: "github", Target: "octo/app", Status: status,
+		StartedAt: started.UTC().Format(time.RFC3339Nano), LogURL: "https://github.com/octo/app/actions"}
+	if status != "running" {
+		j.FinishedAt, j.DurationMS = started.Add(time.Minute).UTC().Format(time.RFC3339Nano), 60000
+	}
+	return j
+}
+
+func TestJobHistorySurvivesDeviceRestarts(t *testing.T) {
+	f := newResultFixture(t)
+	now := time.Now()
+	c := f.p.control
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("a", "running", now.Add(-time.Hour), ""), job("b", "failed", now.Add(-2*time.Hour), "")})
+	// After a restart the device lists only its new job.
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("c", "succeeded", now.Add(-time.Minute), "")})
+	var out struct {
+		Items   []runRow
+		Hours   []runHour
+		Summary runSummary
+	}
+	if code := f.read(t, "/v1/ci/runs?range=7d", f.owner, &out); code != 200 {
+		t.Fatal("runs", code)
+	}
+	states := []string{}
+	for _, r := range out.Items {
+		states = append(states, r.ID+":"+r.Status)
+	}
+	if got := strings.Join(states, " "); got != "c:succeeded a:unknown b:failed" {
+		t.Fatal("runs", got)
+	}
+	if out.Summary.Total != 3 || out.Summary.OK != 1 || out.Summary.Failed != 1 || out.Summary.Average != 60000 || len(out.Hours) == 0 {
+		t.Fatalf("summary: %+v", out.Summary)
+	}
+}
+
+func TestPresenceMarksOutages(t *testing.T) {
+	f := newResultFixture(t)
+	c, id := f.p.control, f.device.ID
+	now := time.Now().UTC()
+	for hoursAgo, up := range map[int][2]int{1: {60, 60}, 25: {40, 60}, 49: {0, 90}} {
+		if _, err := c.db.Exec(`INSERT INTO presence(tenant,device,hour,up,n) VALUES(?,?,?,?,?)`, f.tenant.id, id, now.Add(-time.Duration(hoursAgo)*time.Hour).Unix()/3600, up[0], up[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := c.uptime(f.tenant.id, id, newWindow("7d", now.Add(time.Hour), 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"", "", "", "", "down", "partial", "up"}; !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+
+	f.tenant.lastOnline = map[string]bool{id: true}
+	c.samplePresence(f.tenant, now) // the fixture's device has no tool link
+	c.samplePresence(f.tenant, now)
+	events, err := c.presenceEvents(f.tenant.id, 10)
+	if err != nil || len(events) != 1 || events[0].Online {
+		t.Fatalf("one change expected: %+v %v", events, err)
+	}
+}
+
+func TestOldHistoryIsRemoved(t *testing.T) {
+	f := newResultFixture(t)
+	c := f.p.control
+	c.recordCall(UsageEvent{TenantContext: TenantContext{TenantID: f.tenant.id}, Tool: "devices_list"})
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("old", "succeeded", time.Now(), "")})
+	c.prune(time.Now().Add(keepRuns + time.Hour))
+	for _, table := range []string{"calls", "ci_runs"} {
+		var n int
+		if err := c.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatal(table, n, err)
+		}
+	}
+}
+
+// The stored source credential names the workflow behind a runner's job.
+func TestJobsTakeWorkflowNamesFromGitHub(t *testing.T) {
+	f := newResultFixture(t)
+	const secret = "ghp_0123456789abcdef0123456789abcdef0123"
+	source := f.takeoverSource(t, secret)
+	started := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer "+secret {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/repos/octo/app/actions/runs":
+			respond(w, 200, record{"workflow_runs": []record{{"id": 7, "name": "CI", "run_number": 42, "head_branch": "main", "event": "push",
+				"created_at": started.Add(-time.Minute), "updated_at": started.Add(5 * time.Minute)}}})
+		case "/repos/octo/app/actions/runs/7/jobs":
+			respond(w, 200, record{"jobs": []record{{"runner_name": "runner-1", "started_at": started.Add(20 * time.Second)}}})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer api.Close()
+	c := f.p.control
+	c.githubAPI, c.githubClient = api.URL, api.Client()
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("a", "succeeded", started, source)})
+	pending, err := c.unnamedRuns(f.tenant.id)
+	if err != nil || len(pending) != 1 {
+		t.Fatal("pending", pending, err)
+	}
+	c.nameRuns(t.Context(), f.tenant.id, pending)
+	runs, err := c.runs(f.tenant.id, "", started.Add(-time.Hour), 10)
+	if err != nil || len(runs) != 1 || runs[0].Workflow != "CI" || runs[0].Number != 42 || runs[0].Branch != "main" || runs[0].Event != "push" {
+		t.Fatalf("named: %+v %v", runs, err)
+	}
+	if again, _ := c.unnamedRuns(f.tenant.id); len(again) != 0 {
+		t.Fatal("a named job was looked up again")
+	}
+}

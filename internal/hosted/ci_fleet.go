@@ -123,10 +123,12 @@ func (t *tenant) runnerDevice(id string) (string, bool) {
 func (c *controlStore) observeCI(tenant, device, name string, raw []byte) {
 	var report struct {
 		Runners *[]saaswire.CIBinding `json:"runners"`
+		Jobs    []saaswire.CIJob      `json:"jobs"`
 	}
 	if json.Unmarshal(raw, &report) != nil || report.Runners == nil || len(*report.Runners) > ciReportLimit {
 		return
 	}
+	c.recordRuns(tenant, device, report.Jobs)
 	// Keys are folded the way the table compares them.
 	groups := map[ciProject][]ciRunner{}
 	projects := map[ciProject]ciProject{}

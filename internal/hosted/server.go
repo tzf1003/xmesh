@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -90,6 +91,9 @@ type tenant struct {
 	maintenance maintenanceGate
 	lastReport  map[string]cachedReport // guarded by enrollment
 	ciRead      map[string]time.Time    // last background runner read, guarded by enrollment
+	loaded      time.Time
+	lastOnline  map[string]bool // owned by the presence sampler
+	looking     atomic.Bool     // one workflow name lookup at a time
 }
 
 // Browser TLS and device mTLS share one port. A device advertises a marker
@@ -186,6 +190,7 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	for _, path := range []string{"/v1/control", "/v1/pi/chat", "/v1/pi/profiles", "/v1/pi/deployments", "/v1/pi/sessions", "/v1/ci/sources", "/v1/ci/bindings", "/v1/devices/{id}/config", "/v1/devices/{id}/connector", "/v1/tasks"} {
 		mux.HandleFunc("POST "+path, p.manage)
 	}
+	p.registerHistory(mux)
 	mux.HandleFunc("GET /v1/relay/{tenant}/agent", p.agentRelay)
 	mux.HandleFunc("POST /v1/bootstrap/redeem", p.redeem)
 	mux.HandleFunc("GET /v1/relay/{tenant}/mesh/v2/link", p.relay)
@@ -208,6 +213,7 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.Handle("/", hostportal.Handler())
 	p.connect = newConnectStore(ctx)
 	p.control.wg.Go(func() { p.control.run(p) })
+	p.control.wg.Go(p.observe)
 	success = true
 	return p, nil
 }
@@ -284,7 +290,7 @@ func (p *Platform) getTenant(id string) (*tenant, error) {
 	if e != nil {
 		return nil, e
 	}
-	t := &tenant{control: p.control, id: id, identity: key, trust: trust, reg: p.reg, billing: p.usage, surface: p.opts.Surface, admission: p.opts.Admission, usage: p.opts.Usage}
+	t := &tenant{loaded: time.Now(), control: p.control, id: id, identity: key, trust: trust, reg: p.reg, billing: p.usage, surface: p.opts.Surface, admission: p.opts.Admission, usage: p.opts.Usage}
 	t.piScopes = slices.Concat(p.opts.Scopes, p.opts.SaaSWorkspaceGrants)
 	if e = t.reconcile(p.ctx); e != nil {
 		return nil, e

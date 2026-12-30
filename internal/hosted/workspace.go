@@ -358,6 +358,10 @@ func (s *workspace) serve(ctx context.Context, stop context.CancelFunc) {
 }
 
 func (s *workspace) invoke(ctx context.Context, req workspaceCall) (mcp.Result, error) {
+	// A terminal polls continuously. Opening and closing it is history, the
+	// keystrokes and screen reads in between are not.
+	ctx = context.WithValue(ctx, callerKey{}, caller{tool: req.Tool, client: "控制台",
+		quiet: req.Tool == "pty_read" || req.Tool == "pty_write" || req.Tool == "pty_resize"})
 	return s.tenant.metered(ctx, req.Args, func(ctx context.Context) (mcp.Result, error) {
 		return s.tenant.dispatch(ctx, s.scopes, s.device, s.peer, req.Tool, s.catalog[req.Tool], req.Args, mcpmux.Progress{})
 	})

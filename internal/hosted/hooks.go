@@ -19,6 +19,7 @@ type AdmissionHook func(context.Context, TenantContext, string) error
 type UsageEvent struct {
 	TenantContext
 	ToolGroup        string
+	Tool, Client     string // tool and client names, never arguments
 	RxBytes, TxBytes int64
 	Duration         time.Duration
 	Failed           bool
@@ -50,6 +51,14 @@ func toolGroup(name, backend string) string {
 }
 
 type usageKey struct{}
+
+// caller describes who made a metered call, for the owner's history. Quiet
+// calls are counted but not listed.
+type callerKey struct{}
+type caller struct {
+	tool, client string
+	quiet        bool
+}
 
 // After a downgrade, keep the earliest devices eligible. The console retains
 // all enrollments so the owner can choose which devices to revoke.

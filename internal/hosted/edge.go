@@ -84,7 +84,12 @@ func (t *tenant) newView(tok oauth.Token) *mcp.Server {
 					v.refresh(ctx, upstream, func() bool { return v.routable(call.Name, call.Arguments) })
 				}
 				if method == "tools/call" {
-					return t.metered(ctx, r.(*mcp.CallToolRequest).Params.Arguments, func(ctx context.Context) (mcp.Result, error) {
+					call := r.(*mcp.CallToolRequest).Params
+					from := caller{tool: call.Name}
+					if info := upstream.InitializeParams(); info != nil && info.ClientInfo != nil {
+						from.client = info.ClientInfo.Name
+					}
+					return t.metered(context.WithValue(ctx, callerKey{}, from), call.Arguments, func(ctx context.Context) (mcp.Result, error) {
 						return next(ctx, method, r)
 					})
 				}
@@ -101,7 +106,8 @@ func (t *tenant) metered(ctx context.Context, args json.RawMessage, call func(co
 		return result(map[string]string{"error": "quota_unavailable"}, true), nil
 	}
 	start := time.Now()
-	ev := &UsageEvent{TenantContext: TenantContext{TenantID: t.id, TraceID: newTraceID()}, ToolGroup: "gateway"}
+	from, _ := ctx.Value(callerKey{}).(caller)
+	ev := &UsageEvent{TenantContext: TenantContext{TenantID: t.id, TraceID: newTraceID()}, ToolGroup: "gateway", Tool: from.tool, Client: from.client}
 	reply, e := call(context.WithValue(ctx, usageKey{}, ev))
 	ev.Failed = e != nil
 	if reply, ok := reply.(*mcp.CallToolResult); ok && reply != nil {
@@ -115,6 +121,9 @@ func (t *tenant) metered(ctx context.Context, args json.RawMessage, call func(co
 	ev.RxBytes, ev.TxBytes, ev.Duration = int64(len(args)), int64(len(encoded)), time.Since(start)
 	if t.usage != nil {
 		t.usage(*ev)
+	}
+	if !from.quiet && t.control != nil {
+		t.control.recordCall(*ev)
 	}
 	if err := t.billing.Record(t.id, ev.RxBytes, ev.TxBytes); err != nil {
 		slog.Warn("usage write failed")
@@ -155,7 +164,8 @@ func (t *tenant) dispatch(ctx context.Context, scopes []string, d deviceView, pe
 		return denied()
 	}
 	ev := ctx.Value(usageKey{}).(*UsageEvent)
-	ev.DeviceID, ev.ToolGroup = d.ID, toolGroup(tool, backend)
+	// Selectors such as tools_call are recorded as the tool they reach.
+	ev.DeviceID, ev.ToolGroup, ev.Tool = d.ID, toolGroup(tool, backend), tool
 	if !t.admit(ctx, ev.TenantContext, "call") || !t.inPlan(d.ID) {
 		return denied()
 	}
