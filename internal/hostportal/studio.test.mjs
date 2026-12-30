@@ -559,6 +559,20 @@ test('the CI home groups runners by project, keeps offline devices from the last
   assert.equal(deploy.input.target, ci.repo);
 });
 
+test('the CI home retries a device when the server has no free result slot', async t => {
+  let reads = 0;
+  const { page } = await setup(t, 'ci', {
+    list: r => r.fulfill({ json: { items: [ci] } }),
+    'ci.list': r => ++reads === 1
+      ? r.fulfill({ status: 503, json: { error: 'result_cache_full' } })
+      : r.fulfill({ json: { result: { runners: [{ ...runner, source_id: ci.id }] } } }),
+  });
+  const project = page.locator('.st-root .st-panel:has(.st-fleet)');
+  await expect(project).toContainText('1 台全部正常');
+  await expect(page.locator('.st-root')).not.toContainText('读取失败');
+  assert.equal(reads, 2);
+});
+
 test('a project refuses a source that now points elsewhere, and the CI home does not wait for a slow device', async t => {
   let answer;
   const { page, click, calls } = await setup(t, 'ci', {
