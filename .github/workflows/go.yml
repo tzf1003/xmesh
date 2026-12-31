@@ -121,8 +121,9 @@ jobs:
       - name: Install pinned Claude Code for the delegate injection test
         if: runner.os == 'Linux'
         run: npm install --prefix "$RUNNER_TEMP/claude-code" --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
-      # The hosted integration package can exceed two minutes under the macOS and Windows race detectors.
-      - run: go test -race ./... -timeout=${{ runner.os == 'Linux' && '120s' || '240s' }}
+      # The hosted integration package takes up to four minutes under the macOS race
+      # detector, and runner speed varies widely. Windows takes up to two.
+      - run: go test -race ./... -timeout=${{ runner.os == 'Linux' && '120s' || '360s' }}
       - name: Delegate injection into a real Claude Code process
         if: runner.os == 'Linux'
         env:
