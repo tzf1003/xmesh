@@ -182,6 +182,19 @@ func TestRunSlotsKeepLocalDayBoundaries(t *testing.T) {
 	}
 }
 
+func TestStaleJobListKeepsFinishedResults(t *testing.T) {
+	f := newResultFixture(t)
+	c, started := f.p.control, time.Now().Add(-time.Minute)
+	running := job("a", "running", started, "")
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{running})
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{job("a", "succeeded", started, "")})
+	c.recordRuns(f.tenant.id, f.device.ID, []saaswire.CIJob{running})
+	rows, err := c.runs(f.tenant.id, "", started.Add(-time.Minute), 2)
+	if err != nil || len(rows) != 1 || rows[0].Status != "succeeded" || rows[0].MS != 60000 || rows[0].Finished == nil {
+		t.Fatal(rows, err)
+	}
+}
+
 func TestPresenceMarksOutages(t *testing.T) {
 	f := newResultFixture(t)
 	c, id := f.p.control, f.device.ID

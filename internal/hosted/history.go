@@ -121,7 +121,9 @@ func fullestDisk(disks []saaswire.MetricDisk) float64 {
 var runStates = []string{"running", "succeeded", "failed", "cancelled", "completed"}
 
 // recordRuns merges a device's job list. The device keeps it in memory, so a
-// running job that dropped out of the list will never report its result.
+// running job that dropped out of the list will never report its result. A
+// roster read takes a while and may arrive after a newer report, so "running"
+// never replaces a finished result.
 func (c *controlStore) recordRuns(tenant, device string, jobs []saaswire.CIJob) {
 	if jobs == nil || len(jobs) > saaswire.MaxMetricJobs {
 		return
@@ -148,7 +150,8 @@ func (c *controlStore) recordRuns(tenant, device string, jobs []saaswire.CIJob) 
 				logURL = printable(j.LogURL, 512)
 			}
 			if _, err = tx.Exec(`INSERT INTO ci_runs(tenant,device,id,runner,runner_name,source,provider,target,status,started,finished,ms,log_url)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET status=excluded.status,finished=excluded.finished,ms=excluded.ms`,
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET status=excluded.status,finished=excluded.finished,ms=excluded.ms
+				WHERE ci_runs.status IN ('running','unknown') OR excluded.status!='running'`,
 				tenant, device, j.ID, printable(j.RunnerID, 128), printable(j.RunnerName, 128), printable(j.SourceID, 128),
 				printable(j.Provider, 32), printable(j.Target, 200), j.Status, started.UnixMilli(), finished, max(0, j.DurationMS), logURL); err != nil {
 				return err
