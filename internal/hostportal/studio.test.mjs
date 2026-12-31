@@ -58,19 +58,19 @@ async function setup(t, route, overrides = {}, agentVersion) {
     if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'" },
       body: shell });
     if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot(agentVersion) });
-    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
+    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor|transcript)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
       body: await readFile(new URL(`./static/${pathname.slice(8)}`, import.meta.url)),
       contentType: pathname.endsWith('svg') ? 'image/svg+xml' : pathname.endsWith('js') ? 'text/javascript' : 'text/css' });
     // The CI page also lists recorded runs below the runners.
     if (pathname === '/v1/ci/runs' && req.method() === 'GET') return r.fulfill({ json: { range: '14d', items: [], hours: [],
       summary: { ok: 0, failed: 0, cancelled: 0, running: 0, total: 0, avg_ms: 0, previous_avg_ms: 0 } } });
-    if (!['/v1/control', '/v1/agent', '/v1/pi/chat'].includes(pathname) || req.method() !== 'POST') {
+    if (!['/v1/control', '/v1/agent', '/v1/pi/chat', '/v1/pi/watch'].includes(pathname) || req.method() !== 'POST') {
       errors.push('unexpected request'); return r.abort();
     }
     const body = req.postDataJSON();
     calls.push(body);
     if (body.op === 'takeover_check' && pathname !== '/v1/control') errors.push('unexpected preflight route');
-    if ((body.action || ['deploy', 'revoke'].includes(body.op)) && (!/^[a-f0-9]{32}$/.test(body.request_id) || req.headers().origin !== origin)) errors.push('invalid agent request');
+    if ((body.action && body.action !== 'pi.watch' || ['deploy', 'revoke'].includes(body.op)) && (!/^[a-f0-9]{32}$/.test(body.request_id) || req.headers().origin !== origin)) errors.push('invalid agent request');
     const key = body.action || body.op;
     if (overrides[key]) return overrides[key](r, body);
     if (pathname === '/v1/control') {
@@ -433,6 +433,123 @@ test('Pi closes expired prompts without authorizing or resending operations', as
   await expect(field('device_mode')).toHaveValue('ask');
   assert.equal(calls.filter(c => c.action === 'pi.send').length, 1);
   assert.ok(!calls.some(c => c.action === 'pi.approve'));
+});
+
+// A device that owns its turns: pi.start answers at once and pi.watch streams.
+const turnID = 't'.repeat(32);
+const liveProfiles = r => r.fulfill({ json: { result: { profiles: [pi], live_turns: true, device_tools: ['fs_read'],
+  device_mode: 'ask', mode_revision: 'a'.repeat(32) } } });
+const started = (r, body) => r.fulfill({ json: { result: { turn_id: body.request_id,
+  session: { ...session, id: body.input.session_id || 'live', title: '检查磁盘' } } } });
+const events = (r, list, result) => r.fulfill({ contentType: 'application/x-ndjson',
+  body: ['', ...list.map(event => JSON.stringify({ event })), ...result ? [JSON.stringify({ result })] : []].join('\n') + '\n' });
+const finished = (r, list, end = { state: 'ok' }) => events(r, [...list, { seq: list.length + 1, end }], { state: end.state });
+
+test('Pi keeps a device-owned reply across a dropped stream and confirms inside the conversation', async t => {
+  let approved;
+  const approval = new Promise(resolve => { approved = resolve; });
+  const call = { call: 1, name: 'fs_read', arguments: { path: 'a.log\u202e' } };
+  const { page, click, field, calls, mobile } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles, 'pi.start': started,
+    'pi.approve': (r, body) => { approved(body); return r.fulfill({ json: { result: { ok: true } } }); },
+    'pi.watch': async (r, { input }) => {
+      if (!input.after) return events(r, [{ seq: 1, text: '先看日志。' }, { seq: 2, tool: { ...call, state: 'approval', call_id: 'confirm' } }]);
+      await approval;
+      return events(r, [{ seq: 3, tool: { ...call, state: 'running' } }, { seq: 4, tool: { ...call, state: 'done', output: '磁盘已满' } },
+        { seq: 5, text: '| 目录 | 占用 |\n| --- | --- |\n| /var | 18 GB |' }, { seq: 6, end: { state: 'ok' } }], { state: 'ok' });
+    },
+  });
+  await field('text').fill('查一下磁盘');
+  await field('text').press('Enter');
+  const card = page.getByRole('region', { name: '等待你确认' });
+  await expect(card).toContainText('要在 甲设备 上读取文件吗？');
+  await expect(card.locator('pre')).toContainText('a.log\\u202e');
+  await expect(page.locator('.st-session small').first()).toHaveText('等你确认');
+  await expect.poll(() => calls.filter(c => c.action === 'pi.watch').map(c => c.input.after)).toContain(2);
+  await mobile();
+  await card.getByRole('button', { name: '允许这一次' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('.st-table td')).toHaveText(['/var', '18 GB']);
+  await expect(page.locator('.st-tool summary')).toContainText('已完成');
+  assert.deepEqual(await page.locator('.st-reply > *').evaluateAll(nodes => nodes.map(n => n.matches('.st-tool') ? 'tool' : 'text')),
+    ['text', 'tool', 'text']);
+  await page.locator('.st-tool summary').click();
+  await expect(page.locator('.st-tool pre').last()).toHaveText('磁盘已满');
+  const start = calls.find(c => c.action === 'pi.start');
+  assert.deepEqual((await approval).input, { request_id: start.request_id, call_id: 'confirm', allow: true });
+  assert.equal(start.input.device_mode, 'ask');
+  assert.ok(!calls.some(c => c.action === 'pi.send'));
+});
+
+test('Pi names why a turn failed, retries it, continues a cut reply and keeps the draft when refused', async t => {
+  let turns = 0;
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles,
+    'pi.start': (r, body) => body.input.text === 'busy' ? r.fulfill({ status: 409, json: { error: 'agent_busy' } }) : started(r, body),
+    'pi.watch': r => finished(r, turns ? [{ seq: 1, text: '第一部分' }] : [], turns++ ? { state: 'length' } : { state: 'failed', error: 'pi_rate_limited' }),
+  });
+  await field('text').fill('写总结');
+  await click('发送');
+  await expect(page.locator('.st-turn-state')).toHaveText('模型服务限流或额度不足，请稍后重试。');
+  await click('重试');
+  await expect(page.locator('.st-turn-state')).toContainText('达到输出上限');
+  const retry = calls.findLast(c => c.action === 'pi.start').input;
+  assert.equal(retry.regenerate, true);
+  assert.equal(retry.text, '');
+  await expect(page.locator('.st-user')).toHaveCount(1);
+  await click('继续');
+  await expect.poll(() => calls.findLast(c => c.action === 'pi.start').input.text).toBe('继续');
+  await expect(page.locator('.st-user')).toHaveCount(2);
+  await field('text').fill('busy');
+  await click('发送');
+  await expect(page.getByRole('alert')).toContainText('同时进行的对话太多');
+  await expect(field('text')).toHaveValue('busy');
+  await expect(page.locator('.st-user')).toHaveCount(2);
+});
+
+test('Pi finds a turn whose start reply was lost and keeps talking in the same conversation', async t => {
+  let lost;
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles,
+    'pi.sessions': r => r.fulfill({ json: { result: { total: lost ? 1 : 0,
+      sessions: lost ? [{ ...session, id: 'found', turn_id: lost, state: 'running' }] : [] } } }),
+    'pi.start': (r, body) => {
+      if (lost) return started(r, body);
+      lost = body.request_id;
+      return r.fulfill({ status: 502, json: {} });
+    },
+    'pi.watch': r => finished(r, [{ seq: 1, text: '已经收到' }]),
+  });
+  await field('text').fill('第一句');
+  await click('发送');
+  await expect(page.locator('.st-reply')).toHaveText('已经收到');
+  await expect(page.getByRole('button', { name: '删除对话' })).toBeVisible();
+  await field('text').fill('第二句');
+  await click('发送');
+  await expect.poll(() => calls.filter(c => c.action === 'pi.start').length).toBe(2);
+  assert.equal(calls.findLast(c => c.action === 'pi.start').input.session_id, 'found');
+});
+
+test('Pi reopens a running conversation from the start of the turn and stops it', async t => {
+  let stopped;
+  const stop = new Promise(resolve => { stopped = resolve; });
+  const running = { ...session, turn_id: turnID, state: 'running' };
+  const { page, click, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles,
+    'pi.sessions': r => r.fulfill({ json: { result: { sessions: [running], total: 1 } } }),
+    'pi.history': r => r.fulfill({ json: { result: { messages: [{ role: 'user', text: '旧问题' }, { role: 'assistant', text: '旧回复' }],
+      turn: { turn_id: turnID, state: 'running', user: '还在进行的问题' } } } }),
+    'pi.stop': r => { stopped(); return r.fulfill({ json: { result: { stopped: true } } }); },
+    'pi.watch': async r => { await stop; return finished(r, [{ seq: 1, text: '写到一半' }], { state: 'stopped' }); },
+  });
+  await expect(page.locator('.st-user').last()).toHaveText('还在进行的问题');
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
+  await click('停止生成');
+  await expect(page.locator('.st-reply').last()).toHaveText('写到一半');
+  await expect(page.locator('.st-turn-state').last()).toHaveText('已停止。');
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
+  assert.equal(calls.find(c => c.action === 'pi.stop').input.request_id, turnID);
+  assert.deepEqual(calls.find(c => c.action === 'pi.watch').input, { turn_id: turnID, after: 0 });
 });
 
 test('Pi distinguishes a model reply from actual tool activity', async t => {
@@ -1405,10 +1522,12 @@ test('Pi reconnects a device, checks its runtime and revokes through a versioned
   await page.evaluate(() => window.connect(true));
   await expect(page.getByText('原会话')).toBeVisible();
   assert.equal((await call('pi.sessions')).device_id, 'b');
-  await click('检查运行环境');
+  await click('模型与配置');
+  await page.locator('.st-bar', { hasText: '乙设备' }).getByRole('button', { name: '检查运行环境' }).click();
   await expect(page.getByText(/最低版本 22.19.0/)).toBeVisible();
   await expect(page.getByText('下载 Node.js')).toHaveAttribute('href', 'https://nodejs.org/en/download');
-  await click('撤销配置');
+  await click('撤销');
+  await page.getByLabel(/乙设备/).check();
   page.on('dialog', d => d.accept());
   await click('确认撤销');
   await expect(page.getByRole('alert')).toContainText('核对状态');
@@ -1491,7 +1610,7 @@ test('Pi split UTF-8, stop, incomplete streams, failed regeneration and navigati
   await expect(page.locator('.st-message')).toHaveCount(4);
   await send('stop');
   await expect(page.getByRole('button', { name: '停止生成' })).toBeVisible();
-  await click('返回Pi 模型中心');
+  await click('模型与配置');
   await expect(page.getByText('工作模型')).toBeVisible();
   assert.equal(await page.evaluate(() => window.aborts), 2);
 });
@@ -1546,7 +1665,7 @@ if (evidence) test('Studio screenshots in the isolated portal shell', async t =>
   await page.getByText('统计成功的作业').click();
   await expect(page.locator('.st-keyword')).toHaveText('const');
   await capture('03-pi-chat');
-  await click('返回Pi 模型中心');
+  await click('模型与配置');
   await page.locator('[data-kind="ci"]').click();
   await expect(page.getByText('内部构建')).toBeVisible();
   await capture('04-ci-center');

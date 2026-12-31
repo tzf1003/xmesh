@@ -117,19 +117,32 @@ CI 绑定使用已保存的来源和结构化字段。粘贴的厂商命令仅�
 
 设置执行模式使用 `POST /v1/control`，提交 `op=pi_mode`、`kind=pi`、设备 ID `id`、唯一的 `request_id`，以及 `data.device_mode` 和当前的 `data.mode_revision`。成功后从 `item.device_mode` 和 `item.mode_revision` 读取已保存的模式和版本。模式版本按字符串原样传递。
 
-发送消息时向 `POST /v1/pi/chat` 提交 `action=pi.send`、`device_id`、唯一的 `request_id` 和 `input`。设备工具请求携带 `input.device_mode` 和所选模型配置的 `input.profile_revision`。`input.mode_revision` 仅在 `full` 模式下传入且必填。模型配置版本不匹配时，Agent 在联系模型前返回 `revision_conflict`。
+发送消息时向 `POST /v1/pi/chat` 提交 `action`（见[设备持有的轮次](#设备持有的轮次)，旧 Agent 用 `pi.send`）、`device_id`、唯一的 `request_id` 和 `input`。设备工具请求携带 `input.device_mode` 和所选模型配置的 `input.profile_revision`。`input.mode_revision` 仅在 `full` 模式下传入且必填。模型配置版本不匹配时，Agent 在联系模型前返回 `revision_conflict`。
 
 平台在接收 `full` 请求和逐次放行工具调用时核对模式版本。切回 `ask` 后，平台拒绝旧页面的 `full` 请求和进行中 `full` 任务里尚未放行的调用。设置或使用模式时发生版本冲突会返回 `pi_mode_changed`，客户端应重新读取 `pi.profiles`。
 
 两种模式的工具授权范围相同。文件工具按 `device_files` 使用设备目录或工作区。写入要求开发模式和平台文件写权限。Pi 对话中的单次命令 `exec_run` 要求开发模式、本机终端授权和覆盖当前设备的 `pty:<别名>` 权限。命令以当前系统用户身份运行，可访问工作区外的资源。MCP 客户端的命令授权见[登记与权限](#登记与权限)。
 
-平台按设备登记和权限填充 `device_tools`，拒绝客户端指定的工具列表。Agent 只调用平台与本机共同授权的可用内置工具。每次调用都要通过平台的设备、套餐、限额和准入检查。Agent 收到本次放行回执后才执行。平台按对话和实际发起的工具调用分别计量。配置重载后旧工具会话失效。每轮最多串行调用 8 次，含拒绝的调用。设备将结果交给所选模型。工具不可用时返回 `pi_tools_unavailable`，超出次数上限时返回 `pi_tool_limit`。
+平台按设备登记和权限填充 `device_tools`，拒绝客户端指定的工具列表。Agent 只调用平台与本机共同授权的可用内置工具。每次调用都要通过平台的设备、套餐、限额和准入检查。Agent 收到本次放行回执后才执行。平台按对话和实际发起的工具调用分别计量。配置重载后旧工具会话失效。`pi.send` 每轮最多串行调用 8 次，设备持有的轮次最多 100 次，均含拒绝的调用。设备将结果交给所选模型。工具不可用时返回 `pi_tools_unavailable`，超出次数上限时返回 `pi_tool_limit`。
 
 NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`approval` 事件附带 `call_id`、`arguments`、默认目录 `cwd` 和剩余时间 `timeout_ms`。控制台用独立请求 ID 向 `/v1/agent` 提交同一设备的 `pi.approve`，在 `input` 中传入原对话的 `request_id`、本次 `call_id` 和布尔值 `allow`。确认只适用于这次调用及原参数。过期或已使用的确认返回 `pi_approval_expired`。获准后进入 `running`，完成状态为 `done` 或 `error`，拒绝时为 `denied`。
 
-完整回复及 `pi.history` 中的助手消息可带 `calls`，每项只保存工具名和最终状态。空数组表示本轮开启了设备工具且实际调用为零。操作记录在设备上单独保存，读写异常时发送结果可带 `receipt_error: true`。回复正文可能引用文件内容或命令输出。`regenerate: true` 只更新文字，保留原记录。可用 `pi.stop` 和原发送请求 ID 停止任务。切换模式、停止、失败或断线时，已放行的操作可能已经生效，请核实设备实际状态后再重试。
+完整回复及 `pi.history` 中的助手消息可带 `calls`，每项只保存工具名和最终状态。空数组表示本轮开启了设备工具且实际调用为零。操作记录在设备上单独保存，读写异常时发送结果可带 `receipt_error: true`。回复正文可能引用文件内容或命令输出。`pi.send` 的 `regenerate: true` 只更新文字，保留原记录。可用 `pi.stop` 和原发送请求 ID 停止任务。切换模式、停止、失败或断线时，已放行的操作可能已经生效，请核实设备实际状态后再重试。
 
 兼容旧版时，控制台为 `v0.1.0-saas.29` Agent 仅提供 `ask`。缺少 `device_tools` 的旧版 Pi Agent 可继续文字对话，控制台提示更新。旧客户端省略 `device_mode` 时只生成文字，传入 `read` 时可自动执行已授权的系统查询和工作区内的只读文件操作。
+
+#### 设备持有的轮次
+
+`pi.profiles` 返回 `live_turns: true`（设备能力 `pi.v3`）时，控制台让设备持有整轮回复，浏览器只负责观看。没有这个标记的 Agent 继续用 `pi.send`。
+
+- `pi.start` 走 `POST /v1/pi/chat`，输入与 `pi.send` 相同，`regenerate: true` 可以和 `device_mode` 同时使用。设备完成参数、配置版本和凭据检查后立即返回 `{turn_id, session}`，`turn_id` 等于请求 ID。响应丢失时，客户端直接用自己的请求 ID 续看。
+- `pi.watch` 走 `POST /v1/pi/watch`，提交 `device_id`、`action` 和 `input: {turn_id, after}`。响应是 NDJSON：`{"event": …}` 行先补发序号大于 `after` 的事件，再实时发送，最后一行是 `{"result": {state, seq}}` 或 `{"error": 代码}`。空行用于保活。单次最长约 9 分钟，`state` 仍是 `running` 或 `approval` 时用最后的序号再次请求。事件带 `text`、`tool` 或 `end` 之一。轮次结束约 10 分钟后返回 `pi_turn_gone`，客户端改读 `pi.history`。
+- 停止和确认仍用 `pi.stop`、`pi.approve`，`request_id` 填轮次 ID。浏览器断开、刷新或关闭不影响轮次。
+- `pi.sessions` 为进行中的会话附带 `turn_id` 和 `state`。`pi.history` 为进行中的轮次附带 `turn: {turn_id, state, user}`，已保存的助手消息带 `state`、`error` 和按发生顺序排列的 `blocks`。进行中的会话不能删除。
+- 结束状态为 `ok`、`length`、`stopped`、`failed` 或 `interrupted`。已写出的内容在任何状态下都会保存。超过输出上限的回复里如果带工具调用，该调用不执行。
+- 模型错误代码为 `pi_auth`、`pi_rate_limited`、`pi_model_missing`、`pi_request_rejected`、`pi_provider_unavailable`、`pi_timeout`，轮次限额为 `pi_time_limit`、`pi_tool_limit`。不回传供应商的原始错误文字。
+- 每轮最长 30 分钟，等待确认时暂停计时，单次确认最长等 24 小时。配置里的超时约束单次模型请求无响应的时长。同一配置默认同时进行 3 轮，等待确认的轮次不占名额，每台设备最多 16 个进行中的轮次。
+- 工具调用由设备通过管理通道逐次请求放行，检查项与上文相同，与浏览器是否在线无关。平台按许可 ID 计量一次。对话内容、参数和输出不写入平台数据库和日志。
 
 ### 发现经典版运行器
 

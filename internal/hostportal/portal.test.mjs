@@ -389,7 +389,7 @@ test('Pi config, remote chat and reset keep text literal and private to this dia
   status.pi = { provider: '', model: '' };
   await page.locator('.manage').nth(1).click();
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await expect(page.locator('#pi-form')).toBeVisible();
   await expect(page.locator('#pi-form input:visible')).toHaveCount(0);
   for (const provider of ['local', 'openai', 'anthropic', 'deepseek']) {
@@ -517,7 +517,7 @@ test('the device header shows its state, leads back to the list and opens the wo
   await expect(page.locator('#agent-state')).toHaveText('在线');
   await expect(page.locator('#agent-links button')).toHaveText(['调用测试', '文件管理', '终端']);
   await expect(page.locator('#agent .agent-header > :first-child')).toHaveAttribute('aria-label', '返回设备列表');
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await expect(page.locator('#agent-links')).toBeHidden();
   await page.click('[data-kind=overview]');
   await page.locator('.manage').nth(1).click();
@@ -548,7 +548,7 @@ test('interrupted Pi turns recover exactly one literal reply, including after a 
   responses.lookup = { json: { state: 'complete', result: { text: '<b>reply</b>' } } };
   await page.locator('.manage').nth(1).click();
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await page.fill('#pi-text', 'first message');
   await page.click('#pi-send');
   await expect(page.locator('#pi-messages p')).toHaveText(['first message', '<b>reply</b>']);
@@ -582,7 +582,7 @@ test('an offline device can still recover a pending receipt from the platform', 
   responses['pi.chat'] = { status: 409, json: { error: 'result_unknown' } };
   await page.locator('.manage').nth(1).click();
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await page.fill('#pi-text', 'temporary message');
   await page.click('#pi-send');
   await expect(page.locator('#pending-state')).toContainText('结果未知');
@@ -687,7 +687,7 @@ test('per-device lock rejects duplicate submissions and other tabs until the res
   responses.lookup = route => { waiting = route; };
   await page.locator('.manage').nth(1).click();
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await page.fill('#pi-text', 'hello');
   const queried = page.waitForRequest('**/v1/agent/result');
   await page.evaluate(() => {
@@ -751,7 +751,7 @@ test('closing during a pending Pi turn isolates devices and sign-out clears the 
   const { page, status, requests, responses } = await managed(t);
   await page.locator('.manage').nth(1).click();
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   responses['pi.chat'] = { json: { result: { text: 'device-specific reply' } } };
   await page.fill('#pi-text', 'first');
   await page.click('#pi-send');
@@ -774,7 +774,7 @@ test('closing during a pending Pi turn isolates devices and sign-out clears the 
   await expect(page.locator('#agent-pending')).toBeHidden();
   await pending.fulfill({ json: { result: { text: 'late reply' } } });
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await expect(page.locator('#pi-messages')).toBeEmpty();
   await expect(page.locator('#agent-name')).toHaveText(studio.name);
   assert.deepEqual(requests.at(-1), statusInput('status', {}, studio.device_id));
@@ -1831,9 +1831,12 @@ test('device tabs and service navigation keep the selected device on desktop and
     await expect(page.locator('#agent-' + tab)).toBeVisible();
   }
   const service = kind => page.locator('[data-kind=' + kind + ']');
-  for (const kind of ['connector', 'pi', 'ci', 'tools', 'files', 'terminal']) {
+  for (const kind of ['connector', 'ci', 'tools', 'files', 'terminal']) {
     await expect(service(kind)).toHaveAttribute('href', '#' + kind + '/' + build.device_id);
   }
+  // Conversations follow the selected device; the model catalog is account-wide.
+  await expect(service('chat')).toHaveAttribute('href', '#pi/' + build.device_id);
+  await expect(service('pi')).toHaveAttribute('href', '#pi');
   await expect(page.locator('#config-form [value=developer]')).toBeDisabled();
   await expect(page.locator('#access-help')).toContainText('更新 Agent');
   await expect(page.locator('#copy-access')).toHaveCount(0);
@@ -1875,15 +1878,14 @@ test('device tabs and service navigation keep the selected device on desktop and
   await checkWidths(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, 'device-services-mobile');
-  await page.click('#nav-more');
-  await service('pi').click();
-  await expect(page.locator('.st-root h1')).toHaveText(build.name + ' · Pi 对话');
-  await expect(page.locator('#nav-more')).toHaveAttribute('aria-expanded', 'false');
-  await expect(service('pi')).toHaveAttribute('aria-current', 'page');
+  await service('chat').click();
+  await expect(page.locator('.st-presence')).toContainText(build.name);
+  await expect(service('chat')).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => requests.some(r => r.action === 'pi.profiles')).toBe(true);
   assert.ok(requests.every(r => r.device_id === build.device_id));
   await service('overview').click();
   await expect(service('connector')).toHaveAttribute('href', '#connector');
+  await expect(service('chat')).toHaveAttribute('href', '#chat');
   await expect(service('pi')).toHaveAttribute('href', '#pi');
   await expect(service('ci')).toHaveAttribute('href', '#ci');
   await page.click('#nav-more');
@@ -1904,8 +1906,8 @@ test('legacy services share one device draft and a late Pi reply respects browse
   await page.locator('.manage').nth(1).click();
   await setDirectory(page, 'in-progress');
   await page.click('[data-kind=connector]');
-  await expect(page.locator('[data-kind=pi]')).toHaveAttribute('href', '#pi/' + build.device_id);
-  await page.click('[data-kind=pi]');
+  await expect(page.locator('[data-kind=chat]')).toHaveAttribute('href', '#pi/' + build.device_id);
+  await page.click('[data-kind=chat]');
   await expect(page.locator('#agent-pi')).toBeVisible();
   await expect(page.locator('#agent-tabs')).toBeHidden();
   let reply;
@@ -1920,7 +1922,7 @@ test('legacy services share one device draft and a late Pi reply respects browse
   await expect(page.locator('#agent-connector')).toBeVisible();
   await page.goBack();
   await expect(page.locator('#agent-directory')).toHaveValue('in-progress');
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await expect(page.locator('.reply p')).toHaveText('arrived later');
   assert.deepEqual(requests.map(r => r.action), ['status', 'pi.chat']);
 });
@@ -1997,7 +1999,7 @@ test('a recovered legacy reply survives an Agent upgrade and a visit to the CI s
   responses['pi.chat'] = { status: 409, json: { error: 'result_unknown' } };
   await page.locator('.manage').nth(1).click();
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await page.fill('#pi-text', 'recover me');
   await page.click('#pi-send');
   await expect(page.locator('#pending-state')).toContainText('结果未知');
