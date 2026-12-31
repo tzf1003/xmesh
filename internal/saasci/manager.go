@@ -91,7 +91,7 @@ func newManager(ctx context.Context, stateDir string, transport http.RoundTrippe
 			}
 			_ = m.change(m.ctx, repo, b.ID, false)
 		}
-		<-m.ctx.Done()
+		m.supervise()
 		m.edits <- struct{}{} // wait for the last commit and exclude new ones
 		m.fleet.close()
 		if m.core != nil {

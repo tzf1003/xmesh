@@ -226,9 +226,9 @@ func startListener(parent context.Context, in request, dir string, emit func(str
 		defer close(p.done)
 		_ = wait()
 		p.exited.Store(true)
-		if ctx.Err() != nil {
-			cleanup()
-		}
+		// A client which died by itself can leave its container running,
+		// and the replacement listener would share its directory.
+		cleanup()
 		cancel()
 		p.mu.Lock()
 		defer p.mu.Unlock()
