@@ -234,6 +234,28 @@ test('a poll that finds a device gone rereads the overview, once', async t => {
   assert.equal(reads('overview'), 2);
 });
 
+test('a poll keeps the CI runner warnings current while the overview stays open', async t => {
+  let projects = [];
+  const { page } = await fixture(t, { dashboard: route => route.fulfill({ json: dashboardData({ projects,
+    devices: [{ device_id: device.device_id, online: true, metrics: null, spark: [], trend: {}, hours: [], days: [] }] }) }) });
+  await page.clock.install();
+  await page.goto(origin);
+  const badge = page.locator('#console-nav [data-kind="ci"]');
+  await expect(page.locator('#devices li')).toHaveCount(1);
+  await expect(badge).not.toHaveAttribute('data-alerts');
+
+  projects = [{ target: 'owner/project', base_url: 'https://github.com', alert: true, ok: 0, total: 1,
+    devices: [{ device_id: device.device_id, name: device.name, state: 'missing', runners: [] }] }];
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#alerts')).toContainText('运行器缺失');
+  await expect(badge).toHaveAttribute('data-alerts', '1');
+
+  projects = [];
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#alerts')).not.toContainText('运行器缺失');
+  await expect(badge).not.toHaveAttribute('data-alerts');
+});
+
 test('the CI chart keeps the partial day at the start of a rolling range', async t => {
   const { page } = await fixture(t);
   await page.goto(origin);

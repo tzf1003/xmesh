@@ -250,6 +250,16 @@ func TestCIRosterTracksEveryQueuedInstallation(t *testing.T) {
 }
 
 // An Agent that answers but cannot read its runners must not keep looking healthy.
+func TestDashboardRefreshesTheRunnerRoster(t *testing.T) {
+	f := newResultFixture(t)
+	f.connectV2(t)
+	f.p.control.observeCI(f.tenant.id, f.device.ID, "laptop", runnerReport("one", "owner/project", "idle"))
+	if code := f.read(t, "/v1/dashboard", f.owner, &struct{}{}); code != 200 {
+		t.Fatal("dashboard", code)
+	}
+	f.receive(t, "", "ci.status")
+}
+
 func TestCIRosterRecordsFailedBackgroundRead(t *testing.T) {
 	f := newResultFixture(t)
 	f.connectV2(t)

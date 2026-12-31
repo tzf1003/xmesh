@@ -209,6 +209,8 @@ func (t *tenant) dashboard(r *http.Request) (any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	// An open Dashboard keeps the roster current, as the overview does.
+	t.control.refreshCI(t)
 	projects, _, err := t.control.ciProjects(r.Context(), t)
 	if err != nil {
 		return nil, 0, err

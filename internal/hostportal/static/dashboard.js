@@ -49,7 +49,7 @@ export function runsTable(runs, { device = true } = {}) {
   ]));
 }
 
-export function setupDashboard({ api, signOut, stale }) {
+export function setupDashboard({ api, signOut, stale, ciAlerts }) {
   let devices = [], data, range = '24h', metric = 'cpu', selected = '', filter = () => {}, generation = 0, timer;
 
   $('dash-range').append(segmented('时间范围', ranges, range, key => {
@@ -267,6 +267,8 @@ export function setupDashboard({ api, signOut, stale }) {
       if (![next.devices, next.recent_calls, next.recent_runs, next.events, next.projects, next.calls?.buckets, next.calls?.tools].every(Array.isArray)) throw new Error();
       data = next;
       $('dash-error').hidden = true;
+      // The overview supplied the count; only a poll can know a newer one.
+      if (polled) ciAlerts(next.projects.filter(p => p.alert).length);
       render();
     } catch (error) {
       if (current !== generation) return;
