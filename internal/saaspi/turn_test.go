@@ -216,15 +216,18 @@ func TestTurnConfirmsAndAdmits(t *testing.T) {
 		},
 	}
 	in := saaswire.PiSend{ProfileID: p.ID, ProfileRevision: p.Revision, Text: "query", DeviceMode: "ask", Tools: []string{"sys_info"}}
-	decide := func(id string, allow bool) watched {
-		var call_ string
+	pending := func(id string) (callID string) {
 		ctx, leave := context.WithCancel(t.Context())
 		m.Watch(ctx, command(t, "pi.watch", saaswire.PiWatch{TurnID: id}), func(ev saaswire.PiEvent) {
 			if ev.Tool != nil && ev.Tool.State == "approval" {
-				call_ = ev.Tool.CallID
+				callID = ev.Tool.CallID
 				leave()
 			}
 		})
+		return callID
+	}
+	decide := func(id string, allow bool) watched {
+		call_ := pending(id)
 		if list := call(t, m, "pi.sessions", struct{}{})["sessions"].([]sessionView); list[0].State != saaswire.PiTurnApproval && list[1%len(list)].State != saaswire.PiTurnApproval {
 			t.Fatal("waiting turn not marked", list)
 		}
@@ -249,6 +252,11 @@ func TestTurnConfirmsAndAdmits(t *testing.T) {
 	id, _ = startTurn(t, m, in, device)
 	if got = decide(id, true); got.state != saaswire.PiTurnFailed || got.code != "pi_mode_changed" || executed != 1 || got.text != "before" {
 		t.Fatalf("refused %+v", got)
+	}
+	// Unanswered confirmations do not use up the profile's concurrent turns.
+	for range liveConcurrency + 1 {
+		id, _ = startTurn(t, m, in, device)
+		pending(id)
 	}
 }
 

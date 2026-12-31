@@ -35,11 +35,13 @@ func (m *Manager) begin(id string, f flight, limit int) error {
 	if _, ok := m.active[id]; ok {
 		return errBusy
 	}
-	for _, other := range m.active {
+	for running, other := range m.active {
 		if f.session != "" && f.session == other.session {
 			return errBusy
 		}
-		if other.profile == f.profile {
+		// A device-owned turn waiting for its owner uses no model request and
+		// may wait a day, so it holds no slot. maxLiveTurns still bounds them.
+		if other.profile == f.profile && (other.pending == nil || m.turns[running] == nil) {
 			limit--
 		}
 	}
