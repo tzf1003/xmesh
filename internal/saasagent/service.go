@@ -64,6 +64,7 @@ type Service struct {
 	log               *audit.Logger
 	pi                *saaspi.Manager
 	ci                *saasci.Manager
+	metrics           metricsSource
 	mu                sync.RWMutex // accepts can race an apply; configuration commands are serialized on one channel
 	current           *agent.Agent
 	settings          saaswire.Config

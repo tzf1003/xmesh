@@ -211,6 +211,8 @@ python3 docs/contracts/schemas/check_examples.py
 
 `internal/hostportal/portal.test.mjs` 核对目录与审计周期选择、模板自动命名、资料复用及折叠配置的保存结果。`studio.test.mjs` 覆盖模型选择、凭据隔离、来源授权范围与运行器预览确认。`TestCIRosterKeepsExpectedDevices`、`TestCIRosterRemovedDeviceAndCancelledTask`、`TestCIRosterOnlineDevice`、`studio.test.mjs` 和 `portal.test.mjs` 核对项目设备名单、缺台与异常提示和从项目移除。Pi 对话需核对默认逐次确认、原始参数展示、允许与拒绝、开启完整访问时的确认、模式保留与手动切回、旧版 Agent 兼容、中断提示和工具回执。`workspace.browser.mjs` 使用本地 Agent 验证目录点选、取消、应用与终端起始目录。
 
+[监控数据与历史](contracts/saas-control.md#监控数据与历史)由 `TestDashboardShowsAgentReportsAndCalls`、`TestHistoryBelongsToItsOwner`、`TestJobHistorySurvivesDeviceRestarts`、`TestJobsTakeWorkflowNamesFromGitHub`、`TestNearbyJobsAreNotConfused`、`TestPresenceMarksOutages`、`TestOldHistoryIsRemoved`、`TestCallsCompareOnlyWithAFullPreviousPeriod`、`TestCIFiguresCoverEveryRun`、`TestRunSlotsKeepLocalDayBoundaries`、`TestDashboardRefreshesTheRunnerRoster`、`TestStaleJobListKeepsFinishedResults` 和 `TestOnlyFillableDisksAreReported` 覆盖上报到接口的链路、账号隔离、任务合并、工作流名称查询、在线记录、过期清理和磁盘过滤。
+
 `TestSaaSArchivedDownloads` 和 `TestSaaSArchiveIntegrity` 验证历史安装资源、当前更新目标、清单与文件一致性。`internal/hostportal/portal.test.mjs` 核对六平台复制的脚本版本、备用下载地址和校验顺序。
 
 `TestCloudUpdateGuardAndRetry`、`TestUpdateCanaryPauseAndRecovery`、`TestUpdateResumesChecksWithoutReplayingInstall` 与 `TestHealthCommitOrRollback` 覆盖更新去重、回执、暂停恢复、任务持久化和本机回滚。`internal/hostportal/updates.browser.mjs` 使用隔离的签名发行目录和两个实际 Agent 验证关闭网页、启动失败和恢复后的运行版本。

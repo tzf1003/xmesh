@@ -60,7 +60,14 @@ func (p *Platform) agentRelay(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ch := &agentChannel{ctx: ctx, cancel: cancel, conn: ws, generation: grant.Generation}
 	if ws.Subprotocol() == saaswire.ProtocolV2 {
-		ch.startMux()
+		ch.startMux(func(m saaswire.Metrics) {
+			t.enrollment.Lock()
+			current := t.agents[id] == ch
+			t.enrollment.Unlock()
+			if current && t.control != nil {
+				t.control.recordMetrics(t.id, id, grant.Generation, m)
+			}
+		})
 	} else {
 		ch.replies = saaswire.Pump[saaswire.Reply](ctx, cancel, ws)
 	}

@@ -215,8 +215,14 @@ func (p *Platform) negotiate(w http.ResponseWriter, r *http.Request) {
 			delete(t.leases, req.Session)
 			t.enrollment.Unlock()
 			defer l.cancel()
+			ev := UsageEvent{TenantContext: info, ToolGroup: c.Purpose, Client: "本地连接器", RxBytes: req.Rx, TxBytes: req.Tx, Duration: time.Since(time.Unix(c.Issued, 0))}
 			if t.usage != nil {
-				t.usage(UsageEvent{TenantContext: info, ToolGroup: c.Purpose, RxBytes: req.Rx, TxBytes: req.Tx, Duration: time.Since(time.Unix(c.Issued, 0))})
+				t.usage(ev)
+			}
+			// The call itself is encrypted between the two devices, so the
+			// history lists the session without a tool name.
+			if c.Purpose == "call" && t.control != nil {
+				t.control.recordCall(ev)
 			}
 			if t.billing.Record(t.id, req.Rx, req.Tx) != nil {
 				slog.Warn("usage write failed")

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/portal/studio.css">
   <link rel="stylesheet" href="/portal/workspace.css">
   <link rel="stylesheet" href="/portal/updates.css">
+  <link rel="stylesheet" href="/portal/dashboard.css">
   <script type="module" src="/portal/portal.js"></script>
   <script type="module" src="/portal/studio.js"></script>
 </head>
@@ -66,7 +67,7 @@
       </div>
       <nav class="wrap" id="console-nav" aria-label="控制台" hidden>
         <span class="nav-caption">工作台</span>
-        <a href="#overview" data-kind="overview"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#grid"/></svg>设备总览</a>
+        <a href="#overview" data-kind="overview"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#grid"/></svg>Dashboard</a>
         <a href="#tools" data-kind="tools"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#play"/></svg>调用测试</a>
         <a href="#files" data-kind="files"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg>文件管理</a>
         <a href="#terminal" data-kind="terminal"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>交互式终端</a>
@@ -80,6 +81,7 @@
           <a href="#ci" data-kind="ci"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg>CI 运行器</a>
           <a href="#connector" data-kind="connector"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>连接器</a>
           <span class="nav-caption">运行记录</span>
+          <a href="#calls" data-kind="calls"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#calls"/></svg>调用记录</a>
           <a href="#tasks" data-kind="tasks"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tasks"/></svg>下发任务</a>
           <a href="#audit" data-kind="audit"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#shield"/></svg>操作审计</a>
         </div>
@@ -89,27 +91,25 @@
       <p class="error" id="console-error" role="alert" hidden></p>
       <div id="overview-page">
         <div class="toolbar">
-          <div class="heading"><h1>设备总览</h1><span id="updated" role="status"></span></div>
+          <div class="heading"><h1>Dashboard</h1><span id="updated" role="status"></span></div>
           <div class="actions">
+            <span id="dash-range"></span>
             <button id="refresh"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg>刷新状态</button>
             <button id="add" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>绑定链接</button>
             <button id="launch" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>命令启动</button>
           </div>
         </div>
         <div id="overview" hidden>
-          <a id="ci-alert" class="ci-alert" href="#ci" hidden><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg><span id="ci-alert-text"></span><strong>查看项目</strong></a>
+          <p class="xm-note" id="dash-error" role="status" hidden></p>
           <section class="endpoint card" aria-labelledby="endpoint-title">
             <div class="endpoint-main">
-              <div class="endpoint-title">
-                <h2 id="endpoint-title"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>专属 MCP 地址</h2>
-                <p>添加到支持 Streamable HTTP 的 AI 客户端，授权后即可使用下方设备。</p>
-              </div>
+              <h2 id="endpoint-title" title="添加到支持 Streamable HTTP 的 AI 客户端，授权后即可使用你的设备"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>MCP 地址</h2>
               <div class="endpoint-field">
                 <code id="mcp-url" dir="ltr"></code>
-                <button id="copy-mcp" class="primary"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
+                <button id="copy-mcp"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#copy"/></svg>复制地址</button>
               </div>
               <div class="actions">
-                <button id="guide" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>OAuth 连接指南<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#arrow"/></svg></button>
+                <button id="guide" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#book"/></svg>OAuth 连接指南</button>
                 <button id="connector-open" class="link"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#network"/></svg>本地连接器</button>
               </div>
             </div>
@@ -138,17 +138,52 @@
               </ol>
             </section>
           </section>
-          <div class="columns">
-            <section class="card devices" aria-labelledby="devices-title">
-              <div class="card-header">
-                <h2 id="devices-title">已绑定设备</h2>
-                <span id="device-stats"></span>
+
+          <div class="xm-stats">
+            <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg><h2>设备在线</h2><span class="xm-space"></span><span class="xm-sub">近 24 小时</span></div><div class="xm-card"><p><strong class="xm-big" id="stat-online"></strong></p><p class="xm-sub" id="device-stats"></p><div id="stat-hours" class="xm-hours"></div></div></section>
+            <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#calls"/></svg><h2>工具调用</h2><span class="xm-space"></span><span class="xm-sub" id="stat-calls-range"></span></div><div class="xm-card"><p><strong class="xm-big" id="stat-calls"></strong></p><p class="xm-sub" id="stat-calls-note"></p><div id="stat-calls-bars" class="xm-minibars" aria-hidden="true"></div></div></section>
+            <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg><h2>CI 成功率</h2><span class="xm-space"></span><span class="xm-sub" id="stat-ci-range"></span></div><div class="xm-card"><p><strong class="xm-big" id="stat-ci"></strong></p><p class="xm-sub" id="stat-ci-total"></p><div id="stat-ci-stack" class="xm-stack" aria-hidden="true"></div><p id="stat-ci-legend" class="xm-legend"></p></div></section>
+            <section class="xm-panel usage" aria-labelledby="usage-title">
+              <div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#chart"/></svg><h2 id="usage-title">套餐与用量</h2><span class="xm-space"></span><span id="plan"></span></div>
+              <div class="xm-card">
+                <label for="request-meter">工具月请求数 <strong id="request-count"></strong></label>
+                <progress id="request-meter"></progress>
+                <label for="device-meter">设备数 <strong id="device-count"></strong></label>
+                <progress id="device-meter"></progress>
+                <p id="limit-hint" hidden>设备数已达上限，撤销闲置设备或升级套餐后可继续添加。</p>
+                <p class="traffic">
+                  <span><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#down"/></svg>接收 <strong id="rx"></strong></span>
+                  <span><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#up"/></svg>发送 <strong id="tx"></strong></span>
+                  <span id="traffic-hint" hidden>流量不限额</span>
+                </p>
+                <p class="usage-note">计费周期 <span id="period"></span>，请求数含 MCP 调用、文件分块及终端操作</p>
+                <div class="actions billing">
+                <button class="primary" id="checkout" disabled>升级套餐<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#external"/></svg></button>
+                <button id="portal" disabled>管理订阅</button>
               </div>
+              <p id="billing-hint" hidden>当前暂未开放在线计费</p>
+              <p id="billing-error" class="error" role="alert" hidden></p>
+              </div>
+            </section>
+          </div>
+
+          <section class="xm-panel" id="attention" aria-labelledby="attention-title" hidden>
+            <div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#bell"/></svg><h2 id="attention-title">需要处理</h2><span class="xm-chip" id="alerts-count"></span><span class="xm-space"></span></div>
+            <div class="xm-alerts">
+              <a id="ci-alert" class="ci-alert xm-alert bad" href="#ci" hidden><span class="xm-mark"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg></span><span id="ci-alert-text"></span><strong>查看项目</strong></a>
+              <div id="alerts"></div>
+            </div>
+          </section>
+
+          <section class="xm-panel devices" aria-labelledby="devices-title">
+            <div class="xm-head">
+              <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg><h2 id="devices-title">服务器</h2><span class="xm-space"></span>
               <div id="device-filter" hidden>
                 <label class="work-search"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#search"/></svg><input type="search" id="device-search" aria-label="搜索设备" placeholder="搜索设备、分组或标签"></label>
-                <select id="device-status" aria-label="按在线状态筛选"><option value="">全部状态</option><option value="online">在线</option><option value="offline">离线</option></select>
+                <select id="device-status" aria-label="按在线状态筛选"><option value="">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="alert">有告警</option></select>
               </div>
-              <section id="updates" hidden aria-label="Agent 更新">
+            </div>
+            <section id="updates" hidden aria-label="Agent 更新">
                 <div class="update-heading">
                   <div><strong>Agent 更新</strong><span id="update-version"></span></div>
                   <span id="update-summary" role="status"></span>
@@ -161,6 +196,7 @@
                 </div>
                 <span id="update-notice" role="status" hidden></span>
               </section>
+            <div class="xm-card">
               <p id="device-unmatched" role="status" hidden>没有匹配的设备，请换个关键词或调整筛选条件。</p>
               <div id="empty" hidden>
                 <svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#empty"/></svg>
@@ -171,18 +207,28 @@
                   <button id="first-device"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#link"/></svg>生成绑定链接</button>
                 </div>
               </div>
+              <div class="device-columns" aria-hidden="true"><span>设备</span><span>CPU</span><span>内存</span><span>磁盘</span><span>CPU 走势</span><span>网络</span><span>30 天在线</span><span>已运行</span></div>
               <ul id="devices"></ul>
               <template id="device-row">
                 <li>
                   <div class="device-name">
                     <div class="device-icon"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg></div>
-                    <div class="identity"><h3 dir="auto"></h3><code></code><small class="device-report"></small></div>
+                    <div class="identity"><h3 dir="auto"></h3><code></code><small class="device-host" hidden></small></div>
                   </div>
                   <span class="status"></span>
-                  <div class="dates"><div>最近在线 <time></time></div><div>绑定时间 <time></time></div></div>
-                  <div class="actions device-actions">
-                    <button class="manage"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg><span>管理</span></button>
-                    <button class="quiet revoke">撤销</button>
+                  <div class="device-metrics"></div>
+                  <div class="device-meta">
+                    <div class="dates"><div>最近在线 <time></time></div><div>绑定时间 <time></time></div></div>
+                    <small class="device-report"></small>
+                    <div class="device-shortcuts">
+                      <button data-work="tools"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#play"/></svg>调用测试</button>
+                      <button data-work="files"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg>文件管理</button>
+                      <button data-work="terminal"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>终端</button>
+                    </div>
+                    <div class="actions device-actions">
+                      <button class="manage"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg><span>管理</span></button>
+                      <button class="quiet revoke">撤销</button>
+                    </div>
                   </div>
                   <div class="device-update" hidden>
                     <input class="update-select" type="checkbox" hidden>
@@ -193,35 +239,28 @@
                     </div>
                     <button class="update-action" hidden></button>
                   </div>
-                  <div class="device-shortcuts">
-                    <button data-work="tools"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#play"/></svg>调用测试</button>
-                    <button data-work="files"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg>文件管理</button>
-                    <button data-work="terminal"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg>终端</button>
-                  </div>
                 </li>
               </template>
-            </section>
-            <section class="card usage" aria-labelledby="usage-title">
-              <div class="card-header"><h2 id="usage-title">套餐与用量</h2><span id="plan"></span></div>
-              <p>计费周期 <span id="period"></span></p>
-              <label for="device-meter">设备数 <strong id="device-count"></strong></label>
-              <progress id="device-meter"></progress>
-              <p id="limit-hint" hidden>设备数已达上限，撤销闲置设备或升级套餐后可继续添加。</p>
-              <label for="request-meter">工具月请求数 <strong id="request-count"></strong></label>
-              <small class="usage-note">含 MCP 调用、文件分块及终端操作</small>
-              <progress id="request-meter"></progress>
-              <div class="traffic">
-                <p id="traffic-hint" hidden>流量不限额</p>
-                <div><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#down"/></svg>接收流量<strong id="rx"></strong></div>
-                <div><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#up"/></svg>发送流量<strong id="tx"></strong></div>
-              </div>
-              <div class="actions billing">
-                <button class="primary" id="checkout" disabled>升级套餐<svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#external"/></svg></button>
-                <button id="portal" disabled>管理订阅</button>
-              </div>
-              <p id="billing-hint" hidden>当前暂未开放在线计费</p>
-              <p id="billing-error" class="error" role="alert" hidden></p>
-            </section>
+            </div>
+          </section>
+
+          <div id="trend-section" hidden>
+            <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#chart"/></svg><h2>资源走势</h2><span class="xm-space"></span><span id="trend-metric"></span></div><div class="xm-card"><div id="trend-picks" class="xm-picks" role="group" aria-label="突出显示的设备"></div><div id="trend-chart"></div></div></section>
+          </div>
+
+          <div id="insights" hidden>
+            <div class="xm-row two-one">
+              <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#calls"/></svg><h2>调用量</h2><span class="xm-space"></span><span class="xm-legend"><span><i class="ok"></i>成功</span><span><i class="bad"></i>失败</span></span></div><div class="xm-card"><p id="call-summary" class="xm-summary"></p><div id="call-chart"></div></div></section>
+              <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#code"/></svg><h2>最常用的工具</h2><span class="xm-space"></span></div><div class="xm-card"><div id="top-tools" class="xm-hbars"></div><p id="call-timing" class="xm-sub"></p></div></section>
+            </div>
+            <div class="xm-row">
+              <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#history"/></svg><h2>最近调用</h2><span class="xm-space"></span><a class="xm-sub" href="#calls">查看全部调用</a></div><div id="recent-calls"></div></section>
+              <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#workflow"/></svg><h2>最近 CI 运行</h2><span class="xm-space"></span><a class="xm-sub" href="#ci">查看全部运行</a></div><div id="recent-runs"></div></section>
+            </div>
+            <div class="xm-row">
+              <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#branch"/></svg><h2>项目运行器</h2><span class="xm-space"></span><a class="xm-sub" href="#ci">管理运行器</a></div><div id="projects" class="xm-card xm-feed"></div></section>
+              <section class="xm-panel "><div class="xm-head"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tasks"/></svg><h2>最近动态</h2><span class="xm-space"></span><a class="xm-sub" href="#audit">查看审计</a></div><div id="events" class="xm-card xm-feed"></div></section>
+            </div>
           </div>
         </div>
       </div>
@@ -241,8 +280,10 @@
             <button data-open="files"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#folder"/></svg><span>文件管理</span></button>
             <button data-open="terminal"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#terminal"/></svg><span>终端</span></button>
           </div>
+          <div id="agent-view" class="xm-seg" role="group" aria-label="设备视图" hidden><button type="button" data-view="monitor">监控</button><button type="button" data-view="manage">管理</button></div>
           <button id="agent-refresh" aria-label="刷新设备状态"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#refresh"/></svg><span>刷新</span></button>
         </header>
+        <div id="agent-monitor"></div>
         <div id="agent-tabs" role="tablist" aria-label="设备管理" hidden>
           <button id="tab-config" role="tab" aria-controls="agent-config"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#tune"/></svg>设备配置</button>
           <button id="tab-profile" role="tab" aria-controls="agent-profile"><svg class="icon" aria-hidden="true"><use href="/portal/icons.svg#device"/></svg>基本资料</button>
@@ -463,6 +504,7 @@
           </section>
         </div>
       </section>
+      <div id="drawer-mask" hidden></div>
     </main>
   </div>
   <dialog id="agent-confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">

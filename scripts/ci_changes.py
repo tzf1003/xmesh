@@ -37,7 +37,7 @@ MCP_PACKAGES = {
 }
 KNOWN_PACKAGES = (NETWORK_PACKAGES | WINDOWS_PACKAGES | L2_PACKAGES
                   | COMPUTER_PACKAGES | MCP_PACKAGES | {"ci", "onboarding", "hostaccount", "hostbilling", "hosted",
-                                                   "hostportal", "hostclient", "hostwire", "saasagent", "saasci",
+                                                   "hostportal", "hostclient", "hostwire", "saasagent", "saasci", "sysinfo",
                                                    "saasdaemon", "saaslink", "saaslogin", "saasmigrate", "saaspi",
                                                    "saaspoll", "saasquic", "saasstun", "saasupdate", "saaswire"})
 WORKFLOW_SUITES = {

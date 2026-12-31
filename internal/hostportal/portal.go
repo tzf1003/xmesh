@@ -34,13 +34,14 @@ func Handler() http.Handler {
 		case "/portal/portal.js", "/portal/updates.js", "/portal/bind.js", "/portal/launch.js", "/portal/agent.js",
 			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js",
 			"/portal/workspace.js", "/portal/kit.js", "/portal/tools.js", "/portal/files.js",
-			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js":
+			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js",
+			"/portal/charts.js", "/portal/dashboard.js", "/portal/history.js", "/portal/monitor.js":
 			// Windows can override extension types via its registry. Serve the
 			// same module MIME type with nosniff on every host.
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
 			fallthrough
 		case "/portal/portal.css", "/portal/updates.css", "/portal/agent.css", "/portal/control.css", "/portal/studio.css",
-			"/portal/workspace.css", "/portal/xterm.css",
+			"/portal/workspace.css", "/portal/xterm.css", "/portal/dashboard.css",
 			"/portal/mark.svg", "/portal/mesh.svg", "/portal/icons.svg":
 			file = "static/" + r.URL.Path[len("/portal/"):]
 		default:

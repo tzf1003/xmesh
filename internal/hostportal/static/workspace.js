@@ -219,7 +219,7 @@ export function setupWorkspace({ open, api, toast, signOut }) {
       for (const panel of session.panels.values()) panel.disconnect?.();
       if (!session.client) {
         body.replaceChildren(group('card', empty('network', '暂时无法连接设备', err.message,
-          button('返回总览', 'back', () => open('overview')), button('重新连接', 'refresh', reconnect, 'primary'))));
+          button('返回 Dashboard', 'back', () => open('overview')), button('重新连接', 'refresh', reconnect, 'primary'))));
       } else {
         banner.setAttribute('role', 'alert');
         banner.replaceChildren(icon('warning'), el('span', '', err.message), button('重新连接', 'refresh', reconnect));
@@ -274,8 +274,8 @@ export function setupWorkspace({ open, api, toast, signOut }) {
     if (!device) {
       const title = devices.length ? '设备已移除' : '先连接一台设备';
       root.replaceChildren(el('h1', '', workModes.get(kind)[0]), group('card work-missing',
-        empty('device', title, '在设备总览中选择在线设备，或使用命令启动 Agent。',
-          button('设备总览', 'back', () => open('overview')), button('命令启动', 'plus', () => {
+        empty('device', title, '在 Dashboard 中选择在线设备，或使用命令启动 Agent。',
+          button('Dashboard', 'back', () => open('overview')), button('命令启动', 'plus', () => {
             open('overview');
             document.getElementById('launch').click();
           }, 'primary'))));

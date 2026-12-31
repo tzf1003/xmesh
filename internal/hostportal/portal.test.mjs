@@ -24,6 +24,13 @@ const unlimited = {
   checkout_enabled: false, portal_enabled: true,
 };
 const overview = { ...identity, mcp_url: mcp, devices: [device], usage };
+const runTotals = { ok: 0, failed: 0, cancelled: 0, running: 0, total: 0, avg_ms: 0, previous_avg_ms: 0 };
+// What the platform has recorded. A new account has no history yet.
+const dashboardData = (extra = {}) => ({
+  range: '24h', start: '2026-01-15T10:00:00Z', step_seconds: 1440, now: '2026-01-16T10:00:00Z', devices: [], projects: [],
+  calls: { total: 0, previous: 0, failed: 0, avg_ms: 0, p95_ms: 0, buckets: Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 })), tools: [] },
+  recent_calls: [], ci: runTotals, recent_runs: [], events: [], ...extra,
+});
 const anonymous = { status: 401, json: { error: 'unauthenticated' } };
 const fields = `token=xmb1_${randomBytes(32).toString('base64url')}&fp=${'a'.repeat(64)}`;
 const deepLink = `xmesh://bind?v=1&server=${encodeURIComponent(origin)}&${fields}`;
@@ -46,7 +53,13 @@ async function fixture(t, responses = {}) {
     document.addEventListener('securitypolicyviolation', event => window.violations.push(event.violatedDirective));
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
   });
-  const routes = { me: { json: identity }, overview: { json: overview }, ...responses };
+  const routes = {
+    me: { json: identity }, overview: { json: overview },
+    dashboard: route => route.fulfill({ json: dashboardData() }),
+    'ci/runs': { json: { range: '14d', items: [], slots: [], summary: runTotals } }, calls: { json: { items: [], next: 0 } },
+    ...responses,
+  };
+  const reads = name => ['me', 'overview', 'dashboard', 'calls', 'ci/runs'].includes(name) || /^devices\/[^/]+\/history$/.test(name);
   await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -56,7 +69,7 @@ async function fixture(t, responses = {}) {
       calls.push(`navigation${path}`);
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Billing</title>' });
     }
-    if (url.origin !== origin || url.search || url.hash) {
+    if (url.origin !== origin || url.hash || url.search && !(url.pathname.startsWith('/v1/') && reads(url.pathname.slice(4)))) {
       faults.push('unexpected request destination');
       return route.abort();
     }
@@ -69,7 +82,7 @@ async function fixture(t, responses = {}) {
     if (path.startsWith('/v1/')) {
       const name = path.slice(4);
       calls.push(name);
-      const post = !['me', 'overview'].includes(name);
+      const post = !reads(name);
       const headers = request.headers();
       if (request.method() !== (post ? 'POST' : 'GET') || (post &&
         (headers.origin !== origin || headers['content-type'] !== 'application/json'))) faults.push(`bad headers for ${name}`);
@@ -169,6 +182,111 @@ async function setDirectory(page, path) {
   if (!await input.isVisible()) await page.selectOption('#config-form [name=directory_choice]', 'custom');
   await input.fill(path);
 }
+
+test('resource series times span the selected range, not the step of the call counts', async t => {
+  const { page } = await fixture(t);
+  await page.goto(origin);
+  const last = await page.evaluate(async () => {
+    const { timeline } = await import('/portal/dashboard.js');
+    return timeline({ start: '2026-01-15T10:00:00Z', now: '2026-01-16T10:00:00Z', step_seconds: 3600 })(59).toISOString();
+  });
+  assert.equal(last, '2026-01-16T09:36:00.000Z');
+});
+
+test('no stylesheet leaves declarations outside a rule, which would swallow the next one', async () => {
+  for (const name of ['portal', 'dashboard', 'workspace', 'agent', 'control', 'studio', 'updates']) {
+    const css = (await readFile(new URL(`static/${name}.css`, import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\/|"[^"\n]*"/g, '');
+    let depth = 0, prelude = '';
+    for (const char of css) {
+      if (char === '{') {
+        assert.ok(!prelude.includes(';') || prelude.trim().startsWith('@'), `${name}.css: stray declarations before {`);
+        depth++; prelude = '';
+      } else if (char === '}') {
+        assert.ok(--depth >= 0, `${name}.css: unmatched }`);
+        prelude = '';
+      } else prelude += char;
+    }
+    assert.equal(depth, 0, `${name}.css: unclosed rule`);
+  }
+});
+
+test('a poll that finds a device gone rereads the overview, once', async t => {
+  let online = true;
+  const { page, calls } = await fixture(t, {
+    overview: route => route.fulfill({ json: { ...overview, devices: [{ ...device, online }] } }),
+    dashboard: route => route.fulfill({ json: dashboardData({ devices: [{ device_id: device.device_id, online,
+      metrics: null, spark: [], trend: {}, hours: [], days: [] }] }) }),
+  });
+  const reads = name => calls.filter(call => call === name).length;
+  await page.clock.install();
+  await page.goto(origin);
+  await expect.poll(() => reads('dashboard')).toBe(1);
+  await page.clock.fastForward(31000);
+  await expect.poll(() => reads('dashboard')).toBe(2);
+  assert.equal(reads('overview'), 1);
+
+  online = false;
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#alerts')).toContainText(`${device.name} 离线`);
+  await expect(page.locator('#devices .status')).toHaveText('离线');
+  await expect(page.locator('#stat-online')).toHaveText('0 / 1');
+  await expect.poll(() => reads('dashboard')).toBe(4);
+  assert.equal(reads('overview'), 2);
+});
+
+test('a poll keeps the CI runner warnings current while the overview stays open', async t => {
+  let projects = [];
+  const { page } = await fixture(t, { dashboard: route => route.fulfill({ json: dashboardData({ projects,
+    devices: [{ device_id: device.device_id, online: true, metrics: null, spark: [], trend: {}, hours: [], days: [] }] }) }) });
+  await page.clock.install();
+  await page.goto(origin);
+  const badge = page.locator('#console-nav [data-kind="ci"]');
+  await expect(page.locator('#devices li')).toHaveCount(1);
+  await expect(badge).not.toHaveAttribute('data-alerts');
+
+  projects = [{ target: 'owner/project', base_url: 'https://github.com', alert: true, ok: 0, total: 1,
+    devices: [{ device_id: device.device_id, name: device.name, state: 'missing', runners: [] }] }];
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#alerts')).toContainText('运行器缺失');
+  await expect(badge).toHaveAttribute('data-alerts', '1');
+
+  projects = [];
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#alerts')).not.toContainText('运行器缺失');
+  await expect(badge).not.toHaveAttribute('data-alerts');
+});
+
+test('the CI chart keeps the partial day at the start of a rolling range', async t => {
+  const { page } = await fixture(t);
+  await page.goto(origin);
+  const counted = await page.evaluate(async () => {
+    const { localDays } = await import('/portal/history.js');
+    const now = new Date(2026, 0, 30, 12).getTime();
+    const oldest = { at: new Date(2026, 0, 16, 20).getTime() / 1000, ok: 1, failed: 0, cancelled: 0, other: 0 };
+    const days = localDays([oldest], 14, now);
+    return [days.length, days[0].at.getDate(), days[0].ok];
+  });
+  assert.deepEqual(counted, [15, 16, 1]);
+});
+
+test('an unreachable device opens its recorded history, which the refresh button rereads', async t => {
+  const gone = { ...device, online: false };
+  let reads = 0;
+  const history = { range: '24h', start: '2026-01-15T10:00:00Z', step_seconds: 1440, now: '2026-01-16T10:00:00Z',
+    metrics: null, trend: {}, days: Array(30).fill(''), calls: [], runs: [] };
+  const { page } = await fixture(t, {
+    overview: { json: { ...overview, devices: [gone] } },
+    dashboard: route => route.fulfill({ json: dashboardData() }),
+    [`devices/${gone.device_id}/history`]: route => { reads++; return route.fulfill({ json: history }); },
+  });
+  await page.goto(origin);
+  await page.locator('#alerts a').click();
+  await expect(page.locator('#agent-monitor')).toContainText('这台设备离线');
+  await expect(page.locator('#agent-view')).toBeHidden();
+  await expect(page.locator('#agent-body')).toBeHidden();
+  await page.locator('#agent-refresh').click();
+  await expect.poll(() => reads).toBe(2);
+});
 
 test('management selects an online device, validates the full config and restarts separately', async t => {
   const { page, requests, status } = await managed(t);
@@ -747,7 +865,7 @@ test('connector status separates actual path from policy and copies only the loc
   await expect(page.locator('#connector-health')).toBeHidden();
   await expect(page.locator('#connector-usage dt').nth(1)).toHaveText('票据确认耗时');
   await expect(page.locator('#connector-url')).toHaveText(status.connector.url);
-  await expect(page.locator('#connector-usage dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MiB', '2 KiB', '1', '0', '2 KiB', '1 MiB']);
+  await expect(page.locator('#connector-usage dd')).toHaveText(['37 ms', '2 ms', 'WSS', '1 MB', '2 KB', '1', '0', '2 KB', '1 MB']);
   await expect(page.locator('#connector-trace')).toContainText(status.connector.trace_id);
   await capture(page, 'connector');
   await page.click('#copy-connector-url');
@@ -1197,7 +1315,7 @@ test('device state, OAuth, metering, safe rendering, cancel and confirm revocati
   await expect(page.locator('#devices h3').first()).toHaveText(device.name);
   await expect(page.locator('#devices time').nth(2)).toHaveText('暂无记录');
   await expect(page.locator('#request-count')).toHaveText('1,200 / 9,000');
-  await expect(page.locator('#rx')).toHaveText('2 KiB');
+  await expect(page.locator('#rx')).toHaveText('2 KB');
   await expect(page.locator('#portal')).toBeDisabled();
   await page.click('#copy-mcp');
   assert.equal(await page.evaluate(() => window.copied), mcp);
@@ -1300,8 +1418,8 @@ test('unlimited keeps usage, binding, pairing and subscription management availa
   await expect(page.locator('#request-count')).toHaveText('1,000,001 / 不限额');
   await expect(page.locator('#traffic-hint')).toBeVisible();
   await expect(page.locator('#traffic-hint')).toHaveText('流量不限额');
-  await expect(page.locator('#rx')).toHaveText('2 KiB');
-  await expect(page.locator('#tx')).toHaveText('1 MiB');
+  await expect(page.locator('#rx')).toHaveText('2 KB');
+  await expect(page.locator('#tx')).toHaveText('1 MB');
   await expect(page.locator('progress:visible')).toHaveCount(0);
   await expect(page.locator('#limit-hint')).toBeHidden();
   await expect(page.locator('#checkout')).toBeHidden();

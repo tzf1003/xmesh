@@ -18,6 +18,7 @@ import (
 type agentMux struct {
 	sync.Mutex
 	report  *saaswire.Heartbeat
+	metrics func(saaswire.Metrics) // set before the reader starts
 	slots   chan struct{}
 	pending map[string]*subscription
 }
@@ -44,17 +45,31 @@ func (ch *agentChannel) release() {
 	}
 	<-ch.mux.slots
 }
-func (ch *agentChannel) startMux() {
-	m := &agentMux{slots: make(chan struct{}, 12), pending: make(map[string]*subscription)}
+func (ch *agentChannel) startMux(metrics func(saaswire.Metrics)) {
+	m := &agentMux{slots: make(chan struct{}, 12), pending: make(map[string]*subscription), metrics: metrics}
 	ch.mux = m
 	ch.conn.SetReadLimit(saaswire.MaxMessage)
 	go func() {
 		defer ch.cancel()
+		var reported time.Time
 		for {
 			typ, raw, err := ch.conn.Read(ch.ctx)
 			var r saaswire.Reply
 			if err != nil || typ != websocket.MessageBinary || !saaswire.Decode(raw, &r) || r.ID == "" {
 				return
+			}
+			if r.ID == saaswire.MetricsEvent {
+				var v saaswire.Metrics
+				// Reports arriving faster than any Agent sends them are dropped.
+				if time.Since(reported) < reportEvery || !saaswire.Decode(r.Result, &v) || !v.Valid() {
+					continue
+				}
+				reported = time.Now()
+				v.SampledAt = reported.UTC()
+				if m.metrics != nil {
+					m.metrics(v)
+				}
+				continue
 			}
 			if r.ID == "event.status" {
 				var v saaswire.Heartbeat
@@ -253,6 +268,9 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 		if t.usage != nil {
 			t.usage(*meter)
 		}
+		if t.control != nil {
+			t.control.recordCall(*meter)
+		}
 		if t.billing.Record(t.id, meter.RxBytes, meter.TxBytes) != nil {
 			admissionError = "quota_unavailable"
 		}
@@ -290,7 +308,7 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 					admissionError = "pi_mode_changed"
 					return http.ErrAbortHandler
 				}
-				pending = &UsageEvent{TenantContext: info, ToolGroup: toolGroup(e.Name, ""), RxBytes: int64(e.Bytes)}
+				pending = &UsageEvent{TenantContext: info, ToolGroup: toolGroup(e.Name, ""), Tool: e.Name, Client: "Pi", RxBytes: int64(e.Bytes)}
 				permit, e.CallID = e.CallID, ""
 			case "done", "error":
 				if meter == nil || activeTool != e.Name {

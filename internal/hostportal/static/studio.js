@@ -271,7 +271,7 @@ async function agent(device_id, action, input, signal) {
   }
 }
 
-function mount({ root, kind, id, api, signal, takeover, rejected }) {
+function mount({ root, kind, id, api, signal, takeover, rejected, summary }) {
   if (signal.aborted) return;
   const pi = kind === 'pi';
   const center = pi ? 'Pi 模型中心' : 'CI 运行器';
@@ -290,7 +290,7 @@ function mount({ root, kind, id, api, signal, takeover, rejected }) {
   root.classList.add('st-root');
   root.replaceChildren(bar(row(el('h1', '', heading), local ? status : null),
     row(local ? back : null, button('任务记录', () => api.open('tasks')), button('刷新', () => api.open(kind, id)))),
-    alert, bar(progress, stop), page);
+    ...summary ? [summary] : [], alert, bar(progress, stop), page);
   function connectivity() {
     status.textContent = online ? '在线' : '离线';
     status.classList.toggle('st-good', !!online);
@@ -1017,7 +1017,7 @@ function takeoverStatus(r) {
     return { label: '忙碌', blocked: true, hint: ciFailure('ci_busy') };
   }
   switch (r.takeover_state) {
-    case 'discovery_only': return { label: '仅发现', blocked: true, hint: '已发现 Windows 上的外部运行器。请在设备总览更新 Agent，然后重新发现运行器。' };
+    case 'discovery_only': return { label: '仅发现', blocked: true, hint: '已发现 Windows 上的外部运行器。请在 Dashboard 更新 Agent，然后重新发现运行器。' };
     case 'classic_ready': return { label: '可接管', hint: 'Windows 经典版运行器已停止。接管会保留 GitHub 注册、标签、工作目录和缓存。', step: '复核经典节点的独占锁和原进程状态' };
     case 'classic_source': return { label: '待核对节点', blocked: true, hint: '当前 Agent 未能核验原节点的独占锁。请确认这台设备已从对应的经典节点切换到 SaaS，再重新发现。' };
     case 'external_path': return { label: '仅发现', blocked: true, hint: 'Windows 支持接管经典节点 CI 目录中的编号实例。请核对运行器的安装位置。' };

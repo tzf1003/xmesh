@@ -103,8 +103,8 @@ export function promptAction({ title, body, label, danger, field, value = '', ma
 }
 
 const messages = new Map(Object.entries({
-  login_required: '登录已过期，请重新登录。', device_limit: '设备超出套餐范围，请在设备总览中查看用量。',
-  unknown_device: '设备已移除，请返回设备总览。', device_unavailable: '设备连接已断开，请检查 Agent 后重新连接。',
+  login_required: '登录已过期，请重新登录。', device_limit: '设备超出套餐范围，请在 Dashboard 中查看用量。',
+  unknown_device: '设备已移除，请返回 Dashboard。', device_unavailable: '设备连接已断开，请检查 Agent 后重新连接。',
   workspace_busy: '当前设备正在处理多项请求，请稍后重试。', tool_unavailable: '此设备当前未开放该工具，请检查权限并重新连接。',
   terminal_unavailable: '终端会话已结束，请重新打开终端。', call_interrupted: '调用已中断，请先核对设备上的执行结果。',
   quota_unavailable: '调用额度不足或暂时不可用，请检查套餐用量。', conflict: '目标已存在或内容已变化，请刷新后核对。',

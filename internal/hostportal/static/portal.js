@@ -1,9 +1,11 @@
+import { bytes } from './charts.js';
 import { reportLine } from './device.js';
 import { clearBinding, prepareBinding } from './bind.js';
 import { setupLaunch } from './launch.js';
 import { canManage, setupControl, requestID, showCIAlerts } from './control.js';
 import { setupUpdates } from './updates.js';
 import { setupAgent } from './agent.js';
+import { setupDashboard } from './dashboard.js';
 
 const $ = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false });
@@ -137,6 +139,7 @@ function resetOverview({ keepData = false } = {}) {
   clearTimeout(pairingPoll);
   updates.reset();
   control.reset();
+  dashboard.reset();
   for (const button of $('devices').querySelectorAll('.manage, [data-work]')) button.disabled = true;
   $('binding').close();
   $('connect').close();
@@ -274,6 +277,8 @@ const updates = setupUpdates({ api, message, notice, toast, signOut, requestID,
   check: () => perform($('updates-refresh'), 'console-error', () => refresh()),
   tasks: id => control.open('tasks', id), busy: () => busy,
 });
+const dashboard = setupDashboard({ api, signOut, ciAlerts: renderCIAlerts,
+  stale: () => perform($('refresh'), 'console-error', () => refresh()) });
 const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut, updates,
   saveTemplate: config => control.fromDevice(config), tenant: () => account?.tenant_id,
   metadataSaved(device) {
@@ -284,10 +289,10 @@ const agent = setupAgent({ api, message, notice, renderTime, bytes, signOut, upd
     displayedDevices[index].row.replaceWith(updated.row);
     displayedDevices[index] = updated;
     updates.rename(device, updated.row);
-    filterDevices();
+    dashboard.decorate();
   },
 });
-const control = setupControl({ api, agent, message, toast, signOut, renderTime, reportLine,
+const control = setupControl({ api, agent, dashboard, message, toast, signOut, renderTime, reportLine,
   onReturn: signal => perform($('refresh'), 'console-error', () => refresh(signal)) });
 
 // Only the automatic refresh after leaving a workspace belongs to the
@@ -307,11 +312,13 @@ function filterDevices() {
   const state = $('device-status').value;
   let shown = 0;
   for (const { row, text, online } of displayedDevices) {
-    row.hidden = !text.includes(term) || !!state && (state === 'online') !== online;
+    const wanted = !state || (state === 'alert' ? row.dataset.alert === 'true' : (state === 'online') === online);
+    row.hidden = !text.includes(term) || !wanted;
     if (!row.hidden) shown++;
   }
   $('device-unmatched').hidden = shown > 0 || !displayedDevices.length;
 }
+dashboard.onFilter(filterDevices);
 $('device-search').addEventListener('input', filterDevices);
 $('device-status').addEventListener('change', filterDevices);
 
@@ -393,16 +400,6 @@ function renderCIAlerts(count) {
   $('ci-alert-text').textContent = count ? `${count} 个项目的 CI 运行器缺台或异常` : '';
 }
 
-function bytes(value) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
-  let i = 0;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i++;
-  }
-  return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ${units[i]}`;
-}
-
 function validUsage(usage) {
   if (!usage || !text(usage.period) || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(usage.period) ||
       typeof usage.checkout_enabled !== 'boolean' || typeof usage.portal_enabled !== 'boolean' ||
@@ -478,6 +475,7 @@ function render(data) {
   renderCIAlerts(Number.isInteger(data.ci_alerts) ? data.ci_alerts : 0);
   $('overview').hidden = false;
   control.update(devices);
+  void dashboard.update(devices);
   notice('updated', `更新于 ${clock.format(new Date())}`);
   return devices;
 }

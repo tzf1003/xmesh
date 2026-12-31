@@ -21,11 +21,11 @@
 .record-title strong { font-size: 15px; font-weight: 600; }
 .event-row { display: grid; grid-template-columns: 1.35fr 1fr 1fr 76px; }
 .event-row .actions { justify-self: end; }
-.record .badge { width: fit-content; padding: 4px 10px; border-radius: 6px; background: #eef3f7; color: #4c6277; font-size: 13px; }
-.record .good, [data-state=succeeded] .badge { background: var(--mint); color: var(--teal); }
+.record .badge { width: fit-content; padding: 4px 10px; border-radius: 6px; background: #f2f2f3; color: #5f5f63; font-size: 13px; }
+.record .good, [data-state=succeeded] .badge { background: var(--soft); color: var(--accent); }
 [data-state=failed] :is(small, .badge), .config-actions .remove, #connector-disable { color: var(--danger); }
 [data-state=failed] .badge { background: #fff0ef; }
-[data-state=running] .badge { background: #ebf2ff; color: #335d9c; }
+[data-state=running] .badge { background: #f1f1f4; color: #335d9c; }
 :is([data-state=queued], [data-state=unknown]) .badge { background: #fff5dc; color: #8c5a15; }
 .template-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 31%); align-items: start; gap: 20px; }
 .template-editor, .deployment, .history { padding: 24px; }
@@ -33,7 +33,7 @@
 .template-editor :is(small, p), .advanced p, .deployment p { font-size: 13px; color: var(--muted); line-height: 1.6; }
 #template-name, .option-grid :is(input, select) { margin-top: 7px; }
 .template-rename { margin-bottom: 18px; }
-.template-rename summary { color: var(--teal); font-weight: 550; font-size: 14px; cursor: pointer; }
+.template-rename summary { color: var(--accent); font-weight: 550; font-size: 14px; cursor: pointer; }
 .template-rename label { margin-top: 12px; }
 .template-editor .remove { margin-right: auto; }
 .deployment p, .history p { margin: 8px 0 12px; }
@@ -45,23 +45,23 @@
 .history select { width: 100%; margin-top: 12px; }
 .differences { white-space: pre-line; font-size: 13px; line-height: 1.85; overflow-wrap: anywhere; }
 .advanced { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; }
-.advanced summary { color: var(--teal); padding: 12px 16px; cursor: pointer; font-weight: 550; font-size: 14px; }
+.advanced summary { color: var(--accent); padding: 12px 16px; cursor: pointer; font-weight: 550; font-size: 14px; }
 .advanced details { border-top: 1px solid var(--line); }
 .advanced details summary { color: var(--text); font-weight: 500; }
 .advanced p { margin-inline: 16px; }
 .grants, .option-grid { display: grid; gap: 14px; margin: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grants { grid-template-columns: repeat(auto-fit, minmax(106px, 1fr)); padding-block: 3px; }
-.grants input, .targets input { cursor: pointer; width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--teal); }
+.grants input, .targets input { cursor: pointer; width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
 :is(#agent-body, .template-editor) .grants label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 400; }
 .option-grid { margin-bottom: 24px; }
-.config-editor select, #profile-form select, .record-filters select, .history select { background: #fff; font: inherit; font-size: 14px; color: var(--text); border: 1px solid #cfd9e2; padding: 0 12px; height: 40px; border-radius: 9px; }
+.config-editor select, #profile-form select, .record-filters select, .history select { background: #fff; font: inherit; font-size: 14px; color: var(--text); border: 1px solid #d7d7d9; padding: 0 12px; height: 40px; border-radius: 9px; }
 .config-editor select, #profile-form select { width: 100%; height: 42px; margin-top: 7px; font-weight: 400; }
 .config-fields > div, #profile-form > div, .option-grid > div { min-width: 0; }
 .custom-value p { margin-top: 6px; }
 #connector-controls { padding-block: 0 16px; flex-wrap: wrap; }
 #connector-state { margin-right: auto; font-size: 14px; }
 #connector-consent { margin-bottom: 16px; }
-#connector-consent a { color: var(--teal); }
+#connector-consent a { color: var(--accent); }
 @media (max-width: 990px) {
   .option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .template-layout { grid-template-columns: minmax(0, 1fr); }
@@ -107,14 +107,14 @@
 .management-actions span { margin-right: auto; color: var(--muted); font-size: 13px; }
 #profile-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #profile-form :is(input:not([type=checkbox]), textarea) { margin-top: 8px; }
-#profile-form textarea { width: 100%; font: inherit; font-weight: 400; color: inherit; padding: 12px; border: 1px solid #cfd9e2; border-radius: 9px; resize: vertical; }
+#profile-form textarea { width: 100%; font: inherit; font-weight: 400; color: inherit; padding: 12px; border: 1px solid #d7d7d9; border-radius: 9px; resize: vertical; }
 .profile-more, #profile-form .actions { grid-column: 1/-1; }
-.profile-more summary, #device-settings summary { cursor: pointer; color: var(--teal); font-size: 14px; font-weight: 550; }
+.profile-more summary, #device-settings summary { cursor: pointer; color: var(--accent); font-size: 14px; font-weight: 550; }
 .profile-more > label, #profile-form .custom-value { margin-top: 14px; }
 #profile-tags:not(:empty) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; max-height: 160px; overflow: auto; }
 #agent-body #profile-tags label { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; cursor: pointer; }
-#profile-tags label:has(:checked) { background: var(--mint); }
-#profile-tags input { accent-color: var(--teal); width: 16px; height: 16px; flex: none; margin: 0; }
+#profile-tags label:has(:checked) { background: var(--soft); }
+#profile-tags input { accent-color: var(--accent); width: 16px; height: 16px; flex: none; margin: 0; }
 #profile-form .actions { justify-content: end; }
 @media (max-width: 760px) {
   #agent-tabs { gap: 16px; }
