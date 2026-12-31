@@ -1,6 +1,7 @@
 package saaspi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tzf1003/xmesh/internal/filelock"
 	"github.com/tzf1003/xmesh/internal/saaswire"
@@ -125,6 +127,16 @@ func (t *liveTurn) text(delta string) {
 		t.entry.Blocks[n-1].Text += delta
 	} else {
 		t.entry.Blocks = append(t.entry.Blocks, block{Type: "text", Text: delta})
+	}
+	// A whole reply can arrive at once. One escaped frame must stay well inside
+	// a management message.
+	for len(delta) > maxFrameText {
+		cut := maxFrameText
+		for cut > maxFrameText-utf8.UTFMax && !utf8.RuneStart(delta[cut]) {
+			cut--
+		}
+		t.emit(saaswire.PiEvent{Text: delta[:cut]})
+		delta = delta[cut:]
 	}
 	t.emit(saaswire.PiEvent{Text: delta})
 }
@@ -345,7 +357,7 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		cancel(err)
 		return nil, err
 	}
-	live.entry = turn{User: t.request.Text, State: saaswire.PiTurnInterrupted}
+	live.entry = turn{ID: id, User: t.request.Text, State: saaswire.PiTurnInterrupted}
 	var tools *toolTurn
 	if in.DeviceMode != "" {
 		if device != nil {
@@ -424,7 +436,8 @@ func (m *Manager) runTurn(ctx context.Context, live *liveTurn, t task, tools *to
 	} else if state == saaswire.PiTurnOK && live.empty() {
 		state, code = saaswire.PiTurnFailed, "pi_failed"
 	}
-	if saveErr := m.commit(live, in, state, code); saveErr != nil {
+	kept, saveErr := m.commit(live, in, state, code)
+	if saveErr != nil {
 		state, code = saaswire.PiTurnFailed, "pi_failed"
 		var fixed codeError
 		if errors.As(saveErr, &fixed) {
@@ -436,7 +449,7 @@ func (m *Manager) runTurn(ctx context.Context, live *liveTurn, t task, tools *to
 	m.finish(live.id)
 	live.mu.Lock()
 	live.ended, live.state = true, state
-	live.emit(saaswire.PiEvent{End: &saaswire.PiTurnEnd{State: state, Error: code}})
+	live.emit(saaswire.PiEvent{End: &saaswire.PiTurnEnd{State: state, Error: code, Kept: kept, Session: live.session.ID}})
 	live.mu.Unlock()
 	time.AfterFunc(turnRetention, func() {
 		m.mu.Lock()
@@ -500,23 +513,21 @@ func (t *liveTurn) record(state, code string) (thread, turn) {
 
 // commit appends the finished turn to the session as it is on disk now, so a
 // rename made meanwhile survives. The draft stays until the text is safe.
-func (m *Manager) commit(live *liveTurn, in saaswire.PiSend, state, code string) error {
+// kept reports that a redo left the earlier answer in place.
+func (m *Manager) commit(live *liveTurn, in saaswire.PiSend, state, code string) (kept bool, _ error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	m.writeDraft(live, in.Regenerate, state, code)
 	session, entry := live.record(state, code)
-	return m.locked(ctx, func() error {
-		// A redone answer that produced nothing keeps the earlier one.
-		if in.Regenerate && entry.Assistant == "" && len(entry.Blocks) == 0 && state != saaswire.PiTurnOK {
-			m.removeDraft(live.id)
-			return nil
-		}
-		err := m.merge(ctx, session, live.index, in.Regenerate, entry)
+	err := m.locked(ctx, func() error {
+		var err error
+		kept, err = m.merge(ctx, session, live.index, in.Regenerate, entry)
 		if settled(err) {
 			m.removeDraft(live.id)
 		}
 		return err
 	})
+	return kept, err
 }
 
 // settled reports that a draft has nothing left to contribute: it was saved,
@@ -525,13 +536,15 @@ func settled(err error) bool {
 	return err == nil || errors.Is(err, errConflict) || errors.Is(err, ErrInvalid)
 }
 
-// merge writes one turn at position index of a session. The caller holds the lock.
-func (m *Manager) merge(ctx context.Context, session thread, index int, replace bool, entry turn) error {
+// merge writes one turn at position index of a session. A redo replaces a good
+// answer only with another one, and what either of them ran on the device stays
+// on record. The caller holds the lock.
+func (m *Manager) merge(ctx context.Context, session thread, index int, replace bool, entry turn) (kept bool, _ error) {
 	current := session
 	if index > 0 || replace {
 		var err error
 		if current, err = m.thread(session.ID); err != nil {
-			return err
+			return false, err
 		}
 	}
 	expected := index
@@ -539,12 +552,78 @@ func (m *Manager) merge(ctx context.Context, session thread, index int, replace 
 		expected++
 	}
 	if len(current.History) != expected {
-		return errConflict
+		return false, errConflict
+	}
+	model, destination := session.Model, session.Destination
+	if replace {
+		earlier := current.History[index]
+		if earlier.ID != "" && earlier.ID == entry.ID {
+			return false, nil // A draft that was already saved.
+		}
+		ran, err := m.operations(current, index)
+		if err != nil {
+			return false, err
+		}
+		good := earlier.State == "" || earlier.State == saaswire.PiTurnOK || earlier.State == saaswire.PiTurnLength
+		redone := entry.State == saaswire.PiTurnOK || entry.State == saaswire.PiTurnLength
+		if !redone && (good || entry.Assistant == "" && len(entry.Blocks) == 0) {
+			added := toolBlocks(entry.Blocks)
+			if len(added) == 0 {
+				return true, nil
+			}
+			if len(earlier.Blocks) == 0 {
+				earlier.Blocks = append([]block{{Type: "text", Text: earlier.Assistant}}, ran...)
+			}
+			earlier.ID, earlier.State = entry.ID, cmp.Or(earlier.State, saaswire.PiTurnOK)
+			earlier.Blocks = renumber(append(earlier.Blocks, added...))
+			entry, kept = earlier, true
+			model, destination = current.Model, current.Destination
+		} else if len(ran) > 0 {
+			entry.Blocks = renumber(append(ran, entry.Blocks...))
+		}
 	}
 	current.History = append(current.History[:index:index], entry)
-	current.Model, current.Destination = session.Model, session.Destination
+	current.Model, current.Destination = model, destination
 	current.UpdatedAt = time.Now().UTC()
-	return m.saveThread(ctx, current)
+	return kept, m.saveThread(ctx, current)
+}
+
+// operations lists what a saved turn ran, from its blocks or older receipts.
+func (m *Manager) operations(s thread, index int) ([]block, error) {
+	if blocks := s.History[index].Blocks; len(blocks) > 0 {
+		return toolBlocks(blocks), nil
+	}
+	entries, err := m.receipts(s)
+	if err != nil {
+		return nil, err
+	}
+	var out []block
+	for _, r := range entries[index] {
+		out = append(out, block{Type: "tool", Name: r.Name, State: r.State})
+	}
+	return out, nil
+}
+
+func toolBlocks(blocks []block) []block {
+	var out []block
+	for _, b := range blocks {
+		if b.Type == "tool" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// renumber keeps calls from different attempts apart.
+func renumber(blocks []block) []block {
+	n := 0
+	for i := range blocks {
+		if blocks[i].Type == "tool" {
+			n++
+			blocks[i].Call = n
+		}
+	}
+	return blocks
 }
 
 type draft struct {
@@ -651,12 +730,7 @@ func (m *Manager) recover(ctx context.Context) {
 		if m.load(draftFile(id), maxThread, &d) != nil || d.Index < 0 || !d.Turn.valid() || !saaswire.PiTitleValid(d.Session.Title) {
 			continue
 		}
-		// An empty redo keeps the earlier answer.
-		err := error(nil)
-		if !d.Replace || d.Turn.Assistant != "" || len(d.Turn.Blocks) > 0 {
-			err = m.merge(ctx, d.Session, d.Index, d.Replace, d.Turn)
-		}
-		if settled(err) {
+		if _, err := m.merge(ctx, d.Session, d.Index, d.Replace, d.Turn); settled(err) {
 			m.removeDraft(id)
 		}
 	}

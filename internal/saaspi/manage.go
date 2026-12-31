@@ -24,6 +24,10 @@ type flight struct {
 	revoke     context.CancelFunc
 	committing bool
 	pending    *approval
+	// idle marks a device-owned turn that waits for its owner and holds no
+	// concurrency slot. limit is what it needs to get one back.
+	idle  bool
+	limit int
 }
 
 func (m *Manager) begin(id string, f flight, limit int) error {
@@ -35,21 +39,51 @@ func (m *Manager) begin(id string, f flight, limit int) error {
 	if _, ok := m.active[id]; ok {
 		return errBusy
 	}
-	for running, other := range m.active {
+	for _, other := range m.active {
 		if f.session != "" && f.session == other.session {
 			return errBusy
 		}
-		// A device-owned turn waiting for its owner uses no model request and
-		// may wait a day, so it holds no slot. maxLiveTurns still bounds them.
-		if other.profile == f.profile && (other.pending == nil || m.turns[running] == nil) {
-			limit--
-		}
 	}
-	if limit <= 0 {
+	f.limit = limit
+	if m.slotsUsed(f.profile) >= limit {
 		return errBusy
 	}
 	m.active[id] = f
 	return nil
+}
+
+// slotsUsed counts the turns of a profile that may be asking the model. A
+// device-owned turn waiting for its owner asks nothing and may wait a day.
+// maxLiveTurns still bounds those. The caller holds m.mu.
+func (m *Manager) slotsUsed(profile string) (n int) {
+	for _, f := range m.active {
+		if f.profile == profile && !f.idle {
+			n++
+		}
+	}
+	return n
+}
+
+// unpark waits until a confirmed turn may ask the model again.
+func (m *Manager) unpark(ctx context.Context, id string) bool {
+	for {
+		m.mu.Lock()
+		f, ok := m.active[id]
+		free := ok && m.slotsUsed(f.profile) < f.limit
+		if free {
+			f.idle = false
+			m.active[id] = f
+		}
+		m.mu.Unlock()
+		if free || !ok {
+			return free
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 func (m *Manager) finish(id string) { m.mu.Lock(); delete(m.active, id); m.mu.Unlock() }
 func (m *Manager) cancelProfile(profile string) {

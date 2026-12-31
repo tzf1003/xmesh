@@ -20,6 +20,8 @@ const maxState = 512 << 10 // Includes JSON escapes for a full history.
 // A turn committed whole by pi.send or pi.chat has only the two texts. A
 // device-owned turn also records how it ended and what happened in order.
 type turn struct {
+	// ID is the device-owned turn that last wrote this entry.
+	ID        string  `json:"id,omitzero"`
 	User      string  `json:"user"`
 	Assistant string  `json:"assistant"`
 	State     string  `json:"state,omitzero"`

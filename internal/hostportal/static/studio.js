@@ -160,7 +160,7 @@ function devicePicker(devices, local) {
 }
 
 // stream posts a request and passes each NDJSON line to each until the result line.
-async function stream(path, body, signal, each, opened) {
+async function stream(path, body, signal, each, opened, heard) {
   const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
     referrerPolicy: 'strict-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
@@ -176,6 +176,7 @@ async function stream(path, body, signal, each, opened) {
     while (true) {
       const { done, value } = await reader.read();
       signal.throwIfAborted();
+      heard?.();
       buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split('\n');
       buffer = done ? '' : lines.pop();
@@ -199,11 +200,11 @@ const chatStream = (body, signal, delta, tool) => stream('/v1/pi/chat', body, si
   check(typeof packet.delta === 'string');
   delta(packet.delta);
 });
-const watchTurn = (device_id, turn_id, after, signal, opened, each) =>
+const watchTurn = (device_id, turn_id, after, signal, opened, each, heard) =>
   stream('/v1/pi/watch', { device_id, action: 'pi.watch', input: { turn_id, after } }, signal, ({ event }) => {
     check(Number.isSafeInteger(event?.seq));
     each(event);
-  }, opened);
+  }, opened, heard);
 
 async function agent(device_id, action, input, signal, { path = '/v1/agent', request_id = requestID() } = {}) {
   const controller = new AbortController();
@@ -1347,7 +1348,19 @@ const endNotes = new Map(Object.entries({
   length: '达到输出上限，回复在这里截断。', stopped: '已停止。',
   interrupted: '回复被中断，请核对设备上已经执行的操作。',
 }));
+// Only the conversation's ID stays in this browser, until sign-out.
+const LAST_SESSION = 'xmesh.pi.last.';
+function remember(key, value) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {}
+}
+function recall(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
 const sleep = (ms, signal) => new Promise(resolve => {
+  if (signal.aborted) return resolve();
   const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
   const timer = setTimeout(done, ms);
   signal.addEventListener('abort', done, { once: true });
@@ -1374,7 +1387,11 @@ async function conversations(v) {
   const mode = select('device_mode', modes, savedMode);
   mode.autocomplete = 'off';
   const scope = note('');
-  const permissions = savedMode ? bar(field('执行模式', mode), scope) : note(catalog.device_tools ?
+  // A phone keeps the explanation behind a button to leave room for the talk.
+  const explain = button('权限说明', () => explain.setAttribute('aria-expanded',
+    String(permissions.classList.toggle('st-explain'))), 'quiet st-explain-toggle');
+  explain.setAttribute('aria-expanded', 'false');
+  const permissions = savedMode ? bar(field('执行模式', mode), explain, scope) : note(catalog.device_tools ?
     '设备工具已关闭，可在设备权限中查看。' : '升级此设备的 Agent 后可使用设备工具。');
   permissions.classList.add('st-permissions');
   const files = catalog.device_files ? '设备授权目录' : '工作区';
@@ -1418,6 +1435,7 @@ async function conversations(v) {
   };
   describeMode();
 
+  const lastKey = LAST_SESSION + id;
   let sessions = [], hasMore, index = 0;
   const pageSize = 12;
   // current is the shown conversation, parent the one a new branch starts from.
@@ -1477,7 +1495,9 @@ async function conversations(v) {
       const heading = new Date(s.updated_at || 0).toDateString() === today ? '今天' : '更早';
       if (heading !== group) nodes.push(note(group = heading));
       const b = act('', () => { closeList(); return loadHistory(s); }, 'st-session');
-      const state = s.turn_id ? (s.state === 'approval' ? '等你确认' : '正在回复') : [s.model, time(s.updated_at)].filter(Boolean).join(' · ');
+      const when = heading === '今天' ? new Date(s.updated_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) :
+        time(s.updated_at);
+      const state = s.turn_id ? (s.state === 'approval' ? '等你确认' : '正在回复') : [s.model, when].filter(Boolean).join(' · ');
       b.append(el('strong', '', s.title || '未命名对话'), el('small', s.turn_id ? 'st-busy' : '', state));
       if (current && sessionID(s) === sessionID(current)) b.setAttribute('aria-current', 'true');
       nodes.push(b);
@@ -1552,6 +1572,7 @@ async function conversations(v) {
     newest.querySelector('.st-actions').append(el('span', 'st-next', more, again));
   }
   function update() {
+    if (current) remember(lastKey, sessionID(current));
     rename.hidden = remove.hidden = !current;
     remove.disabled = !!watching;
     earlier.hidden = !before;
@@ -1626,18 +1647,38 @@ async function conversations(v) {
     let after = 0, delay = 500, attempts = 0, done;
     // Without a start reply a new conversation's ID is only in the device's list.
     let unknown = !!unsent && !current, identifying;
+    // The device titles a conversation after its first question, controls blanked.
+    // Only a turn the device has already dropped needs guessing by that.
+    const titled = s => !!s.title && turn.question.replace(/\p{Cc}/gu, ' ').trim().startsWith(s.title);
     const identify = async () => {
       await fetchList(0).catch(v.report);
-      // A turn that already ended no longer marks its conversation; the newest one is titled after the question.
-      const found = sessions.find(s => s.turn_id === turnID) ||
-        (sessions[0]?.title && turn.question.startsWith(sessions[0].title) ? sessions[0] : null);
+      const found = sessions.find(s => s.turn_id === turnID);
       if (!found || watching !== watch) return;
       current = { ...found };
       update();
     };
+    // The turn may have run and already left the device's memory.
+    const landed = async () => {
+      if (search.value) search.value = '';
+      await fetchList(0);
+      const found = current ? sessions.find(s => sessionID(s) === sessionID(current) && s.turns > current.turns) :
+        sessions.find(s => !turn.known.has(sessionID(s)) && titled(s));
+      if (found) await loadHistory(found, 0, true);
+      return !!found;
+    };
     while (!done) {
+      // A dead network can leave a request open forever. The relay writes at
+      // least every 15 seconds, so silence means the link is gone.
+      const wake = new AbortController();
+      controller.signal.addEventListener('abort', () => wake.abort(), { once: true, signal: wake.signal });
+      let heard = Date.now();
+      const silent = limit => { if (Date.now() - heard > limit) wake.abort(); };
+      const timer = setInterval(silent, 5000, 40000);
+      const back = () => { if (document.visibilityState === 'visible') silent(20000); };
+      document.addEventListener('visibilitychange', back, { signal: wake.signal });
+      window.addEventListener('online', back, { signal: wake.signal });
       try {
-        const result = await watchTurn(id, turnID, after, controller.signal, () => {
+        const result = await watchTurn(id, turnID, after, wake.signal, () => {
           reconnecting = false;
           showPresence();
         }, event => {
@@ -1650,17 +1691,23 @@ async function conversations(v) {
           } else if (event.end) done = event.end;
           else turn.body.text(event.text);
           if (stick) toEnd();
-        });
+        }, () => { heard = Date.now(); });
         delay = 500;
         if (!done && !['running', 'approval'].includes(result.state)) done = { state: result.state };
       } catch (err) {
         if (controller.signal.aborted) return;
-        if (unsent && !after && (err.code === 'pi_turn_gone' || err.status) && ++attempts > 2) {
+        // Only the device can say that it never got the turn, and it may still
+        // be connecting or starting, so ask a few times.
+        const gone = err.code === 'pi_turn_gone';
+        if (gone && unsent && !after && ++attempts > 4) {
           detach();
-          unsent();
+          if (turn.retry) {
+            unsent();
+            await loadHistory(current, 0, true).catch(v.report);
+          } else if (!await landed().catch(() => false)) unsent();
           return update();
         }
-        if (err.code === 'pi_turn_gone' && !unsent) {
+        if (gone && (!unsent || after)) {
           detach();
           // The device no longer holds the events; the saved conversation is complete.
           if (current) await loadHistory(current, 0, true).catch(v.report);
@@ -1674,12 +1721,21 @@ async function conversations(v) {
         }
         reconnecting = true;
         showPresence();
-        await sleep(delay, controller.signal);
+        await sleep(delay, wake.signal);
         if (controller.signal.aborted) return;
         delay = Math.min(delay * 2, 15000);
+      } finally {
+        clearInterval(timer);
+        wake.abort();
       }
     }
     await identifying;
+    // A turn that ended before the list was read names its conversation itself.
+    if (watching === watch && !current && done.session) {
+      const found = sessions.find(s => sessionID(s) === done.session) ||
+        (await send('pi.history', { session_id: done.session, limit: 1 }).catch(() => null))?.session;
+      if (found && watching === watch) current = { ...found };
+    }
     const stick = atEnd();
     end(turn, done.state, done.error);
     if (watching !== watch) return;
@@ -1689,6 +1745,12 @@ async function conversations(v) {
     if (stick) toEnd();
     // The mode changed somewhere else while this page still shows the old one.
     if (done.error === 'pi_mode_changed' && started === revision) requireModeRefresh();
+    // A redo that failed or was stopped leaves the earlier answer saved.
+    if (done.kept && current) {
+      await loadHistory(current, 0, true).catch(v.report);
+      v.report(new Hint(done.state === 'stopped' ? '已停止，原来的内容已保留。' :
+        `这次没有成功，原来的内容已保留。${errors.get(done.error) || ''}`));
+    }
     await fetchList(index).catch(v.report);
     const item = sessions.find(s => current ? sessionID(s) === sessionID(current) : false);
     if (item) Object.assign(current, { title: item.title, model: item.model });
@@ -1703,8 +1765,9 @@ async function conversations(v) {
   }
 
   function start(origin = null) {
+    remember(lastKey, '');
     detach();
-    history.querySelector('details')?.remove();
+    history.querySelector('.st-import')?.remove();
     parent = origin;
     current = before = last = null;
     text.value = '';
@@ -1735,7 +1798,7 @@ async function conversations(v) {
     if (cursor) thread.prepend(...rows);
     else {
       detach();
-      history.querySelector('details')?.remove();
+      history.querySelector('.st-import')?.remove();
       current = { ...s };
       parent = null;
       profile.value = s.profile_id;
@@ -1764,6 +1827,9 @@ async function conversations(v) {
       check(value?.trim() && bytes(value) <= 16384 && !value.includes('\0'), '请输入消息，最多 16384 字节。');
       check(ready() && !blocked(), '请先选择有效的配置和模型。');
       check(online, '请等待设备上线后重试。');
+      // Redoing a turn that acted on the device repeats those actions unasked.
+      if (retry && live && savedMode === 'full' && thread.lastElementChild?.querySelector('.st-tool, .st-receipts') &&
+        !confirm('这一轮在设备上执行过操作。当前是完整访问，重新生成会直接再执行一遍。继续吗？')) return;
       const request = { profile_id: profile.value, model: model.value, text: value };
       if (retry) Object.assign(request, { regenerate: true, text: '' });
       // A reply without its own turn regenerates text only.
@@ -1795,7 +1861,7 @@ async function conversations(v) {
     const previous = current ? null : [...thread.children];
     const question = retry ? null : bubble(value);
     const turn = answer();
-    history.querySelector('details')?.remove();
+    history.querySelector('.st-import')?.remove();
     replaced?.remove();
     if (!current) thread.replaceChildren();
     if (question) thread.append(question);
@@ -1829,7 +1895,7 @@ async function conversations(v) {
         throw error;
       }
       lock(false);
-      turn.question = value;
+      Object.assign(turn, { question: value, retry, known: new Set(sessions.map(sessionID)) });
       return void follow(request_id, turn, () => {
         undo();
         v.report(error);
@@ -1938,9 +2004,15 @@ async function conversations(v) {
   v.presence = value => { online = value; update(); };
   v.leave = detach;
   v.fit();
+  const previous = recall(lastKey);
   start();
   const running = sessions.find(s => s.turn_id);
-  if (running) await loadHistory(running);
+  if (running) return loadHistory(running);
+  if (!previous) return;
+  let found = sessions.find(s => sessionID(s) === previous);
+  // It may be past the first page. A deleted one just stays forgotten.
+  if (!found) found = (await send('pi.history', { session_id: previous, limit: 1 }).catch(() => null))?.session;
+  if (found) await loadHistory(found);
 }
 
 const credentials = {

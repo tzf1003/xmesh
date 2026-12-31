@@ -35,6 +35,10 @@ type PiEvent struct {
 type PiTurnEnd struct {
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`
+	// Kept marks a redo that left the earlier answer saved.
+	Kept bool `json:"kept,omitempty"`
+	// Session names the conversation, for a watcher that never got the start reply.
+	Session string `json:"session,omitempty"`
 }
 
 // PiEventID marks a device-initiated message about a turn. The payload is a

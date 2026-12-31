@@ -323,9 +323,18 @@ async function chat({ provider, protocol, model: id, baseUrl, apiKey, history, t
   let bytes = 0;
   const write = piece => {
     if (!piece || full) return;
-    bytes += Buffer.byteLength(piece);
-    if (bytes <= (live ? maxLiveText : maxText)) process.stdout.write(JSON.stringify({ delta: piece }) + '\n');
-    else full = true;
+    const limit = live ? maxLiveText : maxText, size = Buffer.byteLength(piece);
+    if (bytes + size > limit) {
+      full = true;
+      // A watched turn keeps what still fits, cut between characters.
+      if (!live) return;
+      const data = Buffer.from(piece);
+      let end = limit - bytes;
+      while (end > 0 && (data[end] & 0xc0) === 0x80) end--;
+      piece = data.toString('utf8', 0, end);
+    }
+    bytes += size;
+    if (piece) process.stdout.write(JSON.stringify({ delta: piece }) + '\n');
   };
   // A single JSON response may reach the SDK without text deltas, so a watched
   // turn takes its text from each finished message instead.

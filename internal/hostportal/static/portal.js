@@ -259,6 +259,10 @@ $('credentials').addEventListener('submit', event => {
 $('logout').addEventListener('click', event => perform(event.currentTarget, 'console-error', async () => {
   if (!control.canLeave()) return;
   await api('logout', {});
+  // Conversation pages remember what each device last showed.
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('xmesh.pi.last.')) localStorage.removeItem(key);
+  } catch {}
   signOut();
 }));
 

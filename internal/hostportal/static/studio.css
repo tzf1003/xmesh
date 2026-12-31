@@ -126,12 +126,14 @@
 .st-root .st-permissions select { width: auto; }
 .st-root .st-full-access select { color: #83450a; background-color: #fff6e5; border-color: #c08836; font-weight: 700; }
 .st-permissions .st-note { flex: 1 1 235px; line-height: 1.6; font-size: 12px; }
+.st-root .st-permissions .st-explain-toggle { display: none; }
 dialog.st-approval { width: min(600px, 100%); }
 .st-approval pre { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 38vh; margin: 0; background: #f4f4f5; padding: 14px; border-radius: 10px; font-size: 14px; direction: ltr; }
 .st-approval .st-stack { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .st-user { justify-self: end; max-width: 82%; padding: 9px 16px; background: #f2f2f3; border-radius: 18px 18px 4px 18px; }
 .st-plain, .st-prose :is(p, li, blockquote) { white-space: pre-wrap; color: var(--ink); font: inherit; line-height: 1.75; }
 .st-prose p:empty { height: .65em; }
+.st-root .st-prose h4 { font-size: 1.15em; font-weight: 650; }
 .st-prose :is(h4, blockquote, .st-code) { margin: 10px 0; }
 .st-prose blockquote { border-left: 3px solid #bbbbc1; padding-left: 12px; color: var(--text); }
 .st-prose :is(ol, ul) { padding-left: 1.5em; }
@@ -158,7 +160,16 @@ dialog.st-approval { width: min(600px, 100%); }
   .st-history { padding: 14px 10px; }
   .st-dock { padding: 0 8px 8px; }
   .st-user { max-width: 92%; }
-  .st-root .st-pickers select { max-width: 112px; }
+  /* The button sits beside the message so the three choices get a whole line. */
+  .st-box { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 2px 4px; padding: 6px 6px 6px 8px; }
+  .st-box-bar { display: contents; }
+  .st-pickers { grid-area: 2 / 1 / auto / -1; flex-wrap: nowrap; min-width: 0; }
+  .st-root .st-pickers select { flex: 1 1 0; width: 0; min-width: 0; max-width: none; padding-inline: 2px; }
+  .st-box-bar > .st-row:last-child { grid-area: 1 / 2; flex-wrap: nowrap; gap: 4px; }
+  /* Sending waits for the reply anyway, so stopping takes its place. */
+  .st-box-bar > .st-row:has(> .st-danger:not([hidden])) > .primary { display: none; }
+  .st-root .st-permissions .st-explain-toggle { display: inline-flex; min-height: 30px; margin-left: auto; font-size: 13px; }
+  .st-root .st-permissions:not(.st-explain) .st-note { display: none; }
   .st-root .st-permissions .st-note { font-size: 11.5px; line-height: 1.5; }
   .st-root :is(select, textarea, input:not([type=checkbox])) { font-size: 16px; }
 }

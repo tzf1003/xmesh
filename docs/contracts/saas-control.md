@@ -135,13 +135,15 @@ NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`appro
 
 `pi.profiles` 返回 `live_turns: true`（设备能力 `pi.v3`）时，控制台让设备持有整轮回复，浏览器只负责观看。没有这个标记的 Agent 继续用 `pi.send`。
 
-- `pi.start` 走 `POST /v1/pi/chat`，输入与 `pi.send` 相同，`regenerate: true` 可以和 `device_mode` 同时使用。设备完成参数、配置版本和凭据检查后立即返回 `{turn_id, session}`，`turn_id` 等于请求 ID。响应丢失时，客户端直接用自己的请求 ID 续看。
-- `pi.watch` 走 `POST /v1/pi/watch`，提交 `device_id`、`action` 和 `input: {turn_id, after}`。响应是 NDJSON：`{"event": …}` 行先补发序号大于 `after` 的事件，再实时发送，最后一行是 `{"result": {state, seq}}` 或 `{"error": 代码}`。空行用于保活。单次最长约 9 分钟，`state` 仍是 `running` 或 `approval` 时用最后的序号再次请求。事件带 `text`、`tool` 或 `end` 之一。轮次结束约 10 分钟后返回 `pi_turn_gone`，客户端改读 `pi.history`。
+- `pi.start` 走 `POST /v1/pi/chat`，输入与 `pi.send` 相同，`regenerate: true` 可以和 `device_mode` 同时使用。设备完成参数、配置版本和凭据检查后立即返回 `{turn_id, session}`，`turn_id` 等于请求 ID。响应丢失时，客户端直接用自己的请求 ID 续看，只有设备连续几次回答 `pi_turn_gone` 且会话记录里也没有这一轮时，才把文字放回输入框。
+- `pi.watch` 走 `POST /v1/pi/watch`，提交 `device_id`、`action` 和 `input: {turn_id, after}`。响应是 NDJSON：`{"event": …}` 行先补发序号大于 `after` 的事件，再实时发送，最后一行是 `{"result": {state, seq}}` 或 `{"error": 代码}`。空行用于保活，间隔不超过 15 秒，控制台超过 40 秒没收到任何数据就中止请求并按序号续看，页面重新可见或网络恢复时超过 20 秒即续看。单个 `text` 事件不超过 32 KiB。单次最长约 9 分钟，`state` 仍是 `running` 或 `approval` 时用最后的序号再次请求。事件带 `text`、`tool` 或 `end` 之一。轮次结束约 10 分钟后返回 `pi_turn_gone`，客户端改读 `pi.history`。
 - 停止和确认仍用 `pi.stop`、`pi.approve`，`request_id` 填轮次 ID。浏览器断开、刷新或关闭不影响轮次。
 - `pi.sessions` 为进行中的会话附带 `turn_id` 和 `state`。`pi.history` 为进行中的轮次附带 `turn: {turn_id, state, user}`，已保存的助手消息带 `state`、`error` 和按发生顺序排列的 `blocks`。进行中的会话不能删除。
 - 结束状态为 `ok`、`length`、`stopped`、`failed` 或 `interrupted`。已写出的内容在任何状态下都会保存。超过输出上限的回复里如果带工具调用，该调用不执行。
+- 重新生成只有得到 `ok` 或 `length` 时才替换原来完好的回答。否则原回答保留，`end` 事件带 `kept: true`。`end` 事件还带 `session`，启动响应丢失的客户端据此认回会话。无论哪种结果，两次尝试执行过的设备操作都留在这一轮的 `blocks` 里。
 - 模型错误代码为 `pi_auth`、`pi_rate_limited`、`pi_model_missing`、`pi_request_rejected`、`pi_provider_unavailable`、`pi_timeout`，轮次限额为 `pi_time_limit`、`pi_tool_limit`。不回传供应商的原始错误文字。
-- 每轮最长 30 分钟，等待确认时暂停计时，单次确认最长等 24 小时。配置里的超时约束单次模型请求无响应的时长。同一配置默认同时进行 3 轮，等待确认的轮次不占名额，每台设备最多 16 个进行中的轮次。
+- 控制台在浏览器里只记每台设备最后打开的会话 ID，用于下次打开，退出登录时清除。
+- 每轮最长 30 分钟，等待确认时暂停计时，单次确认最长等 24 小时。配置里的超时约束单次模型请求无响应的时长。同一配置默认同时进行 3 轮，等待确认的轮次不占名额，确认后要等到有空位才继续，每台设备最多 16 个进行中的轮次。
 - 工具调用由设备通过管理通道逐次请求放行，检查项与上文相同，与浏览器是否在线无关。平台按许可 ID 计量一次。对话内容、参数和输出不写入平台数据库和日志。
 
 ### 发现经典版运行器

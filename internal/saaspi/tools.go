@@ -119,7 +119,7 @@ func (t *toolTurn) confirm(ctx context.Context, call toolCall, n int) bool {
 		m.mu.Unlock()
 		return false
 	}
-	f.pending = p
+	f.pending, f.idle = p, t.live != nil
 	m.active[t.id] = f
 	m.mu.Unlock()
 	remaining := chatLimit
@@ -138,13 +138,19 @@ func (t *toolTurn) confirm(ctx context.Context, call toolCall, n int) bool {
 	t.device.Notify(saaswire.PiToolEvent{Call: n, Name: call.Name, State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
 	select {
 	case allowed := <-p.answer:
+		if t.live != nil && !m.unpark(ctx, t.id) {
+			return false
+		}
 		return allowed && ctx.Err() == nil
 	case <-expired:
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		if f, ok := m.active[t.id]; ok && f.pending == p {
 			f.pending = nil
 			m.active[t.id] = f
+		}
+		m.mu.Unlock()
+		if t.live != nil {
+			m.unpark(ctx, t.id)
 		}
 		return false
 	case <-ctx.Done():

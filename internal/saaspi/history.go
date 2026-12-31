@@ -203,6 +203,7 @@ func (m *Manager) sessions(ctx context.Context, q saaswire.PiSessions) (result, 
 			v := sessionView{summary: s.summary}
 			if t, ok := live[id]; ok {
 				v.TurnID, v.State, v.UpdatedAt = t.TurnID, t.State, t.UpdatedAt
+				v.Title, v.Model = t.Title, t.Model
 			}
 			list = append(list, v)
 		}
@@ -275,6 +276,10 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 			return nil, err
 		}
 		s = thread{summary: live.summary}
+	}
+	if running {
+		// A rename or model switch is not on disk until the turn ends.
+		s.Title, s.Model = live.Title, live.Model
 	}
 	entries, err := m.receipts(s)
 	if err != nil {

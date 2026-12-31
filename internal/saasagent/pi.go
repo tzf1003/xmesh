@@ -102,9 +102,12 @@ func (s *Service) piSession(ctx context.Context, trace string, send saaswire.PiS
 		}
 	}
 	d.Call = func(ctx context.Context, name string, args json.RawMessage) (any, bool) {
+		// Not held across the call: a long command must not stall a
+		// configuration save and every reader queued behind it.
 		s.mu.RLock()
-		defer s.mu.RUnlock()
-		if current != s.current || ctx.Err() != nil || !allowed(name) {
+		replaced := current != s.current
+		s.mu.RUnlock()
+		if replaced || ctx.Err() != nil || !allowed(name) {
 			return map[string]string{"error": "policy_denied"}, true
 		}
 		r, err := bridge.Call(mcpmux.WithTraceID(ctx, trace), name, args, mcpmux.Progress{})

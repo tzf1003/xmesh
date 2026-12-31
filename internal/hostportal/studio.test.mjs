@@ -264,7 +264,9 @@ test('Pi history, continuation, regeneration and switching models keep separate 
   await click('发送');
   await expect.poll(() => calls.filter(c => c.action === 'pi.send').length).toBe(3);
   assert.deepEqual((await call('pi.send')).input, { profile_id: pi.id, model: 'beta', session_id: 'old', text: '新的问题' });
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  // Only the ID of the conversation last shown is kept in the browser.
+  await expect.poll(() => page.evaluate(() => [Object.entries(localStorage), sessionStorage.length]))
+    .toEqual([[['xmesh.pi.last.a', 'new']], 0]);
 });
 
 test('Pi remembers the selected execution mode on this device and confirms individual actions in ask mode', async t => {
@@ -345,6 +347,11 @@ test('Pi remembers the selected execution mode on this device and confirms indiv
   await expect(page.locator('.st-permissions')).toContainText('每次操作由你确认');
   await expect(mode).toHaveValue('ask');
   for (const decision of ['approve', 'decline', 'stop']) {
+    // A phone keeps the explanation folded to leave room for the conversation.
+    if (decision === 'stop') {
+      await expect(page.getByText(/可运行命令/)).toBeHidden();
+      await click('权限说明');
+    }
     await expect(page.getByText(/可运行命令/)).toBeVisible();
     await field('text').fill(decision);
     await click('发送');
@@ -382,7 +389,8 @@ test('Pi remembers the selected execution mode on this device and confirms indiv
   await page.reload();
   await expect(mode).toHaveValue('ask');
   assert.deepEqual(calls.filter(c => c.op === 'pi_mode').map(c => c.data.device_mode), ['full', 'ask']);
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  // The mode and the messages stay on the server and the device.
+  assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).filter(k => k !== 'xmesh.pi.last.a'), sessionStorage.length]), [[], 0]);
 });
 
 test('Pi waits for a confirmed mode change and stops a stale tab from sending automatic requests', async t => {
@@ -511,14 +519,15 @@ test('Pi finds a turn whose start reply was lost and keeps talking in the same c
   let lost;
   const { page, click, field, calls } = await setup(t, 'pi/a', {
     'pi.profiles': liveProfiles,
+    // The turn has ended by the time the list is read, so only its end names it.
     'pi.sessions': r => r.fulfill({ json: { result: { total: lost ? 1 : 0,
-      sessions: lost ? [{ ...session, id: 'found', turn_id: lost, state: 'running' }] : [] } } }),
+      sessions: lost ? [{ ...session, id: 'found', title: '别的标题' }] : [] } } }),
     'pi.start': (r, body) => {
       if (lost) return started(r, body);
       lost = body.request_id;
       return r.fulfill({ status: 502, json: {} });
     },
-    'pi.watch': r => finished(r, [{ seq: 1, text: '已经收到' }]),
+    'pi.watch': r => finished(r, [{ seq: 1, text: '已经收到' }], { state: 'ok', session: 'found' }),
   });
   await field('text').fill('第一句');
   await click('发送');
@@ -550,6 +559,75 @@ test('Pi reopens a running conversation from the start of the turn and stops it'
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
   assert.equal(calls.find(c => c.action === 'pi.stop').input.request_id, turnID);
   assert.deepEqual(calls.find(c => c.action === 'pi.watch').input, { turn_id: turnID, after: 0 });
+});
+
+test('Pi resumes a reply whose connection went silent, on its own and when the network returns', async t => {
+  let watches = 0;
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles, 'pi.start': started,
+    // The first two requests stay open without ever sending a byte.
+    'pi.watch': r => ++watches > 2 ? finished(r, [{ seq: 1, text: '接上了' }]) : undefined,
+  });
+  await page.clock.install();
+  await field('text').fill('你好');
+  await click('发送');
+  await expect.poll(() => watches).toBe(1);
+  await page.clock.fastForward(21000);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => watches).toBe(2);
+  await page.clock.fastForward(46000);
+  await expect(page.locator('.st-reply')).toHaveText('接上了');
+  assert.equal(calls.filter(c => c.action === 'pi.start').length, 1);
+});
+
+test('Pi keeps asking for a lost turn until the device says it never got it', async t => {
+  let answer = 'agent_unavailable', watches = 0;
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles,
+    'pi.start': r => r.fulfill({ status: 409, json: { error: 'result_unknown' } }),
+    'pi.watch': r => ++watches > 3 && answer === 'agent_unavailable' ? finished(r, [{ seq: 1, text: '设备其实收到了' }]) :
+      r.fulfill({ status: 409, json: { error: answer } }),
+  });
+  await page.clock.install();
+  const later = () => expect.poll(async () => { await page.clock.fastForward(16000); return page.locator('.st-reply, textarea').allInnerTexts(); });
+  await field('text').fill('重启服务');
+  await click('发送');
+  await later().toContain('设备其实收到了');
+  assert.equal(watches, 4);
+  answer = 'pi_turn_gone';
+  await field('text').fill('再重启一次');
+  await click('发送');
+  await expect.poll(async () => { await page.clock.fastForward(16000); return field('text').inputValue(); }).toBe('再重启一次');
+  assert.equal(watches, 9);
+  assert.equal(calls.filter(c => c.action === 'pi.start').length, 2);
+});
+
+test('Pi opens the last conversation again and shows the answer a failed redo left in place', async t => {
+  const { page, click, field, calls } = await setup(t, 'pi/a', {
+    'pi.profiles': liveProfiles, 'pi.start': started,
+    'pi.history': r => r.fulfill({ json: { result: { messages: [{ role: 'user', text: '原问题' },
+      { role: 'assistant', text: '原回复', blocks: [{ type: 'tool', call: 1, name: 'fs_read', state: 'done' }, { type: 'text', text: '原回复' }] }] } } }),
+    'pi.watch': r => finished(r, [{ seq: 1, text: '半' }], { state: 'failed', error: 'pi_rate_limited', kept: true }),
+  });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('新对话');
+  await page.getByText('原会话').click();
+  await expect(page.locator('.st-reply')).toContainText('原回复');
+  await click('重新生成');
+  await expect(page.getByRole('alert')).toContainText('原来的内容已保留。模型服务限流');
+  await expect(page.locator('.st-reply')).toContainText('原回复');
+  await page.reload();
+  await expect(page.locator('.st-reply')).toContainText('原回复');
+  // A new message leaves the saved operations in the transcript.
+  await field('text').fill('接着问');
+  await click('发送');
+  await expect(page.locator('.st-user')).toHaveCount(1);
+  await expect(page.locator('.st-tool')).toHaveCount(1);
+  await click('新建对话');
+  await page.reload();
+  await expect(page.locator('.st-session')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('新对话');
+  await expect(field('text')).toBeEnabled();
+  assert.equal(calls.filter(c => c.action === 'pi.history').length, 4);
 });
 
 test('Pi distinguishes a model reply from actual tool activity', async t => {

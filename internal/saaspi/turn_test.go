@@ -9,9 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
@@ -21,6 +24,7 @@ type watched struct {
 	tools             []string
 	events            []saaswire.PiEvent
 	seq               int
+	kept              bool
 }
 
 func watch(t *testing.T, m *Manager, id string, after int) watched {
@@ -33,7 +37,7 @@ func watch(t *testing.T, m *Manager, id string, after int) watched {
 			got.tools = append(got.tools, ev.Tool.State)
 		}
 		if ev.End != nil {
-			got.state, got.code = ev.End.State, ev.End.Error
+			got.state, got.code, got.kept = ev.End.State, ev.End.Error, ev.End.Kept
 		}
 	})
 	if code != "" {
@@ -129,9 +133,14 @@ func TestTurnResumesAndStops(t *testing.T) {
 		t.Fatal("turn record visible to an older agent")
 	}
 
-	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Text: "again"}, nil)
+	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Model: "first", Text: "again"}, nil)
 	ctx, leave = context.WithCancel(t.Context())
 	m.Watch(ctx, command(t, "pi.watch", saaswire.PiWatch{TurnID: id}), func(saaswire.PiEvent) { leave() })
+	// A model switch shows before the turn is saved.
+	list = call(t, m, "pi.sessions", struct{}{})["sessions"].([]sessionView)
+	if shown := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session})["session"].(summary); list[0].Model != "first" || shown.Model != "first" {
+		t.Fatal("running model", list[0].Model, shown.Model)
+	}
 	if call(t, m, "pi.stop", saaswire.PiStop{RequestID: id})["stopped"] != true {
 		t.Fatal("stop")
 	}
@@ -149,6 +158,12 @@ func TestTurnKeepsFailuresApart(t *testing.T) {
 	defer m.Close()
 	status := 401
 	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		if status == 0 {
+			// Two words, then the connection drops.
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk(w, "Th")
+			panic(http.ErrAbortHandler)
+		}
 		if status != 200 {
 			w.WriteHeader(status)
 			io.WriteString(w, `{"error":{"message":"provider detail"}}`)
@@ -181,13 +196,100 @@ func TestTurnKeepsFailuresApart(t *testing.T) {
 	if history := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session}); history["total"] != 10 || lastMessage(t, m, session).State != saaswire.PiTurnLength {
 		t.Fatal("redo appended instead of replacing", history["total"])
 	}
-	// A failed redo that produced nothing keeps the answer.
-	status = 500
-	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Regenerate: true}, nil)
-	watch(t, m, id, 0)
-	if last := lastMessage(t, m, session); last.Text != "cut off" {
-		t.Fatal("answer replaced by a failure", last)
+	// A redo that fails keeps the answer, whether or not it wrote anything.
+	for _, status = range []int{500, 0} {
+		id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Regenerate: true}, nil)
+		if got := watch(t, m, id, 0); got.state != saaswire.PiTurnFailed || !got.kept {
+			t.Fatalf("redo %d: %+v", status, got)
+		}
+		if last := lastMessage(t, m, session); last.Text != "cut off" || last.State != saaswire.PiTurnLength {
+			t.Fatal("answer replaced by a failure", last)
+		}
 	}
+}
+
+// One large delta is split, so no escaped frame outgrows a management message.
+func TestTurnSplitsLargeReplies(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	reply := strings.Repeat("<a>&", 18000) + strings.Repeat("长", 2000)
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, map[string]string{"content": reply}, "stop")
+	})
+	id, _ := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, Text: "markup"}, nil)
+	got := watch(t, m, id, 0)
+	if got.state != saaswire.PiTurnOK || got.text != reply {
+		t.Fatal("reply", got.state, len(got.text))
+	}
+	for _, ev := range got.events {
+		if raw, _ := json.Marshal(saaswire.Reply{PiEvent: &ev}); len(ev.Text) > maxFrameText || len(raw) > saaswire.MaxMessage-4<<10 {
+			t.Fatal("oversized frame", len(ev.Text), len(raw))
+		}
+	}
+	// Past the output limit, what fits is kept.
+	reply = strings.Repeat("长", maxTurnText/3+100)
+	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, Text: "longer"}, nil)
+	if got = watch(t, m, id, 0); got.state != saaswire.PiTurnLength || len(got.text) <= maxTurnText-utf8.UTFMax || !strings.HasPrefix(reply, got.text) {
+		t.Fatal("cut reply", got.state, len(got.text))
+	}
+}
+
+// A confirmed turn waits for a free slot before it asks the model again.
+func TestTurnQueuesAfterApproval(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.Contains(string(raw), "tool_call_id"):
+			sse(w, map[string]string{"content": "after"}, "stop")
+		case strings.Contains(string(raw), "hold"):
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			sse(w, map[string]string{"content": "held"}, "stop")
+		default:
+			sse(w, json.RawMessage(`{"tool_calls":[{"id":"call_1","index":0,"type":"function","function":{"name":"sys_info","arguments":"{}"}}]}`), "tool_calls")
+		}
+	}))
+	defer server.Close()
+	p := fixture(server.URL + "/v1")
+	p.Concurrency = 1
+	deployProfile(t, m, p)
+	var executed atomic.Int32
+	device := &DeviceTools{Platform: "linux", Specs: []ToolSpec{{"sys_info", "System info", json.RawMessage(`{"type":"object","properties":{}}`)}},
+		Call: func(context.Context, string, json.RawMessage) (any, bool) {
+			executed.Add(1)
+			return map[string]string{"hostname": "box"}, false
+		},
+		Notify: func(saaswire.PiToolEvent) {},
+	}
+	first, _ := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, ProfileRevision: p.Revision, Text: "query", DeviceMode: "ask", Tools: []string{"sys_info"}}, device)
+	ctx, leave := context.WithCancel(t.Context())
+	callID := ""
+	m.Watch(ctx, command(t, "pi.watch", saaswire.PiWatch{TurnID: first}), func(ev saaswire.PiEvent) {
+		if ev.Tool != nil && ev.Tool.State == "approval" {
+			callID = ev.Tool.CallID
+			leave()
+		}
+	})
+	second, _ := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, Text: "hold"}, nil)
+	allow := true
+	call(t, m, "pi.approve", saaswire.PiApproval{RequestID: first, CallID: callID, Allow: &allow})
+	time.Sleep(time.Second)
+	if executed.Load() != 0 {
+		t.Fatal("resumed past the concurrency limit")
+	}
+	close(release)
+	if got := watch(t, m, first, 0); got.state != saaswire.PiTurnOK || executed.Load() != 1 {
+		t.Fatalf("queued turn %+v", got)
+	}
+	watch(t, m, second, 0)
 }
 
 func TestTurnConfirmsAndAdmits(t *testing.T) {
@@ -244,6 +346,36 @@ func TestTurnConfirmsAndAdmits(t *testing.T) {
 	if len(blocks) != 3 || blocks[0].Text != "before" || blocks[1].Name != "sys_info" || blocks[1].State != "done" || !strings.Contains(blocks[1].Output, "box") || blocks[2].Text != "after" {
 		t.Fatalf("blocks %+v", blocks)
 	}
+	// A redo leaves what was already run on record: a failed one adds its own
+	// operations to the good answer, a good one carries the earlier ones over.
+	redo := in
+	redo.Text, redo.Regenerate, redo.SessionID = "", true, session
+	refuse = Refused("pi_mode_changed")
+	id, _ = startTurn(t, m, redo, device)
+	if got = decide(id, true); got.state != saaswire.PiTurnFailed || !got.kept {
+		t.Fatalf("failed redo %+v", got)
+	}
+	ran := func() (calls []int, text string) {
+		for _, b := range lastMessage(t, m, session).Blocks {
+			if b.Type == "tool" {
+				calls = append(calls, b.Call)
+			}
+			text += b.Text
+		}
+		return calls, text
+	}
+	if calls, text := ran(); !slices.Equal(calls, []int{1, 2}) || text != "beforeafter" || lastMessage(t, m, session).State != saaswire.PiTurnOK {
+		t.Fatal("after a failed redo", calls, text)
+	}
+	refuse = nil
+	id, _ = startTurn(t, m, redo, device)
+	if got = decide(id, true); got.state != saaswire.PiTurnOK || got.kept {
+		t.Fatalf("redo %+v", got)
+	}
+	if calls, text := ran(); !slices.Equal(calls, []int{1, 2, 3}) || text != "beforeafter" {
+		t.Fatal("after a redo", calls, text)
+	}
+	admitted, executed, reported = 1, 1, 1
 	id, _ = startTurn(t, m, in, device)
 	if got = decide(id, false); got.state != saaswire.PiTurnOK || executed != 1 || admitted != 1 || strings.Join(got.tools, ",") != "approval,denied" {
 		t.Fatalf("declined %+v", got)
