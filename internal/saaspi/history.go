@@ -19,10 +19,7 @@ const maxThread = 128 << 20
 
 // historyBudget leaves room in one management reply for everything around the
 // messages. One message may use all of it.
-const (
-	historyBudget     = saaswire.MaxMessage - 32<<10
-	maxHistoryMessage = historyBudget - 1
-)
+const historyBudget = saaswire.MaxMessage - 32<<10
 
 type summary struct {
 	ID        string    `json:"id"`
@@ -246,15 +243,15 @@ type message struct {
 	Truncated bool `json:"truncated,omitempty"`
 }
 
-// fit sends the words once and, only if a message is still too large for a
-// reply, drops tool detail and then shortens the longest text.
-func (v message) fit() (message, int) {
+// fit sends the words once and, only if a message is still larger than limit,
+// drops tool detail and then shortens the longest text.
+func (v message) fit(limit int) (message, int) {
 	if len(v.Blocks) > 0 {
 		v.Text = "" // The blocks hold the same words in order.
 	}
 	size := func() int { raw, _ := saaswire.Marshal(v); return len(raw) }
 	n := size()
-	if n <= maxHistoryMessage {
+	if n <= limit {
 		return v, n
 	}
 	v.Truncated = true
@@ -262,13 +259,13 @@ func (v message) fit() (message, int) {
 	for i := range v.Blocks {
 		v.Blocks[i].Output = ""
 	}
-	if n = size(); n <= maxHistoryMessage {
+	if n = size(); n <= limit {
 		return v, n
 	}
 	for i := range v.Blocks {
 		v.Blocks[i].Arguments = nil
 	}
-	for n = size(); n > maxHistoryMessage; n = size() {
+	for n = size(); n > limit; n = size() {
 		longest := &v.Text
 		for i := range v.Blocks {
 			if len(v.Blocks[i].Text) > len(*longest) {
@@ -315,6 +312,8 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 		raw, _ := saaswire.Marshal(live.user)
 		budget -= len(raw)
 	}
+	// Any one message fits an empty page, so paging always moves.
+	largest := budget - 1
 	for i := end - 1; i >= 0 && len(messages) < q.Limit; i-- {
 		t := s.History[i/2]
 		v := message{Role: "user", Text: t.User}
@@ -324,7 +323,7 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 				v.Calls = t.calls()
 			}
 		}
-		v, size := v.fit()
+		v, size := v.fit(largest)
 		budget -= size + 1
 		if budget < 0 {
 			break

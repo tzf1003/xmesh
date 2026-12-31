@@ -273,9 +273,62 @@ func TestTurnHistoryKeepsLongReplies(t *testing.T) {
 	}
 	// What can never fit keeps its tool records and says that it was cut.
 	cut, size := message{Role: "assistant", Blocks: []block{{Type: "tool", Call: 1, Name: "sys_info", State: "done", Output: "box"},
-		{Type: "text", Text: strings.Repeat("\x1b", maxTurnText)}}}.fit()
-	if !cut.Truncated || size > maxHistoryMessage || len(cut.Blocks) != 2 || cut.Blocks[0].Name != "sys_info" || cut.Blocks[1].Text == "" {
+		{Type: "text", Text: strings.Repeat("\x1b", maxTurnText)}}}.fit(historyBudget - 1)
+	if !cut.Truncated || size >= historyBudget || len(cut.Blocks) != 2 || cut.Blocks[0].Name != "sys_info" || cut.Blocks[1].Text == "" {
 		t.Fatal("oversized message", cut.Truncated, size, len(cut.Blocks))
+	}
+}
+
+// History is measured as it is sent: markup never makes a conversation
+// unreadable, however many long replies share a page.
+func TestTurnHistoryPagesMarkup(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	var reply string
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, map[string]string{"content": reply}, "stop")
+	})
+	row := "      <li class=\"item\"><a href=\"/items/1\">Item number one</a></li>\n"
+	for name, c := range map[string]struct {
+		reply string
+		turns int
+	}{
+		"all markup":     {strings.Repeat("<a>&", 18000), 1},
+		"page of markup": {strings.Repeat(row, 60_000/len(row)), 6},
+	} {
+		reply = c.reply
+		session := ""
+		for range c.turns {
+			var id string
+			id, session = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Text: "page"}, nil)
+			watch(t, m, id, 0)
+		}
+		read, before := 0, 0
+		for pages := 0; pages == 0 || before > 0; pages++ {
+			page := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session, Before: before})
+			messages := page["messages"].([]message)
+			if len(messages) == 0 || pages > 2*c.turns {
+				t.Fatal(name, "paging stuck at", before)
+			}
+			for _, v := range messages {
+				if v.Role != "assistant" {
+					continue
+				}
+				if v.Truncated || len(v.Blocks) != 1 || v.Blocks[0].Text != reply {
+					t.Fatal(name, "reply cut", v.Truncated, len(v.Blocks))
+				}
+			}
+			read += len(messages)
+			before = page["next_before"].(int)
+			raw, err := saaswire.Marshal(page)
+			if err != nil || len(raw) > saaswire.MaxMessage-512 {
+				t.Fatal(name, "page does not fit", len(raw), err)
+			}
+		}
+		if read != 2*c.turns {
+			t.Fatal(name, "messages", read)
+		}
 	}
 }
 

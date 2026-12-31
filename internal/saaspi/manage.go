@@ -3,7 +3,6 @@ package saaspi
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -178,7 +177,8 @@ func (m *Manager) ManageWithTools(ctx context.Context, cmd saaswire.Command, emi
 	}
 	switch err {
 	case nil:
-		if raw, e := json.Marshal(out); e != nil || len(raw) > saaswire.MaxMessage-512 {
+		// Measured as it will be sent, or a page packed to fit would be refused.
+		if raw, e := saaswire.Marshal(out); e != nil || len(raw) > saaswire.MaxMessage-512 {
 			return nil, "pi_failed"
 		}
 		return map[string]any(out), ""
