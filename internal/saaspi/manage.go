@@ -20,8 +20,10 @@ var errConflict = errors.New("revision_conflict")
 type flight struct {
 	profile, session string
 	cancel           context.CancelFunc
-	committing       bool
-	pending          *approval
+	// revoke ends a device-owned turn whose profile changed underneath it.
+	revoke     context.CancelFunc
+	committing bool
+	pending    *approval
 }
 
 func (m *Manager) begin(id string, f flight, limit int) error {
@@ -52,7 +54,12 @@ func (m *Manager) cancelProfile(profile string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, f := range m.active {
-		if f.profile == profile {
+		if f.profile != profile {
+			continue
+		}
+		if f.revoke != nil {
+			f.revoke()
+		} else {
 			f.cancel()
 		}
 	}
@@ -106,7 +113,11 @@ func (m *Manager) ManageWithTools(ctx context.Context, cmd saaswire.Command, emi
 	case saaswire.PiStop:
 		out = result{"stopped": m.stop(v.RequestID)}
 	case saaswire.PiSend:
-		out, err = m.execute(ctx, cmd, v, emit, device)
+		if cmd.Action == "pi.start" {
+			out, err = m.start(ctx, cmd.ID, v, device)
+		} else {
+			out, err = m.execute(ctx, cmd, v, emit, device)
+		}
 	case saaswire.PiTest:
 		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID, Model: v.Model, Text: "Reply with OK."}, nil, nil)
 	case saaswire.PiDiscover:
@@ -124,6 +135,10 @@ func (m *Manager) ManageWithTools(ctx context.Context, cmd saaswire.Command, emi
 				return e
 			})
 		}
+	}
+	var code codeError
+	if errors.As(err, &code) {
+		return nil, string(code)
 	}
 	switch err {
 	case nil:
@@ -162,6 +177,7 @@ func (m *Manager) manageLocked(ctx context.Context, action string, in any) (resu
 	if err != nil {
 		return nil, err
 	}
+	m.recover(ctx)
 	switch p := in.(type) {
 	case saaswire.PiProfile:
 		return m.deploy(ctx, c, p)
@@ -187,8 +203,12 @@ type task struct {
 	branch  bool
 }
 
-func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error) {
+// prepare loads the assignment and history for one request. A device-owned
+// turn keeps the session when only the model changes and defaults to a longer
+// answer than pi.send.
+func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (task, error) {
 	var t task
+	m.recover(ctx)
 	c, err := m.catalog(ctx)
 	if err != nil {
 		return t, err
@@ -217,7 +237,7 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error)
 			return t, err
 		}
 		s := t.source
-		t.branch = s.Model != in.Model || s.ProfileID != in.ProfileID || s.Destination != destination(p.PiProfile)
+		t.branch = !live && s.Model != in.Model || s.ProfileID != in.ProfileID || s.Destination != destination(p.PiProfile)
 		if !t.branch {
 			history = s.History
 		}
@@ -225,11 +245,21 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error)
 			if t.branch {
 				return t, ErrInvalid
 			}
+			if len(history) == 0 {
+				return t, ErrInvalid
+			}
 			in.Text = history[len(history)-1].User
 			history = history[:len(history)-1]
 		}
 	}
-	history, err = recent(p.PiProfile, in.Text, history)
+	output := p.OutputTokens()
+	if live && p.MaxTokens == 0 {
+		output = defaultLiveOutput
+		if p.ContextWindow > 0 {
+			output = min(output, p.ContextWindow/2)
+		}
+	}
+	history, err = recent(p.PiProfile, in.Text, history, output)
 	if err != nil {
 		return t, err
 	}
@@ -247,7 +277,7 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend) (task, error)
 	t.request = request{
 		Provider: p.Provider, Protocol: p.Protocol, BaseURL: apiRoot(p.PiProfile),
 		Model: in.Model, APIKey: key, History: history, Text: in.Text,
-		Temperature: p.Temperature, MaxTokens: p.OutputTokens(), ContextWindow: p.ContextWindow,
+		Temperature: p.Temperature, MaxTokens: output, ContextWindow: p.ContextWindow,
 		Reasoning: p.Reasoning, TimeoutMS: p.TimeoutSeconds * 1000, Stream: p.Stream,
 	}
 	return t, nil
@@ -258,7 +288,7 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 	defer cancel()
 	err := m.locked(ctx, func() error {
 		var e error
-		t, e = m.prepare(ctx, in)
+		t, e = m.prepare(ctx, in, false)
 		if e != nil {
 			return e
 		}
@@ -277,6 +307,17 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 	if cmd.Action == "pi.discover" || cmd.Action == "pi.models" {
 		return discover(ctx, t.request)
 	}
+	if cmd.Action == "pi.test" {
+		// A test reports why the provider refused, like a watched turn.
+		start := time.Now()
+		if _, err := m.live(ctx, t.request, nil, nil); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, codeError("pi_timeout")
+			}
+			return nil, err
+		}
+		return result{"ok": true, "latency_ms": time.Since(start).Milliseconds(), "model": t.request.Model}, nil
+	}
 	if t.Stream != nil && !*t.Stream {
 		emit = nil
 	}
@@ -291,13 +332,9 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 		t.request.DeviceFiles = device.DeviceFiles
 		t.request.MaxCalls = maxToolCalls
 	}
-	start := time.Now()
 	text, err := m.stream(ctx, t.request, emit, tools)
 	if err != nil {
 		return nil, err
-	}
-	if cmd.Action == "pi.test" {
-		return result{"ok": true, "latency_ms": time.Since(start).Milliseconds(), "model": t.request.Model}, nil
 	}
 	var out result
 	err = m.locked(ctx, func() error {

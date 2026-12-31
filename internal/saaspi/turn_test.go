@@ -1,0 +1,279 @@
+package saaspi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tzf1003/xmesh/internal/saaswire"
+)
+
+type watched struct {
+	state, code, text string
+	tools             []string
+	events            []saaswire.PiEvent
+	seq               int
+}
+
+func watch(t *testing.T, m *Manager, id string, after int) watched {
+	t.Helper()
+	var got watched
+	_, code := m.Watch(t.Context(), command(t, "pi.watch", saaswire.PiWatch{TurnID: id, After: after}), func(ev saaswire.PiEvent) {
+		got.events, got.seq = append(got.events, ev), ev.Seq
+		got.text += ev.Text
+		if ev.Tool != nil {
+			got.tools = append(got.tools, ev.Tool.State)
+		}
+		if ev.End != nil {
+			got.state, got.code = ev.End.State, ev.End.Error
+		}
+	})
+	if code != "" {
+		t.Fatal("watch", code)
+	}
+	return got
+}
+
+func startTurn(t *testing.T, m *Manager, in saaswire.PiSend, device *DeviceTools) (string, string) {
+	t.Helper()
+	cmd := command(t, "pi.start", in)
+	out, code := m.ManageWithTools(t.Context(), cmd, nil, device)
+	if code != "" {
+		t.Fatal("start", code)
+	}
+	if out.(map[string]any)["turn_id"] != cmd.ID {
+		t.Fatal("turn id")
+	}
+	return cmd.ID, out.(map[string]any)["session"].(summary).ID
+}
+
+func lastMessage(t *testing.T, m *Manager, session string) message {
+	t.Helper()
+	list := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session})["messages"].([]message)
+	return list[len(list)-1]
+}
+
+func chunk(w http.ResponseWriter, text string) {
+	raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": text}}}})
+	io.WriteString(w, "data: "+string(raw)+"\n\n")
+	w.(http.Flusher).Flush()
+}
+
+func turnProfile(t *testing.T, m *Manager, handler http.HandlerFunc) saaswire.PiProfile {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	p := fixture(server.URL + "/v1")
+	deployProfile(t, m, p)
+	return p
+}
+
+// A turn streams before the model finishes, a watcher can leave and resume,
+// and stopping keeps what was written.
+func TestTurnResumesAndStops(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	release := make(chan struct{})
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, "first ")
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		chunk(w, "second")
+		io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	})
+	id, session := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, Text: "hello"}, nil)
+
+	// The first words are readable while the provider is still writing.
+	ctx, leave := context.WithCancel(t.Context())
+	var seen saaswire.PiEvent
+	m.Watch(ctx, command(t, "pi.watch", saaswire.PiWatch{TurnID: id}), func(ev saaswire.PiEvent) {
+		seen = ev
+		leave()
+	})
+	if seen.Text != "first " {
+		t.Fatalf("first frame %+v", seen)
+	}
+	history := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session})
+	if history["turn"].(result)["user"] != "hello" || len(history["messages"].([]message)) != 0 {
+		t.Fatal("running turn missing from a new session", history)
+	}
+	list := call(t, m, "pi.sessions", struct{}{})["sessions"].([]sessionView)
+	if len(list) != 1 || list[0].TurnID != id || list[0].State != saaswire.PiTurnRunning || !m.Busy() {
+		t.Fatal("running turn not listed", list)
+	}
+	rejected(t, m, "pi.delete", saaswire.PiSession{SessionID: session}, "agent_busy")
+
+	release <- struct{}{}
+	rest := watch(t, m, id, seen.Seq)
+	if rest.text != "second" || rest.state != saaswire.PiTurnOK {
+		t.Fatalf("resume %+v", rest)
+	}
+	if last := lastMessage(t, m, session); last.Text != "first second" || last.State != saaswire.PiTurnOK {
+		t.Fatalf("saved %+v", last)
+	}
+	// Older Agents strictly decode thread files, so turn records stay out of them.
+	if _, err := os.Stat(filepath.Join(m.dir, threadFile(session))); !os.IsNotExist(err) {
+		t.Fatal("turn record visible to an older agent")
+	}
+
+	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Text: "again"}, nil)
+	ctx, leave = context.WithCancel(t.Context())
+	m.Watch(ctx, command(t, "pi.watch", saaswire.PiWatch{TurnID: id}), func(saaswire.PiEvent) { leave() })
+	if call(t, m, "pi.stop", saaswire.PiStop{RequestID: id})["stopped"] != true {
+		t.Fatal("stop")
+	}
+	if got := watch(t, m, id, 0); got.state != saaswire.PiTurnStopped || got.text != "first " {
+		t.Fatalf("stopped %+v", got)
+	}
+	if last := lastMessage(t, m, session); last.Text != "first " || last.State != saaswire.PiTurnStopped {
+		t.Fatalf("partial lost %+v", last)
+	}
+}
+
+func TestTurnKeepsFailuresApart(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	status := 401
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		if status != 200 {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"error":{"message":"provider detail"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, "cut off")
+		io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n")
+	})
+	session := ""
+	for code, want := range map[int]string{401: "pi_auth", 429: "pi_rate_limited", 404: "pi_model_missing", 400: "pi_request_rejected", 500: "pi_provider_unavailable"} {
+		status = code
+		id, s := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Text: "hello"}, nil)
+		session = s
+		got := watch(t, m, id, 0)
+		if got.state != saaswire.PiTurnFailed || got.code != want || got.text != "" {
+			t.Fatalf("status %d: %+v", code, got)
+		}
+		if last := lastMessage(t, m, session); last.Error != want || last.State != saaswire.PiTurnFailed {
+			t.Fatalf("failure not recorded %+v", last)
+		}
+		rejected(t, m, "pi.test", saaswire.PiTest{ProfileID: p.ID}, want)
+	}
+	// An answer cut off by the output limit is kept, and redoing it replaces it.
+	status = 200
+	id, _ := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Regenerate: true}, nil)
+	if got := watch(t, m, id, 0); got.state != saaswire.PiTurnLength || got.text != "cut off" {
+		t.Fatalf("length %+v", got)
+	}
+	if history := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session}); history["total"] != 10 || lastMessage(t, m, session).State != saaswire.PiTurnLength {
+		t.Fatal("redo appended instead of replacing", history["total"])
+	}
+	// A failed redo that produced nothing keeps the answer.
+	status = 500
+	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, SessionID: session, Regenerate: true}, nil)
+	watch(t, m, id, 0)
+	if last := lastMessage(t, m, session); last.Text != "cut off" {
+		t.Fatal("answer replaced by a failure", last)
+	}
+}
+
+func TestTurnConfirmsAndAdmits(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), "tool_call_id") {
+			sse(w, map[string]string{"content": "after"}, "stop")
+			return
+		}
+		sse(w, json.RawMessage(`{"content":"before","tool_calls":[{"id":"call_1","index":0,"type":"function","function":{"name":"sys_info","arguments":"{}"}}]}`), "tool_calls")
+	})
+	var admitted, executed, reported int
+	var refuse error
+	device := &DeviceTools{Platform: "linux", Specs: []ToolSpec{{"sys_info", "System info", json.RawMessage(`{"type":"object","properties":{}}`)}},
+		Call: func(context.Context, string, json.RawMessage) (any, bool) {
+			executed++
+			return map[string]string{"hostname": "box"}, false
+		},
+		Notify: func(saaswire.PiToolEvent) {},
+		Admit: func(context.Context, string, int) (func(bool, int), error) {
+			admitted++
+			return func(bool, int) { reported++ }, refuse
+		},
+	}
+	in := saaswire.PiSend{ProfileID: p.ID, ProfileRevision: p.Revision, Text: "query", DeviceMode: "ask", Tools: []string{"sys_info"}}
+	decide := func(id string, allow bool) watched {
+		var call_ string
+		ctx, leave := context.WithCancel(t.Context())
+		m.Watch(ctx, command(t, "pi.watch", saaswire.PiWatch{TurnID: id}), func(ev saaswire.PiEvent) {
+			if ev.Tool != nil && ev.Tool.State == "approval" {
+				call_ = ev.Tool.CallID
+				leave()
+			}
+		})
+		if list := call(t, m, "pi.sessions", struct{}{})["sessions"].([]sessionView); list[0].State != saaswire.PiTurnApproval && list[1%len(list)].State != saaswire.PiTurnApproval {
+			t.Fatal("waiting turn not marked", list)
+		}
+		call(t, m, "pi.approve", saaswire.PiApproval{RequestID: id, CallID: call_, Allow: &allow})
+		return watch(t, m, id, 0)
+	}
+	id, session := startTurn(t, m, in, device)
+	got := decide(id, true)
+	if got.state != saaswire.PiTurnOK || got.text != "beforeafter" || admitted != 1 || executed != 1 || reported != 1 || strings.Join(got.tools, ",") != "approval,running,done" {
+		t.Fatalf("approved %+v admitted=%d executed=%d reported=%d", got, admitted, executed, reported)
+	}
+	// Reloading shows the same order as the live stream.
+	blocks := lastMessage(t, m, session).Blocks
+	if len(blocks) != 3 || blocks[0].Text != "before" || blocks[1].Name != "sys_info" || blocks[1].State != "done" || !strings.Contains(blocks[1].Output, "box") || blocks[2].Text != "after" {
+		t.Fatalf("blocks %+v", blocks)
+	}
+	id, _ = startTurn(t, m, in, device)
+	if got = decide(id, false); got.state != saaswire.PiTurnOK || executed != 1 || admitted != 1 || strings.Join(got.tools, ",") != "approval,denied" {
+		t.Fatalf("declined %+v", got)
+	}
+	refuse = Refused("pi_mode_changed")
+	id, _ = startTurn(t, m, in, device)
+	if got = decide(id, true); got.state != saaswire.PiTurnFailed || got.code != "pi_mode_changed" || executed != 1 || got.text != "before" {
+		t.Fatalf("refused %+v", got)
+	}
+}
+
+// Text drafted by a process that died is kept as an interrupted turn.
+func TestTurnRecoversDraft(t *testing.T) {
+	m := New(t.TempDir())
+	call(t, m, "pi.sessions", struct{}{})
+	d := draft{
+		Session: thread{summary: summary{ID: "lost", Title: "lost", ProfileID: "gateway", Model: "second"}, Destination: strings.Repeat("a", 64)},
+		Turn:    turn{User: "question", Assistant: "half", State: saaswire.PiTurnInterrupted},
+	}
+	id := strings.Repeat("1", 32)
+	if err := m.save(t.Context(), draftFile(id), d, maxThread); err != nil {
+		t.Fatal(err)
+	}
+	if call(t, m, "pi.sessions", struct{}{})["total"] != 0 {
+		t.Fatal("a fresh draft belongs to a live process")
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(m.dir, draftFile(id)), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if last := lastMessage(t, m, "lost"); last.Text != "half" || last.State != saaswire.PiTurnInterrupted {
+		t.Fatalf("recovered %+v", last)
+	}
+	if _, err := os.Stat(filepath.Join(m.dir, draftFile(id))); !os.IsNotExist(err) {
+		t.Fatal("draft kept")
+	}
+}

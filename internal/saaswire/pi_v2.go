@@ -90,6 +90,10 @@ type PiApproval struct {
 
 // A confirmation refers to one immutable pending call on one device.
 type PiToolEvent struct {
+	// Call numbers the tool calls of a watched turn from one. Output is a
+	// bounded preview of the result. Neither is set on a pi.send stream.
+	Call      int             `json:"call,omitempty"`
+	Output    string          `json:"output,omitempty"`
 	TimeoutMS int64           `json:"timeout_ms,omitempty"`
 	CWD       string          `json:"cwd,omitempty"`
 	Bytes     int             `json:"bytes,omitempty"`
@@ -298,7 +302,13 @@ func ParsePi(cmd Command) any {
 		if Decode(cmd.Input, &p) && piID.MatchString(p.SessionID) && PiTitleValid(p.Title) {
 			return p
 		}
-	case "pi.send":
+	case "pi.watch":
+		var p PiWatch
+		if Decode(cmd.Input, &p) && piID.MatchString(p.TurnID) && p.After >= 0 {
+			return p
+		}
+	// pi.start is pi.send with the turn owned by the device instead of the caller.
+	case "pi.send", "pi.start":
 		var p PiSend
 		if !Decode(cmd.Input, &p) || !piID.MatchString(p.ProfileID) ||
 			(p.DeviceMode != "" && p.DeviceMode != "read" && !PiExecutionMode(p.DeviceMode)) ||
@@ -318,7 +328,7 @@ func ParsePi(cmd Command) any {
 			seen[name] = true
 		}
 		if p.Regenerate {
-			if p.Text != "" || p.SessionID == "" || p.DeviceMode != "" {
+			if p.Text != "" || p.SessionID == "" || p.DeviceMode != "" && cmd.Action != "pi.start" {
 				return nil
 			}
 		} else if strings.TrimSpace(p.Text) == "" {

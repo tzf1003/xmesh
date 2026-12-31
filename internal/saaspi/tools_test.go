@@ -163,6 +163,21 @@ data: {"type":"message_stop"}
 				if _, err := os.Stat(filepath.Join(m.dir, receiptFile(id))); !os.IsNotExist(err) {
 					t.Fatal("orphaned receipt")
 				}
+				// The same exchange as a device-owned turn streams every part.
+				hops.Store(0)
+				events, executed = nil, 0
+				start := command(t, "pi.start", q)
+				if _, code := m.ManageWithTools(t.Context(), start, nil, d); code != "" {
+					t.Fatal("start", code)
+				}
+				got := watch(t, m, start.ID, 0)
+				wantText := "ok"
+				if protocol == saaswire.PiCompletions {
+					wantText = "checkingok"
+				}
+				if got.state != saaswire.PiTurnOK || got.text != wantText || executed != 1 || !reflect.DeepEqual(got.tools, []string{"running", "done"}) {
+					t.Fatalf("turn state=%s error=%s text=%q tools=%v executed=%d", got.state, got.code, got.text, got.tools, executed)
+				}
 			})
 		}
 	}

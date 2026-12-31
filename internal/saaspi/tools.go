@@ -38,6 +38,12 @@ type DeviceTools struct {
 	DeviceFiles bool
 	Call        func(context.Context, string, json.RawMessage) (any, bool)
 	Notify      func(saaswire.PiToolEvent)
+	// Admit asks the platform to admit one call of a device-owned turn and
+	// returns how to report its end. It is nil for pi.send, where the platform
+	// admits calls on the request stream.
+	Admit func(ctx context.Context, name string, size int) (func(failed bool, sent int), error)
+	// Close releases the tool session when a device-owned turn ends.
+	Close func() error
 }
 
 type approval struct {
@@ -80,6 +86,16 @@ type toolTurn struct {
 	ask      bool
 	device   *DeviceTools
 	receipts []toolReceipt
+	// live is set for device-owned turns. It pauses the turn clock while the
+	// owner decides.
+	live *liveTurn
+}
+
+func (t *toolTurn) limit() int {
+	if t.live != nil {
+		return maxTurnCalls
+	}
+	return maxToolCalls
 }
 
 func (m *Manager) toolTurn(id string, in saaswire.PiSend, device *DeviceTools) *toolTurn {
@@ -94,7 +110,7 @@ func (m *Manager) toolTurn(id string, in saaswire.PiSend, device *DeviceTools) *
 	return &toolTurn{manager: m, id: id, ask: in.DeviceMode == "ask", device: device, receipts: []toolReceipt{}}
 }
 
-func (t *toolTurn) confirm(ctx context.Context, call toolCall) bool {
+func (t *toolTurn) confirm(ctx context.Context, call toolCall, n int) bool {
 	m := t.manager
 	p := &approval{id: rand.Text(), answer: make(chan bool, 1), ctx: ctx}
 	m.mu.Lock()
@@ -107,13 +123,30 @@ func (t *toolTurn) confirm(ctx context.Context, call toolCall) bool {
 	m.active[t.id] = f
 	m.mu.Unlock()
 	remaining := chatLimit
-	if deadline, ok := ctx.Deadline(); ok {
+	var expired <-chan time.Time
+	if t.live != nil {
+		// A device-owned turn waits for the owner without spending its budget.
+		t.live.clock.pause()
+		defer t.live.clock.resume()
+		remaining = approvalLimit
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		expired = timer.C
+	} else if deadline, ok := ctx.Deadline(); ok {
 		remaining = time.Until(deadline)
 	}
-	t.device.Notify(saaswire.PiToolEvent{Name: call.Name, State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
+	t.device.Notify(saaswire.PiToolEvent{Call: n, Name: call.Name, State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
 	select {
 	case allowed := <-p.answer:
 		return allowed && ctx.Err() == nil
+	case <-expired:
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if f, ok := m.active[t.id]; ok && f.pending == p {
+			f.pending = nil
+			m.active[t.id] = f
+		}
+		return false
 	case <-ctx.Done():
 		return false
 	}
@@ -127,18 +160,38 @@ func (t *toolTurn) invoke(ctx context.Context, key string, call toolCall) (toolA
 		containsKey(call.Arguments, key) {
 		return toolAnswer{}, ErrChat
 	}
-	if len(t.receipts) >= maxToolCalls {
+	if len(t.receipts) >= t.limit() {
 		return toolAnswer{}, errToolLimit
 	}
 	if err := ctx.Err(); err != nil {
 		return toolAnswer{}, err
 	}
+	// Only watched turns number their calls and preview results. An older
+	// platform strictly decodes the pi.send stream.
+	n := 0
+	if t.live != nil {
+		n = len(t.receipts) + 1
+	}
 	state := "denied"
 	answer := toolAnswer{Text: `{"error":"declined_by_owner","retry":false}`, Failed: true}
 	var size int
-	if !t.ask || t.confirm(ctx, call) {
-		t.device.Notify(saaswire.PiToolEvent{Name: call.Name, State: "running", Bytes: len(call.Arguments)})
+	var output string
+	if !t.ask || t.confirm(ctx, call, n) {
+		report := func(bool, int) {}
+		if t.device.Admit != nil {
+			finish, err := t.device.Admit(ctx, call.Name, len(call.Arguments))
+			if err != nil {
+				return toolAnswer{}, err
+			}
+			report = finish
+		}
+		running := saaswire.PiToolEvent{Call: n, Name: call.Name, State: "running", Bytes: len(call.Arguments)}
+		if t.live != nil {
+			running.Arguments, running.Bytes = call.Arguments, 0
+		}
+		t.device.Notify(running)
 		if err := ctx.Err(); err != nil {
+			report(true, 0)
 			return toolAnswer{}, err
 		}
 		result, failed := t.device.Call(ctx, call.Name, call.Arguments)
@@ -156,13 +209,29 @@ func (t *toolTurn) invoke(ctx context.Context, key string, call toolCall) (toolA
 		if answer.Failed {
 			state = "error"
 		}
+		report(state == "error", size)
+		if t.live != nil {
+			output = preview(answer.Text)
+		}
 	}
-	if err := ctx.Err(); err != nil {
+	// A call that ran is recorded even when the turn was stopped meanwhile.
+	if err := ctx.Err(); err != nil && (t.live == nil || state == "denied") {
 		return toolAnswer{}, err
 	}
 	t.receipts = append(t.receipts, toolReceipt{call.Name, state})
-	t.device.Notify(saaswire.PiToolEvent{Name: call.Name, State: state, Bytes: size})
-	return answer, nil
+	done := saaswire.PiToolEvent{Call: n, Name: call.Name, State: state, Bytes: size, Output: output}
+	if t.live != nil {
+		done.Bytes, done.Arguments = 0, call.Arguments
+	}
+	t.device.Notify(done)
+	return answer, ctx.Err()
+}
+
+func preview(text string) string {
+	if len(text) <= maxPreview {
+		return text
+	}
+	return strings.ToValidUTF8(text[:maxPreview], "") + "…"
 }
 
 // Check decoded JSON strings too. Both the provider and the local encoder

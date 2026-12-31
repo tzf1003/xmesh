@@ -3,6 +3,7 @@ package saaspi
 import (
 	"context"
 	"encoding/hex"
+	stdjson "encoding/json"
 	json "encoding/json/v2"
 	"io"
 	"os"
@@ -16,9 +17,24 @@ import (
 
 const maxState = 512 << 10 // Includes JSON escapes for a full history.
 
+// A turn committed whole by pi.send or pi.chat has only the two texts. A
+// device-owned turn also records how it ended and what happened in order.
 type turn struct {
-	User      string `json:"user"`
-	Assistant string `json:"assistant"`
+	User      string  `json:"user"`
+	Assistant string  `json:"assistant"`
+	State     string  `json:"state,omitzero"`
+	Error     string  `json:"error,omitzero"`
+	Blocks    []block `json:"blocks,omitzero"`
+}
+
+type block struct {
+	Type      string             `json:"type"` // text or tool
+	Text      string             `json:"text,omitzero"`
+	Call      int                `json:"call,omitzero"`
+	Name      string             `json:"name,omitzero"`
+	State     string             `json:"state,omitzero"`
+	Arguments stdjson.RawMessage `json:"arguments,omitzero"`
+	Output    string             `json:"output,omitzero"`
 }
 
 type session struct {
