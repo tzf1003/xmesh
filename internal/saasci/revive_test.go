@@ -2,6 +2,8 @@ package saasci
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,5 +108,21 @@ func TestReviveAdoptedAfterOriginalServiceStops(t *testing.T) {
 	m.revive(now)
 	if a.p == exited || i.state() != "online" {
 		t.Fatal("not restarted")
+	}
+}
+
+func TestIsolatedSlotKeepsOneContainerName(t *testing.T) {
+	t.Setenv("XMESH_SAAS_CI_GITHUB_IMAGE", "ci@sha256:"+strings.Repeat("b", 64))
+	in := sample("github")
+	name := func(dir string) string {
+		cmd, _, err := command(t.Context(), in, dir, daemon(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd.Args[slices.Index(cmd.Args, "--name")+1]
+	}
+	first, other := t.TempDir(), t.TempDir()
+	if name(first) != name(first) || name(first) == name(other) {
+		t.Fatal("a replacement must collide with a surviving container of its own slot only")
 	}
 }

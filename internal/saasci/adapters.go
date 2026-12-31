@@ -2,7 +2,7 @@ package saasci
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -144,7 +144,10 @@ func command(ctx context.Context, in request, dir string, v invocation) (*exec.C
 		if !imageDigest.MatchString(img) || strings.ContainsAny(dir, ",\r\n\"") {
 			return nil, nil, ErrUnavailable
 		}
-		name := "xmesh-ci-" + strings.ToLower(rand.Text())
+		// One name per slot: Docker refuses a second container while an earlier
+		// one which could not be removed still shares the directory.
+		sum := sha256.Sum256([]byte(dir))
+		name := fmt.Sprintf("xmesh-ci-%x", sum[:16])
 		flags := []string{"run", "--rm", "--pull=never", "--name", name, "--init", "--user", containerUser(), "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=1024", "--mount", "type=bind,source=" + dir + ",target=/work", "--workdir", "/work", "--env", "HOME=/work", "--entrypoint", bin}
 		if v.input != "" {
 			flags = append(flags, "--interactive")
