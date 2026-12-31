@@ -192,8 +192,7 @@ func serviceWithControl(ctx context.Context, ext external, backup string,
 		if err != nil {
 			// As in saasdaemon.query, only a service-not-found result
 			// proves absence. A failed observation cannot authorize bootstrap.
-			var exit interface{ ExitCode() int }
-			if errors.As(err, &exit) && exit.ExitCode() == 113 {
+			if serviceMissing(err) {
 				return false, nil
 			}
 			return false, err

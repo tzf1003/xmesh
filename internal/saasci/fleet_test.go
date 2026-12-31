@@ -72,6 +72,7 @@ func sandbox(t *testing.T, handler http.HandlerFunc) *Manager {
 	f.classic = nil
 	f.running = func(context.Context, string, bool) (bool, error) { return false, nil }
 	f.service = func(context.Context, external, string) (handoff, error) { return handoff{}, ErrNotAllowed }
+	f.holds = func(context.Context, external) bool { return false }
 	f.prepare = func(context.Context, request, string, bool) error { return nil }
 	return m
 }

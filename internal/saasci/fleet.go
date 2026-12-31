@@ -40,6 +40,7 @@ type instance struct {
 	processes []*listener
 	lease     *os.File
 	rollback  *adoptionRollback
+	revival   backoff
 }
 
 type fleet struct {
@@ -57,11 +58,12 @@ type fleet struct {
 	start        func(context.Context, request, string, func(string)) (*listener, error)
 	running      func(context.Context, string, bool) (bool, error)
 	service      func(context.Context, external, string) (handoff, error)
+	holds        func(context.Context, external) bool
 }
 
 func openFleet(ctx context.Context, dir string, transport http.RoundTripper, source *saasmigrate.SourceLock) (*fleet, error) {
 	f := &fleet{ctx: ctx, dir: dir, gate: make(chan struct{}, 1), items: map[string]*instance{},
-		roots: filepath.SplitList(os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS")), running: runnerProcess, service: oldService,
+		roots: filepath.SplitList(os.Getenv("XMESH_SAAS_CI_RUNNER_DIRS")), running: runnerProcess, service: oldService, holds: launchdHolds,
 		client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	f.platformTakeover(source.Protects)
 	f.start = startListener
@@ -555,12 +557,7 @@ func (f *fleet) launch(i *instance) error {
 		return errState
 	}
 	for n := 0; n < i.Request.Concurrency; n++ {
-		dir := i.slot(n)
-		if !realDir(dir) || i.ensureWork(n) != nil {
-			i.stop()
-			return errState
-		}
-		p, err := f.start(f.ctx, slotRequest(i.Request, n), dir, f.jobs.handler(slotRequest(i.Request, n)))
+		p, err := f.startSlot(i, n)
 		if err != nil {
 			i.stop()
 			return err
@@ -568,6 +565,13 @@ func (f *fleet) launch(i *instance) error {
 		i.processes = append(i.processes, p)
 	}
 	return nil
+}
+func (f *fleet) startSlot(i *instance, n int) (*listener, error) {
+	dir := i.slot(n)
+	if !realDir(dir) || i.ensureWork(n) != nil {
+		return nil, errState
+	}
+	return f.start(f.ctx, slotRequest(i.Request, n), dir, f.jobs.handler(slotRequest(i.Request, n)))
 }
 func (f *fleet) change(ctx context.Context, id, action string) string {
 	i := f.items[id]
