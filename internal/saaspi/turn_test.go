@@ -277,6 +277,11 @@ func TestTurnHistoryKeepsLongReplies(t *testing.T) {
 	if !cut.Truncated || size >= historyBudget || len(cut.Blocks) != 2 || cut.Blocks[0].Name != "sys_info" || cut.Blocks[1].Text == "" {
 		t.Fatal("oversized message", cut.Truncated, size, len(cut.Blocks))
 	}
+	many := message{Role: "assistant", Blocks: slices.Repeat([]block{{Type: "tool", Name: "sys_info", State: "done"}}, 9000)}
+	many.Calls = turn{Blocks: many.Blocks}.calls()
+	if cut, size = many.fit(historyBudget - 1); size >= historyBudget || len(cut.Blocks) == 0 {
+		t.Fatal("tool records alone", size, len(cut.Blocks))
+	}
 }
 
 // History is measured as it is sent: markup never makes a conversation

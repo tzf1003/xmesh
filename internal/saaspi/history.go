@@ -272,7 +272,13 @@ func (v message) fit(limit int) (message, int) {
 				longest = &v.Blocks[i].Text
 			}
 		}
-		*longest = strings.ToValidUTF8((*longest)[:len(*longest)*3/4], "") + "…"
+		if len(*longest) > 16 {
+			*longest = strings.ToValidUTF8((*longest)[:len(*longest)*3/4], "") + "…"
+			continue
+		}
+		// Only tool records are left, carried over many redos. Keep the newest.
+		v.Blocks = v.Blocks[(len(v.Blocks)+1)/2:]
+		v.Calls = v.Calls[(len(v.Calls)+1)/2:]
 	}
 	return v, n
 }
