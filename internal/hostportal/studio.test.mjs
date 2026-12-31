@@ -603,11 +603,14 @@ test('Pi keeps asking for a lost turn until the device says it never got it', as
 });
 
 test('Pi opens the last conversation again and shows the answer a failed redo left in place', async t => {
+  let redos = 0;
   const { page, click, field, calls } = await setup(t, 'pi/a', {
     'pi.profiles': liveProfiles, 'pi.start': started,
     'pi.history': r => r.fulfill({ json: { result: { messages: [{ role: 'user', text: '原问题' },
-      { role: 'assistant', text: '原回复', blocks: [{ type: 'tool', call: 1, name: 'fs_read', state: 'done' }, { type: 'text', text: '原回复' }] }] } } }),
-    'pi.watch': r => finished(r, [{ seq: 1, text: '半' }], { state: 'failed', error: 'pi_rate_limited', kept: true }),
+      { role: 'assistant', text: '', truncated: true,
+        blocks: [{ type: 'tool', call: 1, name: 'fs_read', state: 'done' }, { type: 'text', text: '原回复' }] }] } } }),
+    'pi.watch': r => finished(r, [{ seq: 1, text: '半' }], redos++ ? { state: 'stopped', kept: true } :
+      { state: 'failed', error: 'pi_rate_limited', kept: true }),
   });
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('新对话');
   await page.getByText('原会话').click();
@@ -615,6 +618,10 @@ test('Pi opens the last conversation again and shows the answer a failed redo le
   await click('重新生成');
   await expect(page.getByRole('alert')).toContainText('原来的内容已保留。模型服务限流');
   await expect(page.locator('.st-reply')).toContainText('原回复');
+  await expect(page.getByText('内容过长，这里只显示一部分。')).toBeVisible();
+  // Stopping a redo is noted under the answer, not raised as an error.
+  await click('重新生成');
+  await expect(page.locator('.st-turn-state')).toHaveText('已停止，原来的内容已保留。');
   await page.reload();
   await expect(page.locator('.st-reply')).toContainText('原回复');
   // A new message leaves the saved operations in the transcript.
@@ -627,7 +634,7 @@ test('Pi opens the last conversation again and shows the answer a failed redo le
   await expect(page.locator('.st-session')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('新对话');
   await expect(field('text')).toBeEnabled();
-  assert.equal(calls.filter(c => c.action === 'pi.history').length, 4);
+  assert.equal(calls.filter(c => c.action === 'pi.history').length, 5);
 });
 
 test('Pi distinguishes a model reply from actual tool activity', async t => {

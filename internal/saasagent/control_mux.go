@@ -142,7 +142,7 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 				r = r.WithTakeoverDiagnostic()
 			}
 			if code == "" {
-				raw, err := json.Marshal(result)
+				raw, err := saaswire.Marshal(result)
 				if err != nil || len(raw) > saaswire.MaxMessage-256 {
 					r.Error = "agent_failed"
 				} else {

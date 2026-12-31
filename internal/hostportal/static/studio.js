@@ -1631,6 +1631,7 @@ async function conversations(v) {
     else turn.body.text(message.text);
     if (!message.blocks?.length && message.calls) turn.body.node.prepend(receipts(message.calls));
     end(turn, message.state || 'ok', message.error);
+    if (message.truncated) turn.body.node.after(note('内容过长，这里只显示一部分。完整内容保存在设备上。'));
     return turn.node;
   }
 
@@ -1748,8 +1749,13 @@ async function conversations(v) {
     // A redo that failed or was stopped leaves the earlier answer saved.
     if (done.kept && current) {
       await loadHistory(current, 0, true).catch(v.report);
-      v.report(new Hint(done.state === 'stopped' ? '已停止，原来的内容已保留。' :
-        `这次没有成功，原来的内容已保留。${errors.get(done.error) || ''}`));
+      // Stopping was the owner's own choice, so it is not reported as an error.
+      const newest = thread.lastElementChild?.querySelector('.st-turn-state');
+      if (done.state !== 'stopped') v.report(new Hint(`这次没有成功，原来的内容已保留。${errors.get(done.error) || ''}`));
+      else if (newest) {
+        newest.textContent = '已停止，原来的内容已保留。';
+        newest.hidden = false;
+      }
     }
     await fetchList(index).catch(v.report);
     const item = sessions.find(s => current ? sessionID(s) === sessionID(current) : false);

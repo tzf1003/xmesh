@@ -105,7 +105,7 @@ func (s *Service) serveControl(parent context.Context, ws *websocket.Conn) {
 			}
 			reply := saaswire.Reply{ID: cmd.ID, Error: code}
 			if code == "" {
-				raw, err := json.Marshal(result)
+				raw, err := saaswire.Marshal(result)
 				if err != nil || len(raw) > saaswire.MaxMessage-256 {
 					reply.Error = "agent_failed"
 				} else {

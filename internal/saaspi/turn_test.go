@@ -62,7 +62,12 @@ func startTurn(t *testing.T, m *Manager, in saaswire.PiSend, device *DeviceTools
 func lastMessage(t *testing.T, m *Manager, session string) message {
 	t.Helper()
 	list := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session})["messages"].([]message)
-	return list[len(list)-1]
+	last := list[len(list)-1]
+	// A recorded turn sends its words once, in the blocks.
+	for _, b := range last.Blocks {
+		last.Text += b.Text
+	}
+	return last
 }
 
 func chunk(w http.ResponseWriter, text string) {
@@ -232,6 +237,45 @@ func TestTurnSplitsLargeReplies(t *testing.T) {
 	id, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, Text: "longer"}, nil)
 	if got = watch(t, m, id, 0); got.state != saaswire.PiTurnLength || len(got.text) <= maxTurnText-utf8.UTFMax || !strings.HasPrefix(reply, got.text) {
 		t.Fatal("cut reply", got.state, len(got.text))
+	}
+}
+
+// A long reply full of markup reads back whole, with what it ran.
+func TestTurnHistoryKeepsLongReplies(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	defer m.Close()
+	row := "      <li class=\"item\"><a href=\"/items/1\">Item number one</a></li>\n"
+	reply := strings.Repeat(row, 80_000/len(row))
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), "tool_call_id") {
+			sse(w, map[string]string{"content": reply}, "stop")
+			return
+		}
+		sse(w, json.RawMessage(`{"tool_calls":[{"id":"call_1","index":0,"type":"function","function":{"name":"sys_info","arguments":"{}"}}]}`), "tool_calls")
+	})
+	device := &DeviceTools{Platform: "linux", Specs: []ToolSpec{{"sys_info", "System info", json.RawMessage(`{"type":"object","properties":{}}`)}},
+		Call: func(context.Context, string, json.RawMessage) (any, bool) {
+			return map[string]string{"hostname": "box"}, false
+		},
+		Notify: func(saaswire.PiToolEvent) {},
+	}
+	id, session := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, ProfileRevision: p.Revision, Text: "page", DeviceMode: "full", ModeRevision: strings.Repeat("a", 32), Tools: []string{"sys_info"}}, device)
+	watch(t, m, id, 0)
+	history := call(t, m, "pi.history", saaswire.PiHistory{SessionID: session})
+	last := lastMessage(t, m, session)
+	if last.Truncated || last.Text != reply || len(last.Blocks) != 2 || !strings.Contains(last.Blocks[0].Output, "box") {
+		t.Fatal("long reply", last.Truncated, len(last.Text), len(reply), len(last.Blocks))
+	}
+	if raw, err := saaswire.Marshal(history); err != nil || len(raw) > saaswire.MaxMessage-4<<10 {
+		t.Fatal("history does not fit", len(raw), err)
+	}
+	// What can never fit keeps its tool records and says that it was cut.
+	cut, size := message{Role: "assistant", Blocks: []block{{Type: "tool", Call: 1, Name: "sys_info", State: "done", Output: "box"},
+		{Type: "text", Text: strings.Repeat("\x1b", maxTurnText)}}}.fit()
+	if !cut.Truncated || size > maxHistoryMessage || len(cut.Blocks) != 2 || cut.Blocks[0].Name != "sys_info" || cut.Blocks[1].Text == "" {
+		t.Fatal("oversized message", cut.Truncated, size, len(cut.Blocks))
 	}
 }
 

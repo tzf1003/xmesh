@@ -136,7 +136,7 @@ NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`appro
 `pi.profiles` 返回 `live_turns: true`（设备能力 `pi.v3`）时，控制台让设备持有整轮回复，浏览器只负责观看。没有这个标记的 Agent 继续用 `pi.send`。
 
 - `pi.start` 走 `POST /v1/pi/chat`，输入与 `pi.send` 相同，`regenerate: true` 可以和 `device_mode` 同时使用。设备完成参数、配置版本和凭据检查后立即返回 `{turn_id, session}`，`turn_id` 等于请求 ID。响应丢失时，客户端直接用自己的请求 ID 续看，只有设备连续几次回答 `pi_turn_gone` 且会话记录里也没有这一轮时，才把文字放回输入框。
-- `pi.watch` 走 `POST /v1/pi/watch`，提交 `device_id`、`action` 和 `input: {turn_id, after}`。响应是 NDJSON：`{"event": …}` 行先补发序号大于 `after` 的事件，再实时发送，最后一行是 `{"result": {state, seq}}` 或 `{"error": 代码}`。空行用于保活，间隔不超过 15 秒，控制台超过 40 秒没收到任何数据就中止请求并按序号续看，页面重新可见或网络恢复时超过 20 秒即续看。单个 `text` 事件不超过 32 KiB。单次最长约 9 分钟，`state` 仍是 `running` 或 `approval` 时用最后的序号再次请求。事件带 `text`、`tool` 或 `end` 之一。轮次结束约 10 分钟后返回 `pi_turn_gone`，客户端改读 `pi.history`。
+- `pi.watch` 走 `POST /v1/pi/watch`，提交 `device_id`、`action` 和 `input: {turn_id, after}`。响应是 NDJSON：`{"event": …}` 行先补发序号大于 `after` 的事件，再实时发送，最后一行是 `{"result": {state, seq}}` 或 `{"error": 代码}`。空行用于保活，间隔不超过 15 秒，控制台超过 40 秒没收到任何数据就中止请求并按序号续看，页面重新可见或网络恢复时超过 20 秒即续看。单个 `text` 事件不超过 32 KiB。`pi.history` 里带 `blocks` 的消息 `text` 为空，正文只在 `blocks` 里发一次。单条消息仍放不下一次回复时会缩减并带 `truncated: true`，页面写明只显示一部分。单次最长约 9 分钟，`state` 仍是 `running` 或 `approval` 时用最后的序号再次请求。事件带 `text`、`tool` 或 `end` 之一。轮次结束约 10 分钟后返回 `pi_turn_gone`，客户端改读 `pi.history`。
 - 停止和确认仍用 `pi.stop`、`pi.approve`，`request_id` 填轮次 ID。浏览器断开、刷新或关闭不影响轮次。
 - `pi.sessions` 为进行中的会话附带 `turn_id` 和 `state`。`pi.history` 为进行中的轮次附带 `turn: {turn_id, state, user}`，已保存的助手消息带 `state`、`error` 和按发生顺序排列的 `blocks`。进行中的会话不能删除。
 - 结束状态为 `ok`、`length`、`stopped`、`failed` 或 `interrupted`。已写出的内容在任何状态下都会保存。超过输出上限的回复里如果带工具调用，该调用不执行。

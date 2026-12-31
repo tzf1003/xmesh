@@ -2,7 +2,6 @@ package saaspi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -18,8 +17,12 @@ import (
 // The per-file safety limit rejects an append atomically. It never trims old turns.
 const maxThread = 128 << 20
 
-// maxHistoryMessage keeps any single message inside one management reply.
-const maxHistoryMessage = 120 << 10
+// historyBudget leaves room in one management reply for everything around the
+// messages. One message may use all of it.
+const (
+	historyBudget     = saaswire.MaxMessage - 32<<10
+	maxHistoryMessage = historyBudget - 1
+)
 
 type summary struct {
 	ID        string    `json:"id"`
@@ -239,15 +242,22 @@ type message struct {
 	State  string        `json:"state,omitempty"`
 	Error  string        `json:"error,omitempty"`
 	Blocks []block       `json:"blocks,omitempty"`
+	// Truncated marks a message that did not fit; the device still has all of it.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
-// fit drops tool detail, oldest kinds first, until one message fits a reply.
+// fit sends the words once and, only if a message is still too large for a
+// reply, drops tool detail and then shortens the longest text.
 func (v message) fit() (message, int) {
-	size := func() int { raw, _ := json.Marshal(v); return len(raw) }
+	if len(v.Blocks) > 0 {
+		v.Text = "" // The blocks hold the same words in order.
+	}
+	size := func() int { raw, _ := saaswire.Marshal(v); return len(raw) }
 	n := size()
 	if n <= maxHistoryMessage {
 		return v, n
 	}
+	v.Truncated = true
 	v.Blocks = slices.Clone(v.Blocks)
 	for i := range v.Blocks {
 		v.Blocks[i].Output = ""
@@ -258,12 +268,14 @@ func (v message) fit() (message, int) {
 	for i := range v.Blocks {
 		v.Blocks[i].Arguments = nil
 	}
-	if n = size(); n <= maxHistoryMessage {
-		return v, n
-	}
-	v.Blocks = nil
 	for n = size(); n > maxHistoryMessage; n = size() {
-		v.Text = strings.ToValidUTF8(v.Text[:len(v.Text)/2], "") + "…"
+		longest := &v.Text
+		for i := range v.Blocks {
+			if len(v.Blocks[i].Text) > len(*longest) {
+				longest = &v.Blocks[i].Text
+			}
+		}
+		*longest = strings.ToValidUTF8((*longest)[:len(*longest)*3/4], "") + "…"
 	}
 	return v, n
 }
@@ -298,7 +310,11 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 		q.Limit = 64
 	}
 	messages := []message{}
-	budget := saaswire.MaxMessage - 32<<10
+	budget := historyBudget
+	if running {
+		raw, _ := saaswire.Marshal(live.user)
+		budget -= len(raw)
+	}
 	for i := end - 1; i >= 0 && len(messages) < q.Limit; i-- {
 		t := s.History[i/2]
 		v := message{Role: "user", Text: t.User}

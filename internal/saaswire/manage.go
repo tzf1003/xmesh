@@ -3,6 +3,7 @@
 package saaswire
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -174,8 +175,21 @@ func ErrorCode(code string) string {
 	}
 }
 
+// Marshal encodes a management message. It leaves <, > and & as they are: the
+// six byte escapes would triple the size of replies full of markup, and no
+// reader of these messages embeds them in a page unparsed.
+func Marshal(data any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(data); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 func Send(parent context.Context, ws *websocket.Conn, data any) error {
-	raw, err := json.Marshal(data)
+	raw, err := Marshal(data)
 	if err != nil || len(raw) > MaxMessage {
 		return errors.New("invalid agent message")
 	}
