@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tzf1003/xmesh/internal/filelock"
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
@@ -24,7 +25,6 @@ const (
 	turnBudget        = 30 * time.Minute
 	approvalLimit     = 24 * time.Hour
 	draftEvery        = 3 * time.Second
-	draftStale        = 10 * time.Second
 	turnRetention     = 10 * time.Minute
 	frameEvery        = 40 * time.Millisecond
 	frameBatch        = 16
@@ -90,6 +90,8 @@ type liveTurn struct {
 	entry   turn
 	state   string
 	ended   bool
+	// drafted counts the events covered by the draft on disk.
+	drafted int
 }
 
 // snapshot is a copy of a running turn for lists and history.
@@ -302,6 +304,12 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 	revoke := func() { cancel(errConflict) }
 	var t task
 	live := &liveTurn{id: id, changed: make(chan struct{}), state: saaswire.PiTurnRunning}
+	held := false
+	defer func() {
+		if held {
+			m.releaseTurns()
+		}
+	}()
 	err := m.locked(ctx, func() error {
 		if m.base.Err() != nil {
 			return ErrState
@@ -327,6 +335,10 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		if len(m.liveTurns()) >= maxLiveTurns {
 			return errBusy
 		}
+		if err := m.holdTurns(ctx); err != nil {
+			return err
+		}
+		held = true
 		return m.begin(id, flight{profile: in.ProfileID, session: live.session.ID, cancel: stop, revoke: revoke}, limit)
 	})
 	if err != nil {
@@ -334,24 +346,17 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		return nil, err
 	}
 	live.entry = turn{User: t.request.Text, State: saaswire.PiTurnInterrupted}
-	if in.Regenerate {
-		// Earlier device operations stay on record when an answer is redone.
-		for _, b := range t.source.History[len(t.source.History)-1].Blocks {
-			if b.Type == "tool" {
-				b.Call = -1
-				live.entry.Blocks = append(live.entry.Blocks, b)
-			}
-		}
-	}
 	var tools *toolTurn
 	if in.DeviceMode != "" {
+		if device != nil {
+			device.Notify = live.tool
+		}
 		if tools = m.toolTurn(id, in, device); tools == nil {
 			m.finish(id)
 			cancel(errToolsUnavailable)
 			return nil, errToolsUnavailable
 		}
 		tools.live = live
-		device.Notify = live.tool
 		t.request.Tools = device.Specs
 		t.request.Platform = device.Platform
 		t.request.DeviceFiles = device.DeviceFiles
@@ -365,10 +370,12 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 	}
 	m.turns[id] = live
 	m.mu.Unlock()
-	m.writeDraft(live, in.Regenerate)
+	m.writeDraft(live, in.Regenerate, saaswire.PiTurnInterrupted, "")
 	m.running.Add(1)
+	held = false
 	go func() {
 		defer m.running.Done()
+		defer m.releaseTurns()
 		defer cancel(nil)
 		if device != nil && device.Close != nil {
 			defer device.Close()
@@ -390,7 +397,9 @@ func (m *Manager) runTurn(ctx context.Context, live *liveTurn, t task, tools *to
 			case <-quit:
 				return
 			case <-tick.C:
-				m.writeDraft(live, in.Regenerate)
+				if live.unsaved() {
+					m.writeDraft(live, in.Regenerate, saaswire.PiTurnInterrupted, "")
+				}
 			}
 		}
 	}()
@@ -412,10 +421,10 @@ func (m *Manager) runTurn(ctx context.Context, live *liveTurn, t task, tools *to
 	}
 	if err != nil {
 		state, code = outcome(context.Cause(ctx), err)
-	} else if live.empty() {
+	} else if state == saaswire.PiTurnOK && live.empty() {
 		state, code = saaswire.PiTurnFailed, "pi_failed"
 	}
-	if saveErr := m.commit(live, t, in, state, code); saveErr != nil {
+	if saveErr := m.commit(live, in, state, code); saveErr != nil {
 		state, code = saaswire.PiTurnFailed, "pi_failed"
 		var fixed codeError
 		if errors.As(saveErr, &fixed) {
@@ -490,31 +499,30 @@ func (t *liveTurn) record(state, code string) (thread, turn) {
 }
 
 // commit appends the finished turn to the session as it is on disk now, so a
-// rename made meanwhile survives.
-func (m *Manager) commit(live *liveTurn, t task, in saaswire.PiSend, state, code string) error {
+// rename made meanwhile survives. The draft stays until the text is safe.
+func (m *Manager) commit(live *liveTurn, in saaswire.PiSend, state, code string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	m.writeDraft(live, in.Regenerate, state, code)
 	session, entry := live.record(state, code)
 	return m.locked(ctx, func() error {
-		defer m.removeDraft(live.id)
 		// A redone answer that produced nothing keeps the earlier one.
-		if in.Regenerate && entry.Assistant == "" && state != saaswire.PiTurnOK && len(entry.Blocks) == keptBlocks(t) {
+		if in.Regenerate && entry.Assistant == "" && len(entry.Blocks) == 0 && state != saaswire.PiTurnOK {
+			m.removeDraft(live.id)
 			return nil
 		}
-		return m.merge(ctx, session, live.index, in.Regenerate, entry)
+		err := m.merge(ctx, session, live.index, in.Regenerate, entry)
+		if settled(err) {
+			m.removeDraft(live.id)
+		}
+		return err
 	})
 }
 
-func keptBlocks(t task) int {
-	n := 0
-	if len(t.source.History) > 0 {
-		for _, b := range t.source.History[len(t.source.History)-1].Blocks {
-			if b.Type == "tool" {
-				n++
-			}
-		}
-	}
-	return n
+// settled reports that a draft has nothing left to contribute: it was saved,
+// its session is gone, or the session already moved past it.
+func settled(err error) bool {
+	return err == nil || errors.Is(err, errConflict) || errors.Is(err, ErrInvalid)
 }
 
 // merge writes one turn at position index of a session. The caller holds the lock.
@@ -548,17 +556,60 @@ type draft struct {
 
 func draftFile(id string) string { return "draft-" + id + ".json" }
 
-// writeDraft is best effort. Its modification time tells other readers that
-// the turn is still alive, so it is rewritten even when nothing changed.
-func (m *Manager) writeDraft(live *liveTurn, replace bool) {
+// writeDraft is best effort.
+func (m *Manager) writeDraft(live *liveTurn, replace bool, state, code string) {
 	ctx, cancel := context.WithTimeout(context.Background(), draftEvery)
 	defer cancel()
-	session, entry := live.record(saaswire.PiTurnInterrupted, "")
-	_ = m.save(ctx, draftFile(live.id), draft{session, live.index, replace, entry}, maxThread)
+	live.mu.Lock()
+	covered := len(live.events)
+	live.mu.Unlock()
+	session, entry := live.record(state, code)
+	if m.save(ctx, draftFile(live.id), draft{session, live.index, replace, entry}, maxThread) == nil {
+		live.mu.Lock()
+		live.drafted = covered
+		live.mu.Unlock()
+	}
+}
+
+func (t *liveTurn) unsaved() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.drafted < len(t.events)
 }
 
 func (m *Manager) removeDraft(id string) {
 	_ = os.Remove(filepath.Join(m.dir, draftFile(id)))
+}
+
+// turnsLock marks the process that owns the drafts. It is held while any turn
+// runs, so whoever can take it knows every other draft was abandoned.
+const turnsLock = "turns.lock"
+
+func (m *Manager) tryTurnsLock(ctx context.Context) (*os.File, error) {
+	return filelock.AcquireWithWait(ctx, filepath.Join(m.dir, turnsLock), 0)
+}
+
+func (m *Manager) holdTurns(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.holders == 0 {
+		lock, err := m.tryTurnsLock(ctx)
+		if err != nil {
+			return errBusy
+		}
+		m.lock = lock
+	}
+	m.holders++
+	return nil
+}
+
+func (m *Manager) releaseTurns() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.holders--; m.holders == 0 {
+		_ = m.lock.Close()
+		m.lock = nil
+	}
 }
 
 // recover saves turns whose process ended without finishing them. The caller
@@ -568,29 +619,45 @@ func (m *Manager) recover(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	var drafts []string
 	for _, f := range entries {
-		id, ok := strings.CutPrefix(f.Name(), "draft-")
-		if !ok {
-			continue
+		if id, ok := strings.CutPrefix(f.Name(), "draft-"); ok {
+			if id, ok = strings.CutSuffix(id, ".json"); ok {
+				drafts = append(drafts, id)
+			}
 		}
-		if id, ok = strings.CutSuffix(id, ".json"); !ok {
-			continue
+	}
+	if len(drafts) == 0 {
+		return
+	}
+	m.mu.Lock()
+	ours := m.holders > 0
+	m.mu.Unlock()
+	if !ours {
+		lock, err := m.tryTurnsLock(ctx)
+		if err != nil {
+			return // Another process is running these turns.
 		}
+		defer lock.Close()
+	}
+	for _, id := range drafts {
 		m.mu.Lock()
-		_, running := m.turns[id]
+		_, running := m.active[id]
 		m.mu.Unlock()
-		info, err := f.Info()
-		if running || err != nil || time.Since(info.ModTime()) < draftStale {
+		if running {
 			continue
 		}
 		var d draft
-		if m.load(draftFile(id), maxThread, &d) == nil && d.Index >= 0 && d.Turn.valid() && saaswire.PiTitleValid(d.Session.Title) {
-			// An empty regeneration keeps the earlier answer. A conflict means the
-			// turn was already saved.
-			if !d.Replace || d.Turn.Assistant != "" {
-				_ = m.merge(ctx, d.Session, d.Index, d.Replace, d.Turn)
-			}
+		if m.load(draftFile(id), maxThread, &d) != nil || d.Index < 0 || !d.Turn.valid() || !saaswire.PiTitleValid(d.Session.Title) {
+			continue
 		}
-		m.removeDraft(id)
+		// An empty redo keeps the earlier answer.
+		err := error(nil)
+		if !d.Replace || d.Turn.Assistant != "" || len(d.Turn.Blocks) > 0 {
+			err = m.merge(ctx, d.Session, d.Index, d.Replace, d.Turn)
+		}
+		if settled(err) {
+			m.removeDraft(id)
+		}
 	}
 }

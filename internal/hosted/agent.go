@@ -67,7 +67,7 @@ func (p *Platform) agentRelay(w http.ResponseWriter, r *http.Request) {
 			if current && t.control != nil {
 				t.control.recordMetrics(t.id, id, grant.Generation, m)
 			}
-		})
+		}, func(a saaswire.PiAdmission) { t.piAdmission(ch, id, a) })
 	} else {
 		ch.replies = saaswire.Pump[saaswire.Reply](ctx, cancel, ws)
 	}

@@ -103,7 +103,8 @@ function transport(endpoint, api, authenticated, streaming, onComplete, live) {
         response = await fetch(request, { redirect: 'error', signal: AbortSignal.any([request.signal, idle.signal]) });
       } catch (error) {
         idle.stop();
-        if (!request.signal.aborted) live.fail(idle.signal.aborted ? 'pi_timeout' : 'pi_provider_unavailable');
+        if (idle.signal.aborted) live.fail('pi_timeout');
+        else if (!request.signal.aborted) live.fail('pi_provider_unavailable');
         throw error;
       }
       if (!response.ok || !response.body) {
@@ -306,14 +307,18 @@ async function chat({ provider, protocol, model: id, baseUrl, apiKey, history, t
         !live && !device && !streaming ? text => { reply = text; } : undefined, watched);
       return stream(model, context, {
         signal: opts.signal, fetch: send, apiKey: apiKey || 'anonymous', maxTokens: model.maxTokens,
-        temperature, reasoning, maxRetries: 0, timeoutMs, cacheRetention: 'none',
+        temperature, reasoning, maxRetries: 0, cacheRetention: 'none',
+        // A watched turn has its own idle timer. The SDK's must not beat it.
+        timeoutMs: live ? timeoutMs + 60_000 : timeoutMs,
         // Keep the configured cap even on compatible gateways with smaller limits.
         onPayload(payload) {
           if (stream === responses) payload.max_output_tokens = maxTokens;
         },
       });
     },
-    finishTurn: device ? undefined : () => ({ action: 'end' }),
+    // A watched turn ends at the output limit: a call cut off there is never run,
+    // and asking again would only repeat the same oversized request.
+    finishTurn: ({ message }) => !device || live && message.stopReason === 'length' ? { action: 'end' } : undefined,
   });
   let bytes = 0;
   const write = piece => {
@@ -341,7 +346,8 @@ async function chat({ provider, protocol, model: id, baseUrl, apiKey, history, t
     await prompt.catch(() => {});
     const last = agent.state.messages.at(-1);
     const answered = last?.role === 'assistant' && !last.content.some(part => part.type === 'toolCall');
-    if (full || answered && last.stopReason === 'length') return { end: 'length' };
+    const truncated = agent.state.messages.findLast(message => message.role === 'assistant')?.stopReason === 'length';
+    if (full || truncated && !failure) return { end: 'length' };
     if (!failure && answered && last.stopReason === 'stop' &&
         (stream !== responses || last.rawStopReason === 'completed') &&
         (stream !== completions || last.rawStopReason === 'stop')) return { end: 'stop' };

@@ -135,6 +135,9 @@ func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit fun
 	switch cmd.Action {
 	case "status", "pi.profiles", "pi.history", "pi.sessions", "ci.list", "ci.status", "connector.status":
 		return s.dispatch(ctx, cmd)
+	case "pi.watch":
+		// Read only and repeatable: nothing to deduplicate or retain.
+		return s.dispatchStream(ctx, cmd, emit)
 	}
 	s.recentMu.Lock()
 	defer s.recentMu.Unlock()

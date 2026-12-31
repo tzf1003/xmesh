@@ -36,6 +36,7 @@ const controlSchema = `
 PRAGMA secure_delete=ON;
 CREATE TABLE IF NOT EXISTS metadata(tenant TEXT,device TEXT,generation INTEGER,rev INTEGER,data BLOB,PRIMARY KEY(tenant,device));
 CREATE TABLE IF NOT EXISTS pi_modes(tenant TEXT,device TEXT,generation INTEGER,data BLOB NOT NULL,PRIMARY KEY(tenant,device,generation));
+CREATE TABLE IF NOT EXISTS pi_calls(tenant TEXT,id TEXT,at INTEGER,PRIMARY KEY(tenant,id));
 CREATE TABLE IF NOT EXISTS commands(tenant TEXT,device TEXT,generation INTEGER,id TEXT,digest BLOB,answer BLOB,PRIMARY KEY(tenant,device,generation,id));
 CREATE TABLE IF NOT EXISTS receipts(tenant TEXT,key TEXT,digest BLOB,answer BLOB,PRIMARY KEY(tenant,key));
 CREATE TABLE IF NOT EXISTS verifier(data BLOB NOT NULL);

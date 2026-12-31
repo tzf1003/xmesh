@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -48,6 +49,8 @@ type Manager struct {
 	active map[string]flight
 	// Turns started with pi.start run under the manager, not under a request.
 	turns   map[string]*liveTurn
+	holders int
+	lock    *os.File
 	running sync.WaitGroup
 	base    context.Context
 	close   context.CancelCauseFunc

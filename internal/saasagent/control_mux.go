@@ -21,12 +21,17 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 	var mu sync.Mutex
 	pending := map[string]context.CancelFunc{}
 	receipts := make(map[string]chan struct{})
+	// Watches only forward events, so they do not take command slots.
+	watches := 0
 	ws.SetReadLimit(saaswire.MaxMessage)
 	send := func(r saaswire.Reply) {
 		if saaswire.Send(ctx, ws, r) != nil {
 			cancel()
 		}
 	}
+	resend, detach := s.gate.attach(send)
+	defer detach()
+	wg.Go(resend)
 	changed := make(chan struct{}, 1)
 	wg.Go(func() { s.reportMetrics(ctx, send) })
 	wg.Go(func() {
@@ -57,6 +62,17 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 			target.Cancel(cmd.ID)
 			continue
 		}
+		if cmd.Action == "control.refused" {
+			var refusal saaswire.PiRefusal
+			if !saaswire.Decode(cmd.Input, &refusal) || refusal.Error == "" {
+				return
+			}
+			s.gate.answer(cmd.ID, refusal.Error)
+			continue
+		}
+		if cmd.Action == "control.received" && s.gate.answer(cmd.ID, "") {
+			continue
+		}
 		mu.Lock()
 		if cmd.Action == "control.received" {
 			if ready := receipts[cmd.ID]; ready != nil {
@@ -77,13 +93,17 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 			mu.Unlock()
 			return
 		}
-		if len(pending) >= 16 {
+		watch := cmd.Action == "pi.watch"
+		if !watch && len(pending)-watches >= 16 || watch && watches >= 32 {
 			mu.Unlock()
 			send(saaswire.Reply{ID: cmd.ID, Error: "agent_busy"})
 			continue
 		}
 		call, stop := context.WithTimeout(ctx, saaswire.CommandTimeout(cmd.Action)-5*time.Second)
 		pending[cmd.ID] = stop
+		if watch {
+			watches++
+		}
 		mu.Unlock()
 		wg.Go(func() {
 			defer stop()
@@ -93,7 +113,7 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 				result, code = target.Command(cmd)
 			} else {
 				result, code = s.onceStream(call, cmd, func(frame saaswire.Reply) {
-					if (frame.Delta != "" || frame.PiTool != nil) && call.Err() == nil {
+					if (frame.Delta != "" || frame.PiTool != nil || frame.PiEvent != nil) && call.Err() == nil {
 						frame.ID = cmd.ID
 						// A separate one-use receipt gates each local invocation on
 						// current platform admission in every execution mode.
@@ -131,6 +151,9 @@ func (s *Service) serveMux(parent context.Context, ws *websocket.Conn, target *s
 			}
 			mu.Lock()
 			delete(pending, cmd.ID)
+			if watch {
+				watches--
+			}
 			var received chan struct{}
 			if code == "" && (cmd.Action == "service.relaunch" || cmd.Action == "update.apply") {
 				received = make(chan struct{})

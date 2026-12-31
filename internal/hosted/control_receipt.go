@@ -15,7 +15,7 @@ import (
 // live exclusively on the device and are excluded from these receipts.
 func durableAction(action string) bool {
 	switch action {
-	case "service.startup", "service.restart", "service.reload", "service.relaunch", "update.apply", "config.apply", "config.rollback", "ci.bind", "ci.unbind", "ci.remove", "ci.restart", "ci.repair", "ci.upgrade", "ci.pause", "ci.resume", "ci.drain", "pi.send", "pi.chat", "pi.delete", "pi.rename", "pi.reset", "pi.configure", "connector.enable", "connector.disable", "connector.reauthorize":
+	case "service.startup", "service.restart", "service.reload", "service.relaunch", "update.apply", "config.apply", "config.rollback", "ci.bind", "ci.unbind", "ci.remove", "ci.restart", "ci.repair", "ci.upgrade", "ci.pause", "ci.resume", "ci.drain", "pi.send", "pi.start", "pi.chat", "pi.delete", "pi.rename", "pi.reset", "pi.configure", "connector.enable", "connector.disable", "connector.reauthorize":
 		return true
 	}
 	return false
