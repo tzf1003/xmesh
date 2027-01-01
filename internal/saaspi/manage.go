@@ -260,6 +260,8 @@ type task struct {
 	// files are the uploads of the message being sent; auto marks one that
 	// carries nothing else.
 	files []attachment
+	// inContext is every file this request still carries, from earlier messages too.
+	inContext []attachment
 	auto  bool
 	// reader is set when some attached file is not wholly in the context.
 	reader *attachmentTools
@@ -348,8 +350,13 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (t
 			output = min(output, p.ContextWindow/2)
 		}
 	}
+	window := contextWindow(p.ContextWindow, in.Model)
+	// A small model from the catalog must still have room for the question.
+	if p.ContextWindow == 0 && window > 0 {
+		output = min(output, window/2)
+	}
 	vision := m.visionChoices().of(in.ProfileID, in.Model) != visionNo
-	input, err := m.compose(p.PiProfile, in.Text, t.auto, t.files, history, carried, output, vision)
+	input, err := m.compose(window, in.Text, t.auto, t.files, history, carried, output, vision)
 	if err != nil {
 		return t, err
 	}
@@ -375,11 +382,11 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (t
 			return t, ErrInvalid
 		}
 	}
-	t.profileView, t.reader = p, input.reader
+	t.profileView, t.reader, t.inContext = p, input.reader, input.files
 	t.request = request{
 		Provider: p.Provider, Protocol: p.Protocol, BaseURL: apiRoot(p.PiProfile),
 		Model: in.Model, APIKey: key, History: input.history, Text: input.text, Parts: input.parts, Vision: vision,
-		Temperature: p.Temperature, MaxTokens: output, ContextWindow: p.ContextWindow,
+		Temperature: p.Temperature, MaxTokens: output, ContextWindow: window,
 		Reasoning: p.Reasoning, TimeoutMS: p.TimeoutSeconds * 1000, Stream: p.Stream,
 	}
 	// saved is the question as the conversation keeps it.

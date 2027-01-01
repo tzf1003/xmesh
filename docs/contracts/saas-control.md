@@ -161,7 +161,7 @@ NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`appro
 
 `role` 为 `original`（最大 25 MiB）、`view`（给模型的 PNG、JPEG 或 WebP，长边 2000 px、3.5 MiB 以内）、`thumb`（JPEG，320 px、48 KiB 以内）、`text`（UTF-8，25 MiB 以内）、`page`（PDF 扫描页，规格同 `view`）。原件本身合格时兼作 `view` 或 `text`，不重复上传。每台设备同时最多 4 个上传请求，超出返回 `agent_busy`。字节数计入中转用量，不占 Pi 请求次数。审计只记 `begin`、`discard` 和每个附件第一次 `read`，平台不记录文件名和内容。
 
-`pi.start` 的 `input.attachments` 是附件 id 列表，最多 10 个，带附件时 `text` 可以为空，`regenerate` 沿用原轮次的附件。附件必须上传完整且没有被别的对话用过，否则返回 `pi_attachment_missing`。给模型的图超过 20 张或合计 12 MiB 返回 `pi_attachment_limit`。模型不能看图时返回 `pi_image_rejected`，厂商对带图请求答 400、415、422 时本轮以同一代码失败。本条消息放不进上下文返回 `pi_context_small`。
+`pi.start` 的 `input.attachments` 是附件 id 列表，最多 10 个，带附件时 `text` 可以为空，`regenerate` 沿用原轮次的附件。附件必须上传完整且没有被别的对话用过，否则返回 `pi_attachment_missing`。给模型的图超过 20 张或合计 12 MiB 返回 `pi_attachment_limit`。模型不能看图时返回 `pi_image_rejected`，厂商对带图请求答 400、415、422 时本轮以同一代码失败。本条消息放不进上下文返回 `pi_context_small`。上下文大小按配置里填的值、型号表（最多按 131072）、32768 的顺序取。
 
 `pi.history` 的用户消息和进行中的 `turn` 带 `attachments: [{id, name, kind, size, parts, width?, height?, pages?}]`。只发附件不写字时保存的文字是「附件：文件名」，并带 `auto_text: true`。
 

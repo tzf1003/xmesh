@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 
 const { chromium, expect } = createRequire(new URL('../../ui/package.json', import.meta.url))('@playwright/test');
 let browser;
@@ -600,6 +601,51 @@ test('Pi holds a picture back from a model that cannot see and resends files the
   assert.equal(last.input.attachments.length, 1);
   assert.notEqual(last.input.attachments[0], first[0]);
   assert.deepEqual(store.problems, []);
+});
+
+test('Pi redraws a large picture whose location sits after the pixels', async t => {
+  const store = attachmentStore();
+  const { page } = await setup(t, 'pi/a', { ...store, 'pi.profiles': attachProfiles });
+  // A PNG chunk placed just before the end, far past the first 64 KiB.
+  const png = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 300;
+    const context = canvas.getContext('2d');
+    const image = context.createImageData(300, 300);
+    for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+    context.putImageData(image, 0, 0);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+  const payload = Buffer.from('eXIfGPSMARKER');
+  const chunk = Buffer.alloc(payload.length + 8);
+  chunk.writeUInt32BE(payload.length - 4);
+  payload.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(payload), payload.length + 4);
+  const tagged = Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]);
+  assert.ok(png.length > 128 << 10);
+  await choose(page, [{ name: 'place.png', mimeType: 'image/png', buffer: tagged }]);
+  await expect(page.locator('.st-tray li')).toContainText('已就绪');
+  const [file] = store.uploads.values();
+  assert.deepEqual(file.parts.map(p => p.role), ['original', 'view', 'thumb']);
+  assert.ok(file.data[0].includes('GPSMARKER'), 'the original stays as it was');
+  assert.ok(!file.data[1].includes('GPSMARKER'), 'the model copy keeps no location');
+  assert.deepEqual(store.problems, []);
+});
+
+test('Pi says when the pictures are too many for the model', async t => {
+  const store = attachmentStore();
+  const { page, click, field } = await setup(t, 'pi/a', { ...store,
+    'pi.profiles': attachProfiles,
+    'pi.start': r => r.fulfill({ status: 409, json: { error: 'pi_context_small' } }),
+  });
+  const png = await picture(page, 40, 20);
+  await choose(page, ['a.png', 'b.png', 'c.png'].map(name => ({ name, mimeType: 'image/png', buffer: png })));
+  await expect(page.locator('.st-tray li').filter({ hasText: '已就绪' })).toHaveCount(3);
+  await field('text').fill('看图');
+  await click('发送');
+  await expect(page.locator('.st-root [role=alert]').first()).toContainText('3 张图片超出了这个模型的上下文');
+  await expect(page.locator('.st-tray li')).toHaveCount(3);
+  await expect(field('text')).toHaveValue('看图');
 });
 
 test('Pi retries and removes uploads and keeps them with their conversation', async t => {

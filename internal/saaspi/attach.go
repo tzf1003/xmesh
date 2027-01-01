@@ -275,6 +275,8 @@ func newUpload(meta fileMeta) *upload {
 
 // attachBegin reports what an upload still needs. The caller holds the state lock.
 func (m *Manager) attachBegin(ctx context.Context, in saaswire.PiAttachBegin) (result, error) {
+	// A conversation cut off by a crash comes back before anything is judged an orphan.
+	m.recover(ctx)
 	m.sweep()
 	stored, err := m.attachment(in.AttachmentID)
 	switch {
@@ -768,12 +770,14 @@ func (m *Manager) sweep() {
 	}
 	for _, e := range entries {
 		id := e.Name()
+		// Asked first: an upload that finishes meanwhile has its metadata
+		// written before it stops being pending.
+		if m.pendingUpload(id) != nil {
+			continue
+		}
 		a, err := m.attachment(id)
 		switch {
 		case errors.Is(err, errAttachMissing):
-			if m.pendingUpload(id) != nil {
-				continue
-			}
 		case err != nil:
 			continue
 		case a.Session == "":

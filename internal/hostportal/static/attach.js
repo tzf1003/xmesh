@@ -3,7 +3,7 @@
 // Only PNG, JPEG, WebP and GIF are ever shown as pictures, from blob addresses
 // with a type chosen here; everything else is offered as a download.
 import { requestID } from './control.js';
-import { el, icon, size as sizeText } from './kit.js';
+import { el, icon, size as sizeText, sleep } from './kit.js';
 import { visible } from './transcript.js';
 
 const CHUNK = 128 << 10;
@@ -17,12 +17,6 @@ const shown = [...pictures, 'image/gif'];
 
 // ---- requests
 
-const sleep = (ms, signal) => new Promise(resolve => {
-  if (signal.aborted) return resolve();
-  const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
-  const timer = setTimeout(done, ms);
-  signal.addEventListener('abort', done, { once: true });
-});
 const transient = err => !err.status || [502, 503, 504].includes(err.status) ||
   ['agent_busy', 'agent_unavailable', 'relay_limit'].includes(err.code);
 
@@ -135,10 +129,12 @@ const digest = async blob => Array.from(new Uint8Array(await crypto.subtle.diges
 const mimeOf = type => /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,90}$/.test(type) ? type : 'application/octet-stream';
 
 // Location and orientation live in metadata blocks. An image carrying one is
-// drawn again, so the model gets it upright and without them.
+// drawn again, so the model gets it upright and without them. WebP and PNG may
+// put them after the pixels, so the whole file is searched; a chance match only
+// costs a redraw.
 function hasMetadata(bytes) {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1 << 16));
-  return /Exif\0\0|eXIf|http:\/\/ns\.adobe\.com\/xap|XML:com\.adobe\.xmp|EXIF|ANIM|acTL/.test(head);
+  const text = new TextDecoder('latin1').decode(bytes);
+  return /Exif\0\0|eXIf|http:\/\/ns\.adobe\.com\/xap|XML:com\.adobe\.xmp|Raw profile type|EXIF|XMP |ANIM|acTL/.test(text);
 }
 
 function draw(bitmap, edge, type, quality, background) {
@@ -232,6 +228,14 @@ async function prepare(file, name) {
   return { name, kind, size: file.size, parts };
 }
 
+// Decoding several large photos at once can run a phone out of memory.
+let decoding = Promise.resolve();
+function queued(work) {
+  const turn = decoding.then(work, work);
+  decoding = turn.catch(() => {});
+  return turn;
+}
+
 // ---- drafts
 
 // Unsent files stay with their conversation while the page is open.
@@ -321,7 +325,10 @@ export function tray({ device, signal, changed, explain }) {
       if (!item.prepared) {
         item.state = 'preparing';
         render();
-        item.prepared = await prepare(item.file, item.name);
+        item.prepared = await queued(() => {
+          stop.throwIfAborted();
+          return prepare(item.file, item.name);
+        });
         stop.throwIfAborted();
         item.image = item.prepared.kind === 'image';
         const thumb = item.prepared.parts.find(p => p.role === 'thumb');
@@ -508,8 +515,9 @@ export function gallery({ device, signal, report }) {
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    url(file.id, full).then(src => { image.src = src; note.remove(); },
-      () => { note.textContent = '图片读取失败，请确认设备在线后重试。'; });
+    url(file.id, full).then(src => { image.src = src; note.remove(); }, err => {
+      note.textContent = err?.code === 'quota_unavailable' ? '本月用量已用完，图片读不出来。' : '图片读取失败，请确认设备在线后重试。';
+    });
   }
   // Describes files just sent, showing the thumbnails this browser already has.
   function adopt(items) {

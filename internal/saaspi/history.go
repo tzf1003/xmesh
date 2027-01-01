@@ -399,7 +399,7 @@ func (m *Manager) deleteThread(p saaswire.PiSession) (result, error) {
 // originals names the attached files of the conversation still in context.
 func (t task) originals() []wireFile {
 	var out []wireFile
-	for _, a := range t.files {
+	for _, a := range t.inContext {
 		out = append(out, wireFile{a.Name, a.path(a.part(saaswire.PiOriginal))})
 	}
 	return out
@@ -418,7 +418,7 @@ type modelInput struct {
 // into the context. Budget conservatively in UTF-8 bytes plus role delimiters,
 // preserve complete user/assistant pairs and reserve space for the system
 // prompt and output.
-func (m *Manager) compose(p saaswire.PiProfile, text string, auto bool, files []attachment, history []turn, carried sessionFiles, output int, vision bool) (modelInput, error) {
+func (m *Manager) compose(window int, text string, auto bool, files []attachment, history []turn, carried sessionFiles, output int, vision bool) (modelInput, error) {
 	// A turn that failed before writing anything has nothing to replay.
 	type earlier struct {
 		turn
@@ -441,7 +441,6 @@ func (m *Manager) compose(p saaswire.PiProfile, text string, auto bool, files []
 	}
 	all = append(all, files...)
 	c.labelled(all)
-	window := p.ContextWindow
 	if window == 0 {
 		window = max(32768, output+maxInput+128)
 	}

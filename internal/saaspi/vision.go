@@ -50,6 +50,19 @@ var modelTable = sync.OnceValue(func() map[string]modelFacts {
 	return table
 })
 
+// A catalog window above this would send far more, and cost far more, than
+// the owner has reason to expect.
+const maxCatalogContext = 128 << 10
+
+// contextWindow is the owner's setting, else the catalog's for a model of this
+// name, else zero for the component's own default.
+func contextWindow(configured int, model string) int {
+	if configured > 0 {
+		return configured
+	}
+	return min(modelTable()[modelKey(model)].Context, maxCatalogContext)
+}
+
 // modelKey is a model's name without the vendor a gateway puts before it.
 func modelKey(model string) string {
 	return strings.ToLower(model[strings.LastIndexByte(model, '/')+1:])

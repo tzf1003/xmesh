@@ -2,7 +2,7 @@
 import { ciFailure, recordFailure, requestID, reselectSource, short, showCIAlerts, takeoverTitle } from './control.js';
 import { agentAtLeast } from './updates.js';
 import { carry, gallery, tray } from './attach.js';
-import { icon } from './kit.js';
+import { icon, sleep } from './kit.js';
 import { modelShortcuts, presetInput } from './config.js';
 import { copyButton, markdown, operations, operationStates, reply } from './transcript.js';
 
@@ -60,7 +60,7 @@ const errors = new Map(Object.entries({
   pi_attachment_invalid: '附件没有通过设备的校验，请重新添加。',
   pi_attachment_full: '设备上存放附件的空间不够，请删掉一些旧对话，或清理设备磁盘。',
   pi_image_rejected: '模型服务拒绝了带图片的请求。换一个能看图的模型，或标记这个模型不能看图。',
-  pi_context_small: '这条消息放不进这个模型的上下文。请减少附件，或在配置里调大上下文大小。',
+  pi_context_small: '这条消息放不进这个模型的上下文。请减少附件，或在模型配置里把上下文大小调大。',
 }));
 class Hint extends Error {}
 function check(condition, message, field) {
@@ -1367,12 +1367,6 @@ function remember(key, value) {
 function recall(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
-const sleep = (ms, signal) => new Promise(resolve => {
-  if (signal.aborted) return resolve();
-  const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
-  const timer = setTimeout(done, ms);
-  signal.addEventListener('abort', done, { once: true });
-});
 const bubble = (text, files) => {
   const node = el('article', 'st-message st-user', text ? el('div', 'st-plain', text) : null, files);
   node.setAttribute('aria-label', '你');
@@ -1969,6 +1963,10 @@ async function conversations(v) {
     } catch (error) {
       if (error?.code === 'pi_mode_changed') requireModeRefresh();
       if (error?.code === 'pi_attachment_missing') outbox?.again();
+      const pictures = attached.filter(item => item.image).length;
+      if (error?.code === 'pi_context_small' && pictures) {
+        error = new Hint(`${pictures} 张图片超出了这个模型的上下文。请少带几张，或在模型配置里把上下文大小调大。`);
+      }
       v.report(live && error?.code === 'agent_busy' ? await explainBusy() : error);
       update();
     }

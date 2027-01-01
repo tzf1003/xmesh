@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -69,19 +70,11 @@ func (c *composer) labelled(files []attachment) {
 			continue
 		}
 		label := a.Name
-		for n := 2; slices.Contains(mapValues(c.labels), label); n++ {
+		for n := 2; slices.Contains(slices.Collect(maps.Values(c.labels)), label); n++ {
 			label = fmt.Sprintf("%s (%d)", a.Name, n)
 		}
 		c.labels[a.id] = label
 	}
-}
-
-func mapValues(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
 }
 
 // imageTokens estimates what an image occupies.

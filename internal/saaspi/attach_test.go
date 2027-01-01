@@ -469,6 +469,16 @@ func TestVision(t *testing.T) {
 	}
 }
 
+// inBody is how a path reads in a request: quoted in the system prompt, and
+// quoted again with the whole body. Windows separators show the difference.
+func inBody(path string) string {
+	for range 2 {
+		quoted, _ := json.Marshal(path)
+		path = strings.Trim(string(quoted), `"`)
+	}
+	return path
+}
+
 // A turn cut off by a restart keeps its files, and a turn that may run commands
 // is told where the originals are.
 func TestAttachmentInterruptedAndPaths(t *testing.T) {
@@ -485,6 +495,8 @@ func TestAttachmentInterruptedAndPaths(t *testing.T) {
 		once.Do(func() { close(started) })
 		<-r.Context().Done()
 	})
+	// Registered after the provider, so a failure here still ends the turn first.
+	t.Cleanup(m.Close)
 	id := put(t, m, "deploy.sh", "text", blob{saaswire.PiOriginal, "text/x-sh", []byte("echo MARKER\n")})
 	device := &DeviceTools{Platform: "linux", Specs: []ToolSpec{{"exec_run", "Run a command", json.RawMessage(`{"type":"object","properties":{}}`)}},
 		Call:   func(context.Context, string, json.RawMessage) (any, bool) { return "ok", false },
@@ -496,8 +508,7 @@ func TestAttachmentInterruptedAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quoted, _ := json.Marshal(a.path(0))
-	if !strings.Contains(seen.last(), strings.Trim(string(quoted), `"`)) {
+	if !strings.Contains(seen.last(), inBody(a.path(0))) {
 		t.Fatal("original path not given", seen.last())
 	}
 	m.Close()
@@ -542,5 +553,116 @@ func TestAttachmentOldPictures(t *testing.T) {
 	}
 	if !strings.Contains(last, "p0-0.png」已省略") || strings.Contains(last, "p2-9.png」已省略") {
 		t.Fatal("wrong pictures left out", last[:min(len(last), 2000)])
+	}
+}
+
+// A message of many large photos fits a model the catalog knows. The owner's
+// own context size wins, and an unknown model keeps the small default.
+func TestAttachmentContextWindow(t *testing.T) {
+	requireWorker(t)
+	if modelTable()["gpt-4o"].Context <= 32768 {
+		t.Fatal("catalog lost gpt-4o")
+	}
+	for name, c := range map[string]struct {
+		model   string
+		context int
+		code    string
+	}{
+		"catalog": {"gpt-4o", 0, ""},
+		"vendor":  {"openai/GPT-4o", 0, ""},
+		"owner":   {"gpt-4o", 16000, "pi_context_small"},
+		"unknown": {"house-model", 0, "pi_context_small"},
+		"raised":  {"house-model", 200000, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := New(t.TempDir())
+			defer m.Close()
+			var seen recorded
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen.add(r)
+				sse(w, map[string]string{"content": "ok"}, "stop")
+			}))
+			defer server.Close()
+			p := fixture(server.URL + "/v1")
+			p.Models, p.DefaultModel, p.ModelNames, p.ContextWindow = []string{c.model}, c.model, nil, c.context
+			deployProfile(t, m, p)
+			var ids []string
+			for i := range 10 {
+				ids = append(ids, put(t, m, fmt.Sprintf("%d.png", i), "image", blob{saaswire.PiOriginal, "image/png", picture(t, 2000, 1500, uint8(i+1))}))
+			}
+			send := saaswire.PiSend{ProfileID: p.ID, Text: "ten photos", Attachments: ids}
+			if c.code != "" {
+				rejected(t, m, "pi.start", send, c.code)
+				return
+			}
+			turnID, _ := startTurn(t, m, send, nil)
+			if got := watch(t, m, turnID, 0); got.state != saaswire.PiTurnOK {
+				t.Fatal(got.state, got.code)
+			}
+			if n := strings.Count(seen.last(), "data:image/png;base64,"); n != 10 {
+				t.Fatal("pictures sent", n)
+			}
+		})
+	}
+}
+
+// A command can still use a file sent in an earlier message.
+func TestAttachmentPathsAfterTurn(t *testing.T) {
+	requireWorker(t)
+	m := New(t.TempDir())
+	var seen recorded
+	p := turnProfile(t, m, func(w http.ResponseWriter, r *http.Request) {
+		seen.add(r)
+		sse(w, map[string]string{"content": "ok"}, "stop")
+	})
+	t.Cleanup(m.Close)
+	id := put(t, m, "deploy.sh", "text", blob{saaswire.PiOriginal, "text/x-sh", []byte("echo MARKER\n")})
+	turnID, session := startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, Text: "keep this", Attachments: []string{id}}, nil)
+	watch(t, m, turnID, 0)
+	device := &DeviceTools{Platform: "linux", Specs: []ToolSpec{{"exec_run", "Run a command", json.RawMessage(`{"type":"object","properties":{}}`)}},
+		Call:   func(context.Context, string, json.RawMessage) (any, bool) { return "ok", false },
+		Notify: func(saaswire.PiToolEvent) {}}
+	turnID, _ = startTurn(t, m, saaswire.PiSend{ProfileID: p.ID, ProfileRevision: p.Revision, SessionID: session, Text: "put that file in the project",
+		DeviceMode: "ask", Tools: []string{"exec_run"}}, device)
+	watch(t, m, turnID, 0)
+	a, err := m.attachment(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(seen.last(), inBody(a.path(0))) {
+		t.Fatal("earlier original not given", seen.last())
+	}
+}
+
+// The first command after a crash may be the next upload: cleaning up then must
+// still see the conversation its draft is about to restore.
+func TestAttachmentSurvivesUploadAfterCrash(t *testing.T) {
+	m := New(t.TempDir())
+	call(t, m, "pi.sessions", struct{}{})
+	text := blob{saaswire.PiOriginal, "text/plain", []byte("hello")}
+	kept := put(t, m, "kept.txt", "text", text)
+	a, err := m.attachment(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnID := strings.Repeat("1", 32)
+	if err := m.bind(t.Context(), "lost", turnID, []attachment{a}, false); err != nil {
+		t.Fatal(err)
+	}
+	d := draft{
+		Session: thread{summary: summary{ID: "lost", Title: "lost", ProfileID: "gateway", Model: "second"}, Destination: strings.Repeat("a", 64)},
+		Turn:    turn{ID: turnID, User: "question", Assistant: "half", State: saaswire.PiTurnInterrupted},
+	}
+	if err := m.save(t.Context(), draftFile(turnID), d, maxThread); err != nil {
+		t.Fatal(err)
+	}
+	again := New(filepath.Dir(m.dir))
+	call(t, again, "pi.attach.begin", beginInput("next.txt", "text", text))
+	list := call(t, again, "pi.history", saaswire.PiHistory{SessionID: "lost"})["messages"].([]message)
+	if len(list) != 2 || len(list[0].Attachments) != 1 {
+		t.Fatalf("%+v", list)
+	}
+	if got := download(t, again, kept, 0); string(got) != "hello" {
+		t.Fatalf("%q", got)
 	}
 }
