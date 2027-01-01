@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +23,16 @@ const (
 	chatLimit  = 75 * time.Second
 )
 
+// codeError is a fixed, classified failure that may cross the device boundary.
+type codeError string
+
+func (c codeError) Error() string { return string(c) }
+
+var workerFailures = map[string]bool{
+	"pi_auth": true, "pi_rate_limited": true, "pi_model_missing": true, "pi_request_rejected": true,
+	"pi_provider_unavailable": true, "pi_timeout": true, "pi_tool_limit": true, "pi_failed": true,
+}
+
 // Return only fixed errors across the device boundary. In particular, SDK
 // errors can contain provider headers, URLs and parts of the conversation.
 var (
@@ -36,15 +47,24 @@ type Manager struct {
 	dir    string
 	mu     sync.Mutex
 	active map[string]flight
+	// Turns started with pi.start run under the manager, not under a request.
+	turns   map[string]*liveTurn
+	holders int
+	lock    *os.File
+	running sync.WaitGroup
+	base    context.Context
+	close   context.CancelCauseFunc
 }
 
 // New takes the device's private per-account directory, never a remote path.
 func New(stateDir string) *Manager {
+	m := &Manager{}
+	m.base, m.close = context.WithCancelCause(context.Background())
 	root, err := filepath.Abs(stateDir)
-	if err != nil || stateDir == "" || filepath.Dir(root) == root {
-		return &Manager{}
+	if err == nil && stateDir != "" && filepath.Dir(root) != root {
+		m.dir = filepath.Join(root, "pi")
 	}
-	return &Manager{dir: filepath.Join(root, "pi")}
+	return m
 }
 
 // Configure saves the selection even if the device operator has yet to install

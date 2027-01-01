@@ -2,6 +2,7 @@
 import { ciFailure, recordFailure, requestID, reselectSource, short, showCIAlerts, takeoverTitle } from './control.js';
 import { agentAtLeast } from './updates.js';
 import { modelShortcuts, presetInput } from './config.js';
+import { copyButton, markdown, operations, operationStates, reply } from './transcript.js';
 
 const protocols = {
   'openai-completions': 'OpenAI Chat', 'openai-responses': 'OpenAI Responses',
@@ -43,6 +44,11 @@ const errors = new Map(Object.entries({
   pi_mode_changed: '执行模式已变更，请刷新页面核对这台设备的设置。',
   pi_approval_expired: '本次确认已过期，请核对设备操作记录。',
   pi_tool_limit: '已达到本轮操作上限，请先核对设备操作记录。', pi_cancelled: '已停止本轮任务。',
+  pi_auth: '模型服务拒绝了凭据，请检查 API Key。', pi_rate_limited: '模型服务限流或额度不足，请稍后重试。',
+  pi_model_missing: '模型服务找不到这个模型，请检查模型 ID。',
+  pi_request_rejected: '模型服务拒绝了请求，可能是内容过长，或接口类型与参数不匹配。',
+  pi_provider_unavailable: '连不上模型服务，请检查服务地址和网络。', pi_timeout: '模型服务长时间没有响应。',
+  pi_time_limit: '本轮超过 30 分钟，已经结束。', pi_turn_gone: '这一轮已经结束，请查看对话记录。',
   source_unavailable: '请检查运行器来源是否已启用、凭据是否过期。',
   ci_failed: '请检查来源授权、目标和运行器状态。', invalid_response: '服务返回的数据不完整，请刷新核对结果。',
   in_use: '此配置仍有设备或任务在使用。', credential_required: '请重新输入凭据。', unknown_device: '设备列表已变更，请刷新。',
@@ -153,72 +159,16 @@ function devicePicker(devices, local) {
   return { selected, node: stack(bar(title('目标设备'), local || only ? null : all.label), choices.length ? node : note('请先绑定设备。')) };
 }
 
-// Only construct text nodes and known elements, including for partial streamed Markdown.
-function inline(parent, text) {
-  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
-  for (const part of text.split(re)) {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) parent.append(el('code', '', part.slice(1, -1)));
-    else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) parent.append(el('strong', '', part.slice(2, -2)));
-    else {
-      const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
-      if (!link) parent.append(part);
-      else {
-        const a = el('a', '', link[1]);
-        a.href = link[2];
-        a.rel = 'noreferrer noopener';
-        a.target = '_blank';
-        parent.append(a);
-      }
-    }
-  }
-}
-function copyButton(text, label = '复制') {
-  const b = button(label, async () => {
-    try { await navigator.clipboard.writeText(text); b.textContent = '已复制'; }
-    catch { b.textContent = '请手动复制'; }
-    setTimeout(() => { b.textContent = label; }, 1600);
-  }, 'quiet');
-  return b;
-}
-function codeBlock(text, language) {
-  const code = el('code');
-  const tokens = /(\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:import|from|export|const|let|var|function|func|def|class|return|if|else|while|for|in|async|await|true|false|null|package|new|type|interface|struct|\d+)\b)/g;
-  text.split(tokens).forEach((part, i) => {
-    if (i % 2) code.append(el('span', /^['"]/.test(part) ? 'st-str' : /^[#/]/.test(part) ? 'st-comment' : 'st-keyword', part));
-    else code.append(part);
-  });
-  return el('div', 'st-code', bar(language || '代码', copyButton(text, '复制代码')), el('pre', '', code));
-}
-function markdown(text) {
-  const body = el('div', 'st-prose');
-  let lines, language, list;
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*```/.test(line)) {
-      if (lines) { body.append(codeBlock(lines.join('\n'), language)); lines = null; }
-      else { lines = []; language = line.trim().slice(3, 35); list = null; }
-    } else if (lines) lines.push(line);
-    else {
-      const match = /^(#{1,6}|>|[-+*]|\d+\.)\s+(.*)/.exec(line);
-      const marker = match?.[1] || '';
-      const listTag = /^\d/.test(marker) ? 'ol' : /^[-+*]/.test(marker) ? 'ul' : '';
-      if (listTag && list?.localName !== listTag) { list = el(listTag); body.append(list); }
-      if (!listTag) list = null;
-      const part = el(list ? 'li' : marker === '>' ? 'blockquote' : marker ? 'h4' : 'p');
-      inline(part, match ? match[2] : line);
-      (list || body).append(part);
-    }
-  }
-  if (lines) body.append(codeBlock(lines.join('\n'), language));
-  return body;
-}
-async function chatStream(body, signal, delta, tool) {
-  const res = await fetch('/v1/pi/chat', {
+// stream posts a request and passes each NDJSON line to each until the result line.
+async function stream(path, body, signal, each, opened, heard) {
+  const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
     referrerPolicy: 'strict-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
     body: JSON.stringify(body), signal,
   });
   if (!res.ok) throw { status: res.status, code: (await res.json().catch(() => null))?.error };
   check(res.body);
+  opened?.();
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let buffer = '';
@@ -226,6 +176,7 @@ async function chatStream(body, signal, delta, tool) {
     while (true) {
       const { done, value } = await reader.read();
       signal.throwIfAborted();
+      heard?.();
       buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split('\n');
       buffer = done ? '' : lines.pop();
@@ -234,31 +185,38 @@ async function chatStream(body, signal, delta, tool) {
         const packet = JSON.parse(line);
         if (packet.error) throw { code: packet.error };
         if (packet.result) return packet.result;
-        if (packet.tool) {
-          check(body.input.device_mode && typeof packet.tool.name === 'string');
-          await tool(packet.tool);
-          signal.throwIfAborted();
-          continue;
-        }
-        check(typeof packet.delta === 'string');
-        delta(packet.delta);
+        await each(packet);
+        signal.throwIfAborted();
       }
       if (done) throw { code: 'interrupted' };
     }
   } finally { await reader.cancel().catch(() => {}); }
 }
+const chatStream = (body, signal, delta, tool) => stream('/v1/pi/chat', body, signal, async packet => {
+  if (packet.tool) {
+    check(body.input.device_mode && typeof packet.tool.name === 'string');
+    return tool(packet.tool);
+  }
+  check(typeof packet.delta === 'string');
+  delta(packet.delta);
+});
+const watchTurn = (device_id, turn_id, after, signal, opened, each, heard) =>
+  stream('/v1/pi/watch', { device_id, action: 'pi.watch', input: { turn_id, after } }, signal, ({ event }) => {
+    check(Number.isSafeInteger(event?.seq));
+    each(event);
+  }, opened, heard);
 
-async function agent(device_id, action, input, signal) {
+async function agent(device_id, action, input, signal, { path = '/v1/agent', request_id = requestID() } = {}) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal.throwIfAborted();
   signal.addEventListener('abort', stop, { once: true });
   const timer = setTimeout(stop, 90000);
   try {
-    const res = await fetch('/v1/agent', {
+    const res = await fetch(path, {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
       referrerPolicy: 'strict-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      signal: controller.signal, body: JSON.stringify({ device_id, action, input, request_id: requestID() }),
+      signal: controller.signal, body: JSON.stringify({ device_id, action, input, request_id }),
     });
     const body = await res.json().catch(() => null);
     signal.throwIfAborted();
@@ -274,23 +232,27 @@ async function agent(device_id, action, input, signal) {
 function mount({ root, kind, id, api, signal, takeover, rejected, summary }) {
   if (signal.aborted) return;
   const pi = kind === 'pi';
-  const center = pi ? 'Pi 模型中心' : 'CI 运行器';
+  const center = pi ? '模型与配置' : 'CI 运行器';
   const device = () => api.devices().find(d => d.device_id === id);
   const local = id && device();
   const back = button(`返回${center}`, () => api.open(kind));
   if (id && !local) return root.replaceChildren(empty('设备已移除', '请选择其它设备。'), back);
-  const heading = local ? `${deviceName(local)} · ${pi ? 'Pi 对话' : center}` : center;
+  const conversing = pi && !!local;
+  const heading = local ? `${deviceName(local)} · ${center}` : center;
   const page = stack(), alert = el('p', 'error'), status = pill('');
-  const stop = button('停止生成', () => stream?.abort(), 'st-danger');
   const progress = el('span', 'st-note');
   let busy = false, stream, online = local?.online;
   alert.setAttribute('role', 'alert');
   progress.setAttribute('role', 'status');
-  stop.hidden = alert.hidden = true;
+  alert.hidden = true;
   root.classList.add('st-root');
-  root.replaceChildren(bar(row(el('h1', '', heading), local ? status : null),
-    row(local ? back : null, button('任务记录', () => api.open('tasks')), button('刷新', () => api.open(kind, id)))),
-    ...summary ? [summary] : [], alert, bar(progress, stop), page);
+  root.classList.toggle('st-chatting', conversing);
+  const header = conversing ? null : bar(row(el('h1', '', heading), local ? status : null),
+    row(local ? back : null, button('任务记录', () => api.open('tasks')), button('刷新', () => api.open(kind, id))));
+  root.replaceChildren(...[header, summary, alert, bar(progress), page].filter(Boolean));
+  // The conversation fills the window below wherever the console puts it.
+  const fit = () => root.style.setProperty('--top', `${Math.round(page.getBoundingClientRect().top + window.scrollY)}px`);
+  if (conversing) window.addEventListener('resize', fit, { signal });
   function connectivity() {
     status.textContent = online ? '在线' : '离线';
     status.classList.toggle('st-good', !!online);
@@ -332,11 +294,10 @@ function mount({ root, kind, id, api, signal, takeover, rejected, summary }) {
     check(api.devices().find(d => d.device_id === target)?.online, '请等待设备上线后重试。');
     return agent(target, action, input, signal);
   };
-  async function chat(input, delta, onTool) {
+  async function chat(input, delta, onTool, stop) {
     stream = new AbortController();
     stop.textContent = input.device_mode === 'full' ? '停止任务' : '停止生成';
     stop.hidden = false;
-    stop.scrollIntoView({ block: 'nearest' });
     try {
       const request_id = requestID();
       return await chatStream({ action: 'pi.send', device_id: id, request_id, input }, stream.signal, delta, async event => {
@@ -353,14 +314,17 @@ function mount({ root, kind, id, api, signal, takeover, rejected, summary }) {
       throw error;
     } finally { stream = null; stop.hidden = true; }
   }
-  const view = { pi, api, local, signal, page, run, act, control, list, send, chat, report, rejected,
-    clearError: () => { alert.hidden = true; } };
+  const view = { pi, api, local, signal, page, run, act, control, list, send, chat, report, rejected, fit,
+    abort: () => stream?.abort(), clearError: () => { alert.hidden = true; } };
   function home() {
+    view.leave?.();
+    view.leave = view.presence = null;
     delete page.dataset.editor;
+    delete page.dataset.chat;
     if (!local) return catalog(view);
     if (!device()?.online) {
-      page.replaceChildren(panel(empty('等待设备上线', '连接恢复后将自动刷新。离线期间可以提交下发任务。'),
-        act(pi ? '下发配置' : '添加运行器', () => deploy(view), 'primary')));
+      page.replaceChildren(panel(empty('等待设备上线', `${deviceName(local)} 连接恢复后将自动刷新。离线期间可以提交下发任务。`),
+        row(act(pi ? '下发配置' : '添加运行器', () => deploy(view), 'primary'), pi ? button(center, () => api.open(kind)) : null)));
       return;
     }
     if (pi) return conversations(view);
@@ -373,6 +337,11 @@ function mount({ root, kind, id, api, signal, takeover, rejected, summary }) {
     const next = !!device()?.online;
     if (next === online) return;
     if (!next) stream?.abort();
+    // An open conversation stays on screen and reconnects on its own.
+    if (view.presence && page.dataset.editor !== 'true') {
+      online = next;
+      return view.presence(next);
+    }
     if (busy) return;
     online = next;
     connectivity();
@@ -380,6 +349,7 @@ function mount({ root, kind, id, api, signal, takeover, rejected, summary }) {
   }, 2000);
   signal.addEventListener('abort', () => {
     clearInterval(poll);
+    view.leave?.();
     stream?.abort();
     root.replaceChildren();
   }, { once: true });
@@ -489,6 +459,19 @@ function projectCard(v, items, p) {
       act('添加设备', () => deploy(v, source, null, null, identity)))),
     el('div', 'st-fleet', ...rows));
 }
+function runtimeReport(data) {
+  check(typeof data.ok === 'boolean');
+  const report = row(pill(data.ok ? '环境就绪' : '需要更新环境', data.ok ? 'st-good' : ''),
+    note(`Node.js ${data.node_version || '未检测到'} · 最低版本 ${data.minimum_node} · Pi 组件${data.bundle ? '已安装' : '缺失'}`));
+  if (!data.ok) {
+    const link = el('a', '', '下载 Node.js');
+    link.href = 'https://nodejs.org/en/download';
+    link.target = '_blank';
+    link.rel = 'noreferrer noopener';
+    report.append(data.bundle ? link : note('请先更新设备客户端。'));
+  }
+  return report;
+}
 async function catalog(v) {
   const { pi, api, page, act } = v;
   const items = await v.list();
@@ -507,8 +490,15 @@ async function catalog(v) {
   function filter() {
     const q = search.value.trim().toLowerCase();
     const results = api.devices().filter(d => `${d.name} ${d.device_id}`.toLowerCase().includes(q));
-    devices.replaceChildren(...results.map(d => bar(stack(row(title(deviceName(d)), pill(d.online ? '在线' : '离线', d.online ? 'st-good' : '')), note(d.device_id)),
-      button(pi ? '打开对话' : '管理实例', () => api.open(pi ? 'pi' : 'ci', d.device_id)))));
+    devices.replaceChildren(...results.map(d => {
+      const runtime = stack();
+      const inspect = pi && d.online && act('检查运行环境', async () => {
+        runtime.replaceChildren();
+        runtime.replaceChildren(runtimeReport(await v.send('pi.runtime', {}, d.device_id)));
+      }, 'quiet');
+      return bar(stack(row(title(deviceName(d)), pill(d.online ? '在线' : '离线', d.online ? 'st-good' : '')), note(d.device_id), runtime),
+        row(inspect || null, button(pi ? '打开对话' : '管理实例', () => api.open(pi ? 'pi' : 'ci', d.device_id))));
+    }));
     if (!results.length) devices.append(note(q ? '没有匹配的设备。' : '请先绑定设备。'));
   }
   search.oninput = filter;
@@ -1282,14 +1272,6 @@ async function deploy(v, item, external, imported, preset) {
   page.replaceChildren(form);
 }
 
-const piOperations = new Map(Object.entries({
-  sys_info: '查询系统信息', fs_list: '列出目录', fs_stat: '查询文件信息', fs_read: '读取文件',
-  fs_glob: '查找文件', fs_grep: '搜索内容', fs_sha256: '计算文件摘要', fs_write: '写入文件',
-  fs_edit: '编辑文件', fs_mkdir: '创建目录', fs_move: '移动文件', fs_delete: '删除文件', exec_run: '运行命令',
-}));
-const operationStates = new Map(Object.entries({
-  approval: '等待确认', running: '正在执行', done: '已完成', error: '执行失败', denied: '已拒绝', unknown: '结果待核对',
-}));
 function confirmPiAccess(device, access, signal) {
   return new Promise(resolve => {
     const dialog = el('dialog', 'st-approval');
@@ -1321,7 +1303,7 @@ function confirmPiCall(device, model, event, stream) {
     reject.autofocus = true;
     const argumentsText = JSON.stringify(event.arguments, null, 2).replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g,
       ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
-    const heading = '确认' + piOperations.get(event.name);
+    const heading = '确认' + operations.get(event.name);
     dialog.setAttribute('aria-label', heading);
     dialog.append(stack(el('h2', '', heading), row(pill(device), pill(event.name)),
       event.cwd && note('默认目录 ' + event.cwd),
@@ -1347,18 +1329,13 @@ function receipts(calls) {
   list.classList.add('st-receipts');
   if (!calls.length) list.append(note('本轮模型未调用设备工具。'));
   for (const { name, state } of calls) {
-    check(piOperations.has(name) && operationStates.has(state));
-    const badge = pill(piOperations.get(name) + ' · ' + operationStates.get(state),
+    check(operations.has(name) && operationStates.has(state));
+    const badge = pill(operations.get(name) + ' · ' + operationStates.get(state),
       state === 'done' ? 'st-good' : ['error', 'unknown'].includes(state) ? 'st-danger' : '');
     badge.title = name;
     list.append(badge);
   }
   return list;
-}
-function message(role, text, calls) {
-  const user = role === 'user';
-  return el('article', `st-message ${user ? 'st-user' : ''}`,
-    bar(title(user ? '你' : 'Pi'), copyButton(text)), !user && receipts(calls), user ? el('div', 'st-plain', text) : markdown(text));
 }
 function sessionID(s) { return s.session_id || s.id; }
 function arrayField(result, key) {
@@ -1367,11 +1344,40 @@ function arrayField(result, key) {
   check(Array.isArray(value));
   return value;
 }
+const endNotes = new Map(Object.entries({
+  length: '达到输出上限，回复在这里截断。', stopped: '已停止。',
+  interrupted: '回复被中断，请核对设备上已经执行的操作。',
+}));
+// Only the conversation's ID stays in this browser, until sign-out.
+const LAST_SESSION = 'xmesh.pi.last.';
+function remember(key, value) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {}
+}
+function recall(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+const sleep = (ms, signal) => new Promise(resolve => {
+  if (signal.aborted) return resolve();
+  const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener('abort', done, { once: true });
+});
+const bubble = text => {
+  const node = el('article', 'st-message st-user', el('div', 'st-plain', text));
+  node.setAttribute('aria-label', '你');
+  return node;
+};
 async function conversations(v) {
-  const { api, page, send, act, run } = v;
+  const { api, page, send, act, run, signal } = v;
+  const id = v.local.device_id, name = deviceName(v.local);
   const catalog = await send('pi.profiles');
   const profiles = arrayField(catalog, 'profiles');
-  const tools = catalog.device_tools?.filter(name => piOperations.has(name)) || [];
+  const tools = catalog.device_tools?.filter(tool => operations.has(tool)) || [];
+  // An Agent with live turns owns each reply; the browser only watches it.
+  const live = catalog.live_turns === true;
   const validMode = item => ['ask', 'full'].includes(item?.device_mode) && /^[0-9a-f]{32}$/.test(item.mode_revision);
   const persistent = validMode(catalog);
   let savedMode = persistent ? catalog.device_mode : tools.length ? 'ask' : '';
@@ -1381,12 +1387,16 @@ async function conversations(v) {
   const mode = select('device_mode', modes, savedMode);
   mode.autocomplete = 'off';
   const scope = note('');
-  const permissions = savedMode ? bar(field('执行模式', mode), scope) : note(catalog.device_tools ?
+  // A phone keeps the explanation behind a button to leave room for the talk.
+  const explain = button('权限说明', () => explain.setAttribute('aria-expanded',
+    String(permissions.classList.toggle('st-explain'))), 'quiet st-explain-toggle');
+  explain.setAttribute('aria-expanded', 'false');
+  const permissions = savedMode ? bar(field('执行模式', mode), explain, scope) : note(catalog.device_tools ?
     '设备工具已关闭，可在设备权限中查看。' : '升级此设备的 Agent 后可使用设备工具。');
   permissions.classList.add('st-permissions');
   const files = catalog.device_files ? '设备授权目录' : '工作区';
-  const modify = tools.some(name => ['fs_write', 'fs_edit', 'fs_mkdir', 'fs_move', 'fs_delete'].includes(name));
-  const access = [tools.includes('sys_info') && '系统信息', tools.some(name => name.startsWith('fs_')) &&
+  const modify = tools.some(tool => ['fs_write', 'fs_edit', 'fs_mkdir', 'fs_move', 'fs_delete'].includes(tool));
+  const access = [tools.includes('sys_info') && '系统信息', tools.some(tool => tool.startsWith('fs_')) &&
     (files + (modify ? '可修改文件' : '文件只读')), tools.includes('exec_run') ? '可运行命令' : '命令未授权'].filter(Boolean).join(' · ');
   function describeMode() {
     mode.value = savedMode;
@@ -1408,14 +1418,15 @@ async function conversations(v) {
     mode.value = savedMode;
     if (!persistent || uncertain || next === savedMode || (next === 'full' && !tools.length)) return;
     run(async () => {
-      if (next === 'full' && !await confirmPiAccess(v.local, access, v.signal)) return;
+      if (next === 'full' && !await confirmPiAccess(v.local, access, signal)) return;
       try {
-        const { item } = await v.control('pi_mode', { id: v.local.device_id, request_id: requestID(),
+        const { item } = await v.control('pi_mode', { id, request_id: requestID(),
           data: { device_mode: next, mode_revision: revision } });
         check(validMode(item) && item.device_mode === next && item.mode_revision !== revision);
         savedMode = next;
         revision = item.mode_revision;
         describeMode();
+        update();
       } catch (err) {
         requireModeRefresh();
         throw err;
@@ -1423,26 +1434,49 @@ async function conversations(v) {
     }, '正在切换执行模式…');
   };
   describeMode();
-  let sessions, hasMore, index = 0;
+
+  const lastKey = LAST_SESSION + id;
+  let sessions = [], hasMore, index = 0;
   const pageSize = 12;
+  // current is the shown conversation, parent the one a new branch starts from.
+  // watching is the running turn of the shown conversation, sending a request without one yet.
+  let current, parent, before, last, watching, sending = false;
+  let online = true, reconnecting = false;
+  const device = select('device', api.devices().map(d => [d.device_id, deviceName(d) + (d.online ? '' : ' · 离线')]), id);
+  device.setAttribute('aria-label', '设备');
+  device.onchange = () => api.open('pi', device.value);
   const profile = select('profile', profiles.map(p => [p.id, p.name]));
+  profile.setAttribute('aria-label', '配置');
   const model = select('model', []);
+  model.setAttribute('aria-label', '模型');
   const active = () => profiles.find(p => p.id === profile.value);
+  // A live turn may change models within one profile and keep the context.
+  const ready = () => !!active() && !!model.value && (!current ||
+    (current.profile_id === profile.value && (live || current.model === model.value)));
+  const blocked = () => uncertain || (persistent && !tools.length);
   const sessionList = stack();
   const search = input('search', '', 'search', '搜索对话');
   search.setAttribute('aria-label', '搜索对话');
   const history = el('div', 'st-history');
   const thread = el('div', 'st-thread');
-  const caption = title('新对话');
-  const text = input('text', '', 'textarea', '输入消息，Enter 发送，Shift + Enter 换行');
+  const caption = el('h1', '', '新对话');
+  const presence = el('p', 'st-presence');
+  const text = input('text', '', 'textarea', '输入消息');
   text.setAttribute('aria-label', '消息');
+  text.title = 'Enter 发送，Shift + Enter 换行';
+  text.rows = 1;
   const submit = button('发送', () => generate(text.value), 'primary');
-  const regenerate = button('重新生成', () => generate(last, true));
-  regenerate.title = '仅重新生成文字回复，保留已有设备操作记录';
+  const stop = button('停止生成', () => stopTurn(), 'st-danger');
+  stop.hidden = true;
   const earlier = act('加载更早消息', () => loadHistory(current, before), 'quiet');
   const unavailable = note('该会话的配置或模型当前不可用。选择已下发的模型即可新建对话。');
-  const info = note('');
-  let current, parent, before, last;
+  function leaveFor(open) {
+    detach();
+    v.presence = v.leave = null;
+    return open();
+  }
+  const install = () => leaveFor(() => deploy(v));
+
   async function fetchList(next) {
     const query = search.value.trim();
     check(bytes(query) <= 240, '搜索内容最多 240 字节。');
@@ -1454,14 +1488,22 @@ async function conversations(v) {
     showList();
   }
   function showList() {
-    const results = sessions;
-    sessionList.replaceChildren(...results.map(s => {
-      const b = act('', () => loadHistory(s), 'st-session');
-      b.append(el('strong', '', s.title || '未命名对话'), el('small', '', `${s.model || ''} · ${time(s.updated_at)}`));
+    const today = new Date().toDateString();
+    const nodes = [];
+    let group;
+    for (const s of sessions) {
+      const heading = new Date(s.updated_at || 0).toDateString() === today ? '今天' : '更早';
+      if (heading !== group) nodes.push(note(group = heading));
+      const b = act('', () => { closeList(); return loadHistory(s); }, 'st-session');
+      const when = heading === '今天' ? new Date(s.updated_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) :
+        time(s.updated_at);
+      const state = s.turn_id ? (s.state === 'approval' ? '等你确认' : '正在回复') : [s.model, when].filter(Boolean).join(' · ');
+      b.append(el('strong', '', s.title || '未命名对话'), el('small', s.turn_id ? 'st-busy' : '', state));
       if (current && sessionID(s) === sessionID(current)) b.setAttribute('aria-current', 'true');
-      return b;
-    }));
-    if (!results.length) sessionList.append(note(search.value ? '未找到匹配的对话。' : '设备上暂无对话。'));
+      nodes.push(b);
+    }
+    sessionList.replaceChildren(...nodes);
+    if (!sessions.length) sessionList.append(note(search.value ? '未找到匹配的对话。' : '设备上暂无对话。'));
     if (index || hasMore) {
       const prev = act('上一页', () => fetchList(index - 1), 'quiet');
       const next = act('下一页', () => fetchList(index + 1), 'quiet');
@@ -1469,6 +1511,21 @@ async function conversations(v) {
       next.disabled = !hasMore;
       sessionList.append(bar(prev, note(`第 ${index + 1} 页`), next));
     }
+  }
+  function mark(state) {
+    const item = current && sessions.find(s => sessionID(s) === sessionID(current));
+    if (!item || item.state === state) return;
+    item.state = state;
+    item.turn_id = state ? watching?.id : '';
+    showList();
+  }
+  function prepend(session) {
+    hasMore ||= sessions.length >= pageSize && !sessions.some(s => sessionID(s) === sessionID(session));
+    sessions = [session, ...sessions.filter(s => sessionID(s) !== sessionID(session))].slice(0, pageSize);
+    const filtered = index > 0 || search.value;
+    index = 0;
+    search.value = '';
+    return filtered;
   }
   search.onkeydown = e => {
     if (e.key === 'Enter' && !e.isComposing) run(() => fetchList(0));
@@ -1479,8 +1536,10 @@ async function conversations(v) {
     if (value == null || value === current.title) return;
     check(value && bytes(value) <= 240 && !/[\x00-\x1f]/.test(value), '对话名称应为 1 到 240 字节。');
     await send('pi.rename', { session_id: sessionID(current), title: value });
-    caption.textContent = current.title = value;
-    showList();
+    current.title = value;
+    const item = sessions.find(s => sessionID(s) === sessionID(current));
+    if (item) item.title = value;
+    update();
   }, 'quiet');
   const remove = act('删除对话', async () => {
     if (!confirm(`确认从设备删除「${current.title}」及其全部消息？`)) return;
@@ -1488,184 +1547,478 @@ async function conversations(v) {
     sessions = sessions.filter(s => sessionID(s) !== sessionID(current));
     start();
   }, 'quiet st-danger');
-  const test = act('测试连接', () => testConnection(v, active(), model.value));
-  const runtime = stack();
-  const inspect = act('检查运行环境', async () => {
-    runtime.replaceChildren();
-    const data = await send('pi.runtime');
-    check(typeof data.ok === 'boolean');
-    runtime.replaceChildren(row(pill(data.ok ? '环境就绪' : '需要更新环境', data.ok ? 'st-good' : ''),
-      note(`Node.js ${data.node_version || '未检测到'} · 最低版本 ${data.minimum_node} · Pi 组件${data.bundle ? '已安装' : '缺失'}`)));
-    if (!data.ok) {
-      const link = el('a', '', '下载 Node.js');
-      link.href = 'https://nodejs.org/en/download';
-      link.target = '_blank';
-      link.rel = 'noreferrer noopener';
-      runtime.append(data.bundle ? link : note('请先更新设备客户端。'));
-    }
-  });
-  const revoke = act('撤销配置', async () => {
-    const item = (await v.list()).find(p => p.id === active().id);
-    check(item, '该配置已从中心移除，请核对撤销任务。');
-    return revokeProfile(v, item);
-  }, 'st-danger');
   function setModels(value) {
     const p = active();
     options(model, (p?.models || []).map(m => [m, modelName(p, m)]), value || p?.default_model);
     if (value && model.value !== value) model.selectedIndex = -1;
   }
+  function showPresence() {
+    presence.textContent = `${name} · ${!online ? '离线' : reconnecting ? '正在重新连接' : '在线'}`;
+    if (!online && watching) presence.textContent = `${name} · 离线，正在重新连接`;
+    presence.classList.toggle('st-on', online && !reconnecting);
+    presence.setAttribute('role', 'status');
+  }
+  // The next step offered under the newest reply.
+  function offer() {
+    thread.querySelector('.st-next')?.remove();
+    const newest = thread.lastElementChild;
+    if (!newest?.turn || !current || !ready() || watching || sending || !last) return;
+    const { state } = newest.turn;
+    const again = button(['failed', 'interrupted'].includes(state) ? '重试' : '重新生成', () => generate(last, true), 'quiet');
+    again.disabled = blocked() || !online;
+    if (!live) again.title = '仅重新生成文字回复，保留已有设备操作记录';
+    const more = state === 'length' ? button('继续', () => generate('继续'), 'quiet') : null;
+    if (more) more.disabled = again.disabled;
+    newest.querySelector('.st-actions').append(el('span', 'st-next', more, again));
+  }
   function update() {
+    if (current) remember(lastKey, sessionID(current));
     rename.hidden = remove.hidden = !current;
+    remove.disabled = !!watching;
     earlier.hidden = !before;
-    const ready = !!active() && !!model.value && (!current || (current.model === model.value && current.profile_id === profile.value));
-    unavailable.hidden = ready || !current;
-    test.disabled = !ready;
-    text.disabled = submit.disabled = !ready || uncertain || (persistent && !tools.length);
-    revoke.disabled = !active();
-    regenerate.hidden = !current || !ready || !last;
-    regenerate.disabled = submit.disabled;
+    unavailable.hidden = !current || ready();
+    text.disabled = !ready() || blocked();
+    submit.disabled = text.disabled || !!watching || sending || !online;
+    if (live) {
+      stop.hidden = !watching;
+      stop.textContent = savedMode === 'full' ? '停止任务' : '停止生成';
+    }
     caption.textContent = current ? current.title || '未命名对话' : '新对话';
-    info.textContent = active() ? `${active().base_url || ''} · 版本 ${active().revision}` : '';
+    offer();
+    showPresence();
     showList();
   }
+  // Only the stop button and the way out stay usable while a request is in flight.
+  function lock(value) {
+    sending = value;
+    side.inert = pickers.inert = permissions.inert = thread.inert = value;
+    rename.inert = remove.inert = value;
+  }
+  function detach() {
+    watching?.controller.abort();
+    watching = null;
+    reconnecting = false;
+  }
+  const atEnd = () => history.scrollHeight - history.clientHeight - history.scrollTop < 80;
+  const toEnd = () => { history.scrollTop = history.scrollHeight; };
+
+  function answer() {
+    const turn = {};
+    turn.body = reply({ device: name, model: model.value, decide: async (call_id, allow) => {
+      try { await agent(id, 'pi.approve', { request_id: turn.id, call_id, allow }, signal); }
+      catch (err) { v.report(err); throw err; }
+    } });
+    turn.note = el('p', 'st-turn-state');
+    turn.copy = copyButton(() => turn.body.value);
+    turn.note.hidden = turn.copy.hidden = true;
+    turn.node = el('article', 'st-message', turn.body.node, turn.note, el('div', 'st-actions', turn.copy));
+    turn.node.setAttribute('aria-label', 'Pi');
+    return turn;
+  }
+  function end(turn, state = 'ok', error) {
+    turn.body.settle();
+    turn.note.textContent = state === 'failed' ? errors.get(error) || '这一轮没有成功。' : endNotes.get(state) || '';
+    turn.note.hidden = !turn.note.textContent;
+    turn.copy.hidden = !turn.body.value;
+    turn.note.classList.toggle('st-bad', state === 'failed');
+    turn.node.turn = { state };
+  }
+  function saved(message) {
+    check(typeof message.text === 'string');
+    if (message.role === 'user') return bubble(message.text);
+    const turn = answer();
+    if (message.blocks?.length) turn.body.load(message.blocks);
+    else turn.body.text(message.text);
+    if (!message.blocks?.length && message.calls) turn.body.node.prepend(receipts(message.calls));
+    end(turn, message.state || 'ok', message.error);
+    if (message.truncated) turn.body.node.after(note('内容过长，这里只显示一部分。完整内容保存在设备上。'));
+    return turn.node;
+  }
+
+  // Follows a turn across disconnects until it ends or another conversation is shown.
+  // unsent is set when the start request got no answer and the turn may not exist.
+  async function follow(turnID, turn, unsent) {
+    const controller = new AbortController();
+    signal.addEventListener('abort', () => controller.abort(), { once: true, signal: controller.signal });
+    const watch = watching = { id: turnID, controller };
+    const started = revision;
+    turn.id = turnID;
+    turn.body.wait();
+    update();
+    let after = 0, delay = 500, attempts = 0, done;
+    // Without a start reply a new conversation's ID is only in the device's list.
+    let unknown = !!unsent && !current, identifying;
+    // The device titles a conversation after its first question, controls blanked.
+    // Only a turn the device has already dropped needs guessing by that.
+    const titled = s => !!s.title && turn.question.replace(/\p{Cc}/gu, ' ').trim().startsWith(s.title);
+    const identify = async () => {
+      await fetchList(0).catch(v.report);
+      const found = sessions.find(s => s.turn_id === turnID);
+      if (!found || watching !== watch) return;
+      current = { ...found };
+      update();
+    };
+    // The turn may have run and already left the device's memory.
+    const landed = async () => {
+      if (search.value) search.value = '';
+      await fetchList(0);
+      const found = current ? sessions.find(s => sessionID(s) === sessionID(current) && s.turns > current.turns) :
+        sessions.find(s => !turn.known.has(sessionID(s)) && titled(s));
+      if (found) await loadHistory(found, 0, true);
+      return !!found;
+    };
+    while (!done) {
+      // A dead network can leave a request open forever. The relay writes at
+      // least every 15 seconds, so silence means the link is gone.
+      const wake = new AbortController();
+      controller.signal.addEventListener('abort', () => wake.abort(), { once: true, signal: wake.signal });
+      let heard = Date.now();
+      const silent = limit => { if (Date.now() - heard > limit) wake.abort(); };
+      const timer = setInterval(silent, 5000, 40000);
+      const back = () => { if (document.visibilityState === 'visible') silent(20000); };
+      document.addEventListener('visibilitychange', back, { signal: wake.signal });
+      window.addEventListener('online', back, { signal: wake.signal });
+      try {
+        const result = await watchTurn(id, turnID, after, wake.signal, () => {
+          reconnecting = false;
+          showPresence();
+        }, event => {
+          after = event.seq;
+          if (unknown) { unknown = false; identifying = identify(); }
+          const stick = atEnd();
+          if (event.tool) {
+            turn.body.tool(event.tool);
+            mark(event.tool.state === 'approval' ? 'approval' : 'running');
+          } else if (event.end) done = event.end;
+          else turn.body.text(event.text);
+          if (stick) toEnd();
+        }, () => { heard = Date.now(); });
+        delay = 500;
+        if (!done && !['running', 'approval'].includes(result.state)) done = { state: result.state };
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        // Only the device can say that it never got the turn, and it may still
+        // be connecting or starting, so ask a few times.
+        const gone = err.code === 'pi_turn_gone';
+        if (gone && unsent && !after && ++attempts > 4) {
+          detach();
+          if (turn.retry) {
+            unsent();
+            await loadHistory(current, 0, true).catch(v.report);
+          } else if (!await landed().catch(() => false)) unsent();
+          return update();
+        }
+        if (gone && (!unsent || after)) {
+          detach();
+          // The device no longer holds the events; the saved conversation is complete.
+          if (current) await loadHistory(current, 0, true).catch(v.report);
+          return update();
+        }
+        if (err instanceof Hint || [401, 403].includes(err.status) ||
+          ['quota_unavailable', 'invalid_request', 'upgrade_required', 'unknown_device'].includes(err.code)) {
+          detach();
+          v.report(err);
+          return update();
+        }
+        reconnecting = true;
+        showPresence();
+        await sleep(delay, wake.signal);
+        if (controller.signal.aborted) return;
+        delay = Math.min(delay * 2, 15000);
+      } finally {
+        clearInterval(timer);
+        wake.abort();
+      }
+    }
+    await identifying;
+    // A turn that ended before the list was read names its conversation itself.
+    if (watching === watch && !current && done.session) {
+      const found = sessions.find(s => sessionID(s) === done.session) ||
+        (await send('pi.history', { session_id: done.session, limit: 1 }).catch(() => null))?.session;
+      if (found && watching === watch) current = { ...found };
+    }
+    const stick = atEnd();
+    end(turn, done.state, done.error);
+    if (watching !== watch) return;
+    mark('');
+    detach();
+    update();
+    if (stick) toEnd();
+    // The mode changed somewhere else while this page still shows the old one.
+    if (done.error === 'pi_mode_changed' && started === revision) requireModeRefresh();
+    // A redo that failed or was stopped leaves the earlier answer saved.
+    if (done.kept && current) {
+      await loadHistory(current, 0, true).catch(v.report);
+      // Stopping was the owner's own choice, so it is not reported as an error.
+      const newest = thread.lastElementChild?.querySelector('.st-turn-state');
+      if (done.state !== 'stopped') v.report(new Hint(`这次没有成功，原来的内容已保留。${errors.get(done.error) || ''}`));
+      else if (newest) {
+        newest.textContent = '已停止，原来的内容已保留。';
+        newest.hidden = false;
+      }
+    }
+    await fetchList(index).catch(v.report);
+    const item = sessions.find(s => current ? sessionID(s) === sessionID(current) : false);
+    if (item) Object.assign(current, { title: item.title, model: item.model });
+    update();
+  }
+  async function stopTurn() {
+    if (!watching) return v.abort();
+    stop.disabled = true;
+    try { await agent(id, 'pi.stop', { request_id: watching.id }, signal); }
+    catch (err) { v.report(err); }
+    finally { stop.disabled = false; }
+  }
+
   function start(origin = null) {
-    history.querySelector('details')?.remove();
+    remember(lastKey, '');
+    detach();
+    history.querySelector('.st-import')?.remove();
     parent = origin;
     current = before = last = null;
     text.value = '';
     if (!active() && profiles.length) profile.selectedIndex = 0;
     if (!model.value || !active()?.models.includes(model.value)) setModels();
-    thread.replaceChildren(parent ? empty('关联新对话', `关联「${parent.title}」，只向新模型发送新消息。`) : profiles.length ? empty('开始对话', '由设备直接请求模型服务，历史记录保存在设备上。') :
-      empty('先下发模型配置', '在模型中心创建配置，或选择现有配置下发到本设备。'));
+    const hint = parent ? empty('关联新对话', `关联「${parent.title}」，只向新模型发送新消息。`) :
+      profiles.length ? empty('开始对话', '由设备直接请求模型服务，历史记录保存在设备上。') :
+        empty('先下发模型配置', '在「模型与配置」创建配置，再下发到这台设备。');
+    if (!profiles.length) hint.append(button('下发配置', install, 'primary'));
+    thread.replaceChildren(hint);
     update();
   }
   function change(event) {
     if (event.target === profile) setModels();
     const origin = current || parent;
+    if (live && current && event.target === model) return update();
     if (origin && origin.model === model.value && origin.profile_id === profile.value) return run(() => loadHistory(origin));
     start(origin);
   }
   profile.onchange = model.onchange = change;
-  async function loadHistory(s, cursor) {
-    const input = { session_id: sessionID(s), limit: 32 };
-    if (cursor) input.before = cursor;
-    const data = await send('pi.history', input);
+  async function loadHistory(s, cursor, keepDraft) {
+    const request = { session_id: sessionID(s), limit: 32 };
+    if (cursor) request.before = cursor;
+    const data = await send('pi.history', request);
     const messages = arrayField(data, 'messages');
-    const rows = messages.map(m => { check(typeof m.text === 'string'); return message(m.role, m.text, m.calls); });
+    const rows = messages.map(saved);
     const oldHeight = history.scrollHeight;
-    if (!cursor) {
-      history.querySelector('details')?.remove();
-      current = s;
+    if (cursor) thread.prepend(...rows);
+    else {
+      detach();
+      history.querySelector('.st-import')?.remove();
+      current = { ...s };
       parent = null;
       profile.value = s.profile_id;
       setModels(s.model);
-      text.value = '';
+      if (!keepDraft) text.value = '';
       last = messages.findLast(m => m.role === 'user')?.text;
       thread.replaceChildren(...rows);
-    } else thread.prepend(...rows);
+    }
     before = data.next_before;
     update();
     history.scrollTop = cursor ? history.scrollTop + history.scrollHeight - oldHeight : history.scrollHeight;
+    if (!cursor && data.turn) {
+      check(data.turn.turn_id && typeof data.turn.user === 'string');
+      last = data.turn.user;
+      const turn = answer();
+      thread.append(bubble(last), turn.node);
+      toEnd();
+      void follow(data.turn.turn_id, turn);
+    }
   }
-  function generate(value, retry = false) {
-    run(async () => {
+
+  async function generate(value, retry = false) {
+    if (sending || watching) return;
+    v.clearError();
+    try {
       check(value?.trim() && bytes(value) <= 16384 && !value.includes('\0'), '请输入消息，最多 16384 字节。');
-      check(!submit.disabled, '请先选择有效的配置和模型。');
-      const input = { profile_id: profile.value, model: model.value, text: value };
-      if (retry) Object.assign(input, { regenerate: true, text: '' });
-      else if (savedMode && tools.length) {
-        Object.assign(input, { device_mode: savedMode, profile_revision: active().revision });
-        if (savedMode === 'full') input.mode_revision = revision;
+      check(ready() && !blocked(), '请先选择有效的配置和模型。');
+      check(online, '请等待设备上线后重试。');
+      // Redoing a turn that acted on the device repeats those actions unasked.
+      if (retry && live && savedMode === 'full' && thread.lastElementChild?.querySelector('.st-tool, .st-receipts') &&
+        !confirm('这一轮在设备上执行过操作。当前是完整访问，重新生成会直接再执行一遍。继续吗？')) return;
+      const request = { profile_id: profile.value, model: model.value, text: value };
+      if (retry) Object.assign(request, { regenerate: true, text: '' });
+      // A reply without its own turn regenerates text only.
+      if ((live || !retry) && savedMode && tools.length) {
+        Object.assign(request, { device_mode: savedMode, profile_revision: active().revision });
+        if (savedMode === 'full') request.mode_revision = revision;
       }
-      if (current || parent) input.session_id = sessionID(current || parent);
-      if (!current) thread.replaceChildren();
-      history.querySelector('details')?.remove();
-      const draft = text.value;
-      text.disabled = submit.disabled = true;
-      const partial = el('div', 'st-plain', '正在等待设备回复…');
-      const activity = el('div');
-      activity.setAttribute('role', 'status');
-      const response = el('article', 'st-message', title('Pi'), activity, partial);
-      const calls = [];
-      const question = !retry && message('user', value);
-      if (question) thread.append(question);
-      thread.append(response);
-      history.scrollTop = history.scrollHeight;
-      text.value = '';
-      let output = '', result;
-      try {
-        result = await v.chat(input, chunk => {
-          const follow = history.scrollHeight - history.clientHeight - history.scrollTop < 80;
-          if (!output) partial.replaceChildren();
-          partial.append(chunk);
-          output += chunk;
-          if (follow) history.scrollTop = history.scrollHeight;
-        }, ({ name, state }) => {
-          check(tools.includes(name) && operationStates.has(state));
-          const last = calls.at(-1);
-          if (last?.name === name && ['approval', 'running'].includes(last.state)) last.state = state;
-          else calls.push({ name, state });
-          activity.replaceChildren(receipts(calls));
-          history.scrollTop = history.scrollHeight;
-        });
-        const id = result.session_id || result.session?.id;
-        check(id && (!input.session_id || id === input.session_id || result.session?.parent_id === input.session_id), '请刷新会话查看设备保存的回复。');
-        const answer = result.text || result.reply || output;
-        check(typeof answer === 'string' && answer);
-        if (retry && response.previousElementSibling?.matches('.st-message:not(.st-user)')) response.previousElementSibling.remove();
-        if (current && sessionID(current) !== id) {
-          thread.replaceChildren(message('user', value), response);
-          before = null;
-        }
-        parent = null;
-        last = value;
-        if (retry) text.value = draft;
-        response.replaceWith(message('assistant', answer, result.calls || (input.device_mode ? calls : null)));
-        if (result.receipt_error) v.report(new Hint('回复已保存，设备操作记录暂时无法保存或读取。请核对设备实际状态。'));
-        history.scrollTop = history.scrollHeight;
-        current = result.session || { id, profile_id: input.profile_id, model: input.model, updated_at: Date.now(),
-          title: result.session?.title || current?.title || value.slice(0, 60) };
-        const refresh = index > 0 || search.value;
-        hasMore ||= sessions.length >= pageSize && !sessions.some(s => sessionID(s) === id);
-        sessions = [current, ...sessions.filter(s => sessionID(s) !== id)].slice(0, pageSize);
-        index = 0;
-        search.value = '';
-        if (refresh) await fetchList(0).catch(v.report);
-      } catch (error) {
-        if (question) question.remove();
-        if (error?.code === 'pi_mode_changed') requireModeRefresh();
-        response.remove();
-        text.value = retry ? draft : value;
-        if (calls.length) {
-          for (const call of calls) if (['running', 'approval'].includes(call.state)) call.state = 'unknown';
-          const interrupted = el('details', 'st-import', el('summary', '', '任务中断，请先核对设备操作再重试'), receipts(calls));
-          interrupted.open = true;
-          history.append(interrupted);
-          history.scrollTop = history.scrollHeight;
-        } else if (output) {
-          const interrupted = el('details', 'st-import', el('summary', '', '查看中断前的回复'), el('div', 'st-plain', output));
-          history.querySelector('details')?.remove();
-          history.append(interrupted);
-        }
+      if (current || parent) request.session_id = sessionID(current || parent);
+      await (live ? startTurn : sendOnce)(request, value, retry);
+    } catch (error) {
+      if (error?.code === 'pi_mode_changed') requireModeRefresh();
+      v.report(live && error?.code === 'agent_busy' ? await explainBusy() : error);
+      update();
+    }
+  }
+  // The device refuses a second reply in one conversation and too many at once.
+  async function explainBusy() {
+    await fetchList(0).catch(() => {});
+    const running = current && sessions.find(s => sessionID(s) === sessionID(current))?.turn_id;
+    if (!running) return new Hint('同时进行的对话太多，或设备正在更新。请等其中一个结束后再发送。');
+    // Another window started it: follow that reply and keep the draft.
+    await loadHistory(current, 0, true).catch(() => {});
+    return new Hint('这个对话正在回复，请等它结束后再发送。');
+  }
+  // Shows the question and a placeholder reply, and returns how to take them back.
+  function place(value, retry) {
+    const typed = !retry && value === text.value;
+    const replaced = retry && live && thread.lastElementChild?.turn ? thread.lastElementChild : null;
+    const previous = current ? null : [...thread.children];
+    const question = retry ? null : bubble(value);
+    const turn = answer();
+    history.querySelector('.st-import')?.remove();
+    replaced?.remove();
+    if (!current) thread.replaceChildren();
+    if (question) thread.append(question);
+    thread.append(turn.node);
+    turn.body.wait();
+    if (typed) text.value = '';
+    toEnd();
+    return { question, turn, undo() {
+      question?.remove();
+      turn.node.remove();
+      if (replaced) thread.append(replaced);
+      if (previous) thread.replaceChildren(...previous);
+      if (typed) text.value = value;
+    } };
+  }
+  async function startTurn(request, value, retry) {
+    const { question, turn, undo } = place(value, retry);
+    const request_id = requestID();
+    let data;
+    lock(true);
+    update();
+    try {
+      data = await agent(id, 'pi.start', request, signal, { path: '/v1/pi/chat', request_id });
+      check(data.turn_id && data.session?.id);
+    } catch (error) {
+      // A refusal is definite. Anything else may have reached the device, so look for the turn.
+      if (signal.aborted || error instanceof Hint || error.status < 500 &&
+        !['result_unknown', 'request_running'].includes(error.code)) {
+        lock(false);
+        undo();
         throw error;
-      } finally { update(); }
-    }, 'Pi 正在生成回复…');
+      }
+      lock(false);
+      Object.assign(turn, { question: value, retry, known: new Set(sessions.map(sessionID)) });
+      return void follow(request_id, turn, () => {
+        undo();
+        v.report(error);
+      });
+    }
+    lock(false);
+    const session = data.session;
+    if (current && sessionID(current) !== session.id) {
+      thread.replaceChildren(question || bubble(value), turn.node);
+      before = null;
+    }
+    current = { ...session };
+    parent = null;
+    last = value;
+    const filtered = prepend({ ...session, turn_id: data.turn_id, state: 'running' });
+    void follow(data.turn_id, turn);
+    if (filtered) await fetchList(0);
+  }
+  // Older Agents answer on the request itself.
+  async function sendOnce(request, value, retry) {
+    const { question, turn, undo } = place(value, retry);
+    const response = turn.node;
+    const activity = el('div');
+    activity.setAttribute('role', 'status');
+    response.prepend(activity);
+    const calls = [];
+    let output = '', result;
+    lock(true);
+    update();
+    try {
+      result = await v.chat(request, chunk => {
+        const stick = atEnd();
+        turn.body.text(chunk);
+        output += chunk;
+        if (stick) toEnd();
+      }, ({ name: tool, state }) => {
+        check(tools.includes(tool) && operationStates.has(state));
+        const latest = calls.at(-1);
+        if (latest?.name === tool && ['approval', 'running'].includes(latest.state)) latest.state = state;
+        else calls.push({ name: tool, state });
+        activity.replaceChildren(receipts(calls));
+        toEnd();
+      }, stop);
+      const session = result.session_id || result.session?.id;
+      check(session && (!request.session_id || session === request.session_id || result.session?.parent_id === request.session_id),
+        '请刷新会话查看设备保存的回复。');
+      const reply = result.text || result.reply || output;
+      check(typeof reply === 'string' && reply);
+      if (retry && response.previousElementSibling?.matches('.st-message:not(.st-user)')) response.previousElementSibling.remove();
+      if (current && sessionID(current) !== session) {
+        thread.replaceChildren(question || bubble(value), response);
+        before = null;
+      }
+      parent = null;
+      last = value;
+      response.replaceWith(saved({ role: 'assistant', text: reply, calls: result.calls || (request.device_mode ? calls : null) }));
+      if (result.receipt_error) v.report(new Hint('回复已保存，设备操作记录暂时无法保存或读取。请核对设备实际状态。'));
+      toEnd();
+      current = result.session || { id: session, profile_id: request.profile_id, model: request.model, updated_at: Date.now(),
+        title: current?.title || value.slice(0, 60) };
+      lock(false);
+      const filtered = prepend(current);
+      update();
+      if (filtered) await fetchList(0).catch(v.report);
+    } catch (error) {
+      lock(false);
+      undo();
+      if (calls.length) {
+        for (const call of calls) if (['running', 'approval'].includes(call.state)) call.state = 'unknown';
+        const interrupted = el('details', 'st-import', el('summary', '', '任务中断，请先核对设备操作再重试'), receipts(calls));
+        interrupted.open = true;
+        history.append(interrupted);
+        toEnd();
+      } else if (output) {
+        history.append(el('details', 'st-import', el('summary', '', '查看中断前的回复'), el('div', 'st-plain', output)));
+      }
+      throw error;
+    }
   }
   text.onkeydown = event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
-      generate(text.value);
+      if (!submit.disabled) generate(text.value);
     }
   };
+
   history.append(earlier, thread);
+  const closeList = () => side.classList.remove('st-open');
+  const fresh = act('新建对话', () => { closeList(); start(); }, 'primary');
+  const side = el('aside', 'st-side', el('div', 'st-search', fresh, button('收起', closeList, 'quiet st-list-toggle')),
+    el('div', 'st-search', search, find), sessionList);
+  side.setAttribute('aria-label', '对话列表');
+  const toggleList = button('对话列表', () => side.classList.toggle('st-open'), 'quiet st-list-toggle');
+  const head = el('header', 'st-talk-head', toggleList, el('div', 'st-talk-title', caption, presence),
+    row(rename, remove, button('模型与配置', () => api.open('pi'), 'quiet')));
+  const pickers = row(device, profile, model);
+  pickers.classList.add('st-pickers');
+  const dock = el('div', 'st-dock', el('div', 'st-box', text, el('div', 'st-box-bar', pickers, row(stop, submit))), permissions);
+  const talk = el('section', 'st-talk', head, unavailable, history, dock);
+  const view = el('div', 'st-conv', side, talk);
+  // On a narrow screen the list is a drawer over the conversation.
+  talk.addEventListener('click', event => { if (!toggleList.contains(event.target)) closeList(); });
   await fetchList(0);
-  const sidebar = panel(act('新建对话', start, 'primary'), el('div', 'st-search', search, find), sessionList);
-  const body = panel(grid(field('配置', profile), field('模型', model)),
-    bar(info, row(inspect, test, revoke, act('下发配置', () => deploy(v)))), runtime,
-    bar(caption, row(rename, remove)), unavailable, history,
-    permissions, el('div', 'st-compose', text, row(regenerate, submit)));
-  page.replaceChildren(el('div', 'st-chat', sidebar, body));
+  page.replaceChildren(view);
+  page.dataset.chat = 'true';
+  v.presence = value => { online = value; update(); };
+  v.leave = detach;
+  v.fit();
+  const previous = recall(lastKey);
   start();
+  const running = sessions.find(s => s.turn_id);
+  if (running) return loadHistory(running);
+  if (!previous) return;
+  let found = sessions.find(s => sessionID(s) === previous);
+  // It may be past the first page. A deleted one just stays forgotten.
+  if (!found) found = (await send('pi.history', { session_id: previous, limit: 1 }).catch(() => null))?.session;
+  if (found) await loadHistory(found);
 }
 
 const credentials = {

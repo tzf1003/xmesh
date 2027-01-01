@@ -167,9 +167,9 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
   await expect.poll(() => actions.at(-1)).toBe('ci.jobs');
   await expect(page.locator('.st-root [role=status]')).toBeEmpty();
   await expect(page.locator('.st-root [role=alert]')).toBeHidden();
-  await page.click('[data-kind=pi]');
-  await expect(page.locator('.st-root h1')).toHaveText('本地构建机 · Pi 对话');
-  await click('返回Pi 模型中心');
+  await page.click('[data-kind=chat]');
+  await expect(page.locator('.st-presence')).toContainText('本地构建机');
+  await click('模型与配置');
   await click('新建模型配置');
   await field('provider').selectOption('local');
   await page.getByText('API Key（可选）').click();
@@ -191,7 +191,7 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
   await page.click('[data-kind=overview]');
   await page.click('.manage:enabled');
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await expect(field('model')).toHaveValue('mock-chat');
   await expect(field('device_mode')).toHaveValue('ask');
   await field('device_mode').selectOption('full');
@@ -210,7 +210,7 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
     await expect(page.locator('.st-message:not(.st-user):has(button)').last()).toContainText(`reply ${n}`, { timeout: 12000 });
   }
   assert.deepEqual(turns, [1, 3, 1]);
-  assert.equal(actions.filter(a => a === 'pi.send').length, 3);
+  assert.equal(actions.filter(a => a === 'pi.start').length, 3);
   await page.click('[data-kind=audit]');
   await expect(page.locator('.event-row').filter({ hasText: 'service.reload' }).first()).toContainText('已完成');
   await capture('audit');
@@ -226,7 +226,7 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
     await other.click('#signin');
     await other.click('.manage:enabled');
     await expect(other.locator('#agent-tabs')).toBeVisible();
-    await other.click('[data-kind=pi]');
+    await other.click('[data-kind=chat]');
     const executionMode = other.getByRole('combobox', { name: '执行模式' });
     await expect(executionMode).toHaveValue('full');
     await other.locator('.st-session').filter({hasText:'message 1'}).click();
@@ -243,7 +243,7 @@ test('loopback console, managed Agent, lost reload response and embedded Pi', {
   await page.click('[data-kind=overview]');
   await page.click('.manage:enabled');
   await expect(page.locator('#agent-tabs')).toBeVisible();
-  await page.click('[data-kind=pi]');
+  await page.click('[data-kind=chat]');
   await expect(field('device_mode')).toHaveValue('ask');
   const databases = (await readdir(join(root,'edge'))).filter(n=>n.startsWith('control.sqlite3'));
   assert.ok(databases.length);

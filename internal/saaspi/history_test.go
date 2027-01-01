@@ -90,11 +90,11 @@ func TestThreadLifecycle(t *testing.T) {
 	if page["next_offset"] != 2 || page["total"] != 4 {
 		t.Fatal("paging")
 	}
-	if page = call(t, m, "pi.sessions", saaswire.PiSessions{Offset: 2, Limit: 2}); len(page["sessions"].([]summary)) != 2 || page["next_offset"] != nil {
+	if page = call(t, m, "pi.sessions", saaswire.PiSessions{Offset: 2, Limit: 2}); len(page["sessions"].([]sessionView)) != 2 || page["next_offset"] != nil {
 		t.Fatal("last page")
 	}
 	page = call(t, m, "pi.sessions", saaswire.PiSessions{Query: "ANSWER-4"})
-	if page["total"] != 1 || page["sessions"].([]summary)[0].Title != "项目" {
+	if page["total"] != 1 || page["sessions"].([]sessionView)[0].Title != "项目" {
 		t.Fatal("full text search")
 	}
 	h := saaswire.PiHistory{SessionID: first.ID, Limit: 2}
@@ -118,12 +118,12 @@ func TestMigrationAndContext(t *testing.T) {
 	dir := t.TempDir()
 	m := New(dir)
 	if err := m.update(t.Context(), func(s *session) error {
-		*s = session{Provider: "local", Model: "mock-chat", Destination: strings.Repeat("a", 64), History: []turn{{"旧问题", "旧回复"}}}
+		*s = session{Provider: "local", Model: "mock-chat", Destination: strings.Repeat("a", 64), History: []turn{{User: "旧问题", Assistant: "旧回复"}}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sessions := call(t, m, "pi.sessions", struct{}{})["sessions"].([]summary)
+	sessions := call(t, m, "pi.sessions", struct{}{})["sessions"].([]sessionView)
 	if len(sessions) != 1 || sessions[0].ID != "legacy" || sessions[0].Model != "mock-chat" {
 		t.Fatal("migration")
 	}
@@ -143,12 +143,12 @@ func TestMigrationAndContext(t *testing.T) {
 	deployProfile(t, m, p)
 	s := thread{summary: summary{ID: "history", Title: "long", ProfileID: p.ID, Model: p.DefaultModel, UpdatedAt: time.Now().UTC()}, Destination: destination(p)}
 	for i := 0; i < 40; i++ {
-		s.History = append(s.History, turn{fmt.Sprintf("user%02d", i), "answer"})
+		s.History = append(s.History, turn{User: fmt.Sprintf("user%02d", i), Assistant: "answer"})
 	}
 	if err := m.saveThread(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.prepare(t.Context(), saaswire.PiSend{ProfileID: p.ID, SessionID: s.ID, Text: "next"})
+	task, err := m.prepare(t.Context(), saaswire.PiSend{ProfileID: p.ID, SessionID: s.ID, Text: "next"}, false)
 	if err != nil || len(task.request.History) != 2 || task.request.History[0].User != "user38" {
 		t.Fatal("context budget")
 	}

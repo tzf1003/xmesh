@@ -3,6 +3,7 @@
 package saaswire
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -33,6 +34,9 @@ func CommandTimeout(action string) time.Duration {
 	}
 	if action == "ci.takeover" {
 		return 9 * time.Minute
+	}
+	if action == "pi.watch" {
+		return PiWatchWindow + time.Minute
 	}
 	return Timeout
 }
@@ -82,11 +86,13 @@ type Heartbeat struct {
 	ReportedAt     time.Time `json:"reported_at"`
 }
 type Reply struct {
-	PiTool *PiToolEvent    `json:"pi_tool,omitempty"`
-	Delta  string          `json:"delta,omitempty"`
-	ID     string          `json:"id"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	PiTool *PiToolEvent `json:"pi_tool,omitempty"`
+	// PiEvent is sent only in reply to pi.watch, which older platforms never send.
+	PiEvent *PiEvent        `json:"pi_event,omitempty"`
+	Delta   string          `json:"delta,omitempty"`
+	ID      string          `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   string          `json:"error,omitempty"`
 }
 
 func Decode(data []byte, out any) bool {
@@ -157,7 +163,8 @@ func ErrorCode(code string) string {
 		return code
 	}
 	switch code {
-	case "pi_tools_unavailable", "pi_approval_expired", "pi_tool_limit", "pi_mode_changed":
+	case "pi_tools_unavailable", "pi_approval_expired", "pi_tool_limit", "pi_mode_changed",
+		"pi_auth", "pi_rate_limited", "pi_model_missing", "pi_request_rejected", "pi_provider_unavailable", "pi_timeout", "pi_time_limit", "pi_turn_gone":
 		return code
 	case "ci_runner_unverified", "ci_service_unavailable", "ci_handoff_timeout", "ci_takeover_pending":
 		return code
@@ -168,8 +175,21 @@ func ErrorCode(code string) string {
 	}
 }
 
+// Marshal encodes a management message. It leaves <, > and & as they are: the
+// six byte escapes would triple the size of replies full of markup, and no
+// reader of these messages embeds them in a page unparsed.
+func Marshal(data any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(data); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 func Send(parent context.Context, ws *websocket.Conn, data any) error {
-	raw, err := json.Marshal(data)
+	raw, err := Marshal(data)
 	if err != nil || len(raw) > MaxMessage {
 		return errors.New("invalid agent message")
 	}

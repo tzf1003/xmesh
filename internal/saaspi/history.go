@@ -2,7 +2,6 @@ package saaspi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,12 +9,17 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tzf1003/xmesh/internal/saaswire"
 )
 
 // The per-file safety limit rejects an append atomically. It never trims old turns.
 const maxThread = 128 << 20
+
+// historyBudget leaves room in one management reply for everything around the
+// messages. One message may use all of it.
+const historyBudget = saaswire.MaxMessage - 32<<10
 
 type summary struct {
 	ID        string    `json:"id"`
@@ -33,6 +37,11 @@ type thread struct {
 }
 
 func threadFile(id string) string { return "thread-" + id + ".json" }
+
+// Older Agents strictly decode every thread-*.json and fail the whole list on
+// one unknown field. Automatic updates can roll back to them, so sessions with
+// turn records live under another name and shadow the thread file.
+func chatFile(id string) string { return "chat-" + id + ".json" }
 func titleOf(text string) string {
 	text = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -48,7 +57,12 @@ func titleOf(text string) string {
 }
 func (m *Manager) saveThread(ctx context.Context, s thread) error {
 	s.Turns = len(s.History)
-	return m.save(ctx, threadFile(s.ID), s, maxThread)
+	name := threadFile(s.ID)
+	_, err := os.Lstat(filepath.Join(m.dir, chatFile(s.ID)))
+	if err == nil || slices.ContainsFunc(s.History, func(t turn) bool { return t.State != "" }) {
+		name = chatFile(s.ID)
+	}
+	return m.save(ctx, name, s, maxThread)
 }
 func (m *Manager) migrate(ctx context.Context) error {
 	old, err := m.read()
@@ -70,7 +84,10 @@ func (m *Manager) migrate(ctx context.Context) error {
 }
 func (m *Manager) thread(id string) (thread, error) {
 	var s thread
-	err := m.load(threadFile(id), maxThread, &s)
+	err := m.load(chatFile(id), maxThread, &s)
+	if errors.Is(err, os.ErrNotExist) {
+		err = m.load(threadFile(id), maxThread, &s)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return s, ErrInvalid
 	}
@@ -78,11 +95,35 @@ func (m *Manager) thread(id string) (thread, error) {
 		return s, ErrState
 	}
 	for _, t := range s.History {
-		if !validText(t.User, maxInput) || !validText(t.Assistant, maxReply) {
+		if !t.valid() {
 			return s, ErrState
 		}
 	}
 	return s, nil
+}
+
+func (t turn) valid() bool {
+	if !validText(t.User, maxInput) {
+		return false
+	}
+	switch t.State {
+	case "":
+		return validText(t.Assistant, maxReply)
+	case saaswire.PiTurnOK, saaswire.PiTurnLength, saaswire.PiTurnStopped, saaswire.PiTurnFailed, saaswire.PiTurnInterrupted:
+		return len(t.Assistant) <= maxTurnText && utf8.ValidString(t.Assistant) && !strings.ContainsRune(t.Assistant, 0)
+	}
+	return false
+}
+
+// calls lists the tool outcomes of a recorded turn, like a pi.send receipt.
+func (t turn) calls() []toolReceipt {
+	var out []toolReceipt
+	for _, b := range t.Blocks {
+		if b.Type == "tool" {
+			out = append(out, toolReceipt{b.Name, b.State})
+		}
+	}
+	return out
 }
 
 // Older Agents strictly decode every thread when listing sessions. Keep
@@ -121,12 +162,22 @@ func (s thread) matches(query string) bool {
 	}
 	return false
 }
+
+// sessionView adds the running turn, if any, to a session summary.
+type sessionView struct {
+	summary
+	TurnID string `json:"turn_id,omitempty"`
+	State  string `json:"state,omitempty"`
+}
+
 func (m *Manager) sessions(ctx context.Context, q saaswire.PiSessions) (result, error) {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
 		return nil, ErrState
 	}
-	list := []summary{}
+	list := []sessionView{}
+	seen := map[string]bool{}
+	live := m.liveSessions()
 	query := strings.ToLower(strings.TrimSpace(q.Query))
 	for _, f := range entries {
 		if err := ctx.Err(); err != nil {
@@ -134,21 +185,36 @@ func (m *Manager) sessions(ctx context.Context, q saaswire.PiSessions) (result, 
 		}
 		id, ok := strings.CutPrefix(f.Name(), "thread-")
 		if !ok {
-			continue
+			id, ok = strings.CutPrefix(f.Name(), "chat-")
 		}
-		id, ok = strings.CutSuffix(id, ".json")
 		if !ok {
 			continue
 		}
+		id, ok = strings.CutSuffix(id, ".json")
+		if !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
 		s, err := m.thread(id)
 		if err != nil {
 			return nil, err
 		}
 		if (q.ProfileID == "" || s.ProfileID == q.ProfileID) && s.matches(query) {
-			list = append(list, s.summary)
+			v := sessionView{summary: s.summary}
+			if t, ok := live[id]; ok {
+				v.TurnID, v.State, v.UpdatedAt = t.TurnID, t.State, t.UpdatedAt
+				v.Title, v.Model = t.Title, t.Model
+			}
+			list = append(list, v)
 		}
 	}
-	slices.SortFunc(list, func(a, b summary) int {
+	// A first turn has no file until it ends.
+	for id, v := range live {
+		if !seen[id] && (q.ProfileID == "" || v.ProfileID == q.ProfileID) && (query == "" || strings.Contains(strings.ToLower(v.Title+" "+v.Model), query)) {
+			list = append(list, v)
+		}
+	}
+	slices.SortFunc(list, func(a, b sessionView) int {
 		if n := b.UpdatedAt.Compare(a.UpdatedAt); n != 0 {
 			return n
 		}
@@ -167,21 +233,79 @@ func (m *Manager) sessions(ctx context.Context, q saaswire.PiSessions) (result, 
 }
 
 type message struct {
-	Role  string        `json:"role"`
-	Text  string        `json:"text"`
-	Calls []toolReceipt `json:"calls,omitzero"`
+	Role   string        `json:"role"`
+	Text   string        `json:"text"`
+	Calls  []toolReceipt `json:"calls,omitzero"`
+	State  string        `json:"state,omitempty"`
+	Error  string        `json:"error,omitempty"`
+	Blocks []block       `json:"blocks,omitempty"`
+	// Truncated marks a message that did not fit; the device still has all of it.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// fit sends the words once and, only if a message is still larger than limit,
+// drops tool detail and then shortens the longest text.
+func (v message) fit(limit int) (message, int) {
+	if len(v.Blocks) > 0 {
+		v.Text = "" // The blocks hold the same words in order.
+	}
+	size := func() int { raw, _ := saaswire.Marshal(v); return len(raw) }
+	n := size()
+	if n <= limit {
+		return v, n
+	}
+	v.Truncated = true
+	v.Blocks = slices.Clone(v.Blocks)
+	for i := range v.Blocks {
+		v.Blocks[i].Output = ""
+	}
+	if n = size(); n <= limit {
+		return v, n
+	}
+	for i := range v.Blocks {
+		v.Blocks[i].Arguments = nil
+	}
+	for n = size(); n > limit; n = size() {
+		longest := &v.Text
+		for i := range v.Blocks {
+			if len(v.Blocks[i].Text) > len(*longest) {
+				longest = &v.Blocks[i].Text
+			}
+		}
+		if len(*longest) > 16 {
+			*longest = strings.ToValidUTF8((*longest)[:len(*longest)*3/4], "") + "…"
+			continue
+		}
+		// Only tool records are left, carried over many redos. Keep the newest.
+		v.Blocks = v.Blocks[(len(v.Blocks)+1)/2:]
+		v.Calls = v.Calls[(len(v.Calls)+1)/2:]
+	}
+	return v, n
 }
 
 func (m *Manager) history(q saaswire.PiHistory) (result, error) {
+	live, running := m.liveSession(q.SessionID)
 	s, err := m.thread(q.SessionID)
 	if err != nil {
-		return nil, err
+		if !running || live.base > 0 {
+			return nil, err
+		}
+		s = thread{summary: live.summary}
+	}
+	if running {
+		// A rename or model switch is not on disk until the turn ends.
+		s.Title, s.Model = live.Title, live.Model
 	}
 	entries, err := m.receipts(s)
 	if err != nil {
 		return nil, err
 	}
-	end := s.Turns * 2
+	// The running turn may replace the last one, which the browser then omits.
+	count := s.Turns
+	if running {
+		count = min(count, live.base)
+	}
+	end := count * 2
 	if q.Before != 0 {
 		end = min(end, q.Before)
 	}
@@ -189,53 +313,85 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 		q.Limit = 64
 	}
 	messages := []message{}
-	budget := saaswire.MaxMessage - 4096
+	budget := historyBudget
+	if running {
+		raw, _ := saaswire.Marshal(live.user)
+		budget -= len(raw)
+	}
+	// Any one message fits an empty page, so paging always moves.
+	largest := budget - 1
 	for i := end - 1; i >= 0 && len(messages) < q.Limit; i-- {
 		t := s.History[i/2]
 		v := message{Role: "user", Text: t.User}
 		if i%2 == 1 {
-			v = message{Role: "assistant", Text: t.Assistant, Calls: entries[i/2]}
+			v = message{Role: "assistant", Text: t.Assistant, Calls: entries[i/2], State: t.State, Error: t.Error, Blocks: t.Blocks}
+			if len(t.Blocks) > 0 {
+				v.Calls = t.calls()
+			}
 		}
-		raw, _ := json.Marshal(v)
-		budget -= len(raw) + 1
+		v, size := v.fit(largest)
+		budget -= size + 1
 		if budget < 0 {
 			break
 		}
 		messages = append(messages, v)
 	}
 	slices.Reverse(messages)
-	return result{"session": s.summary, "messages": messages, "next_before": end - len(messages), "total": s.Turns * 2}, nil
+	out := result{"session": s.summary, "messages": messages, "next_before": end - len(messages), "total": count * 2}
+	if running {
+		out["turn"] = result{"turn_id": live.turnID, "state": live.state, "user": live.user}
+	}
+	return out, nil
 }
 func (m *Manager) rename(ctx context.Context, p saaswire.PiRename) (result, error) {
+	title := strings.TrimSpace(p.Title)
+	live, running := m.liveSession(p.SessionID)
+	if running {
+		m.retitle(live.turnID, title)
+	}
 	s, err := m.thread(p.SessionID)
 	if err != nil {
+		if running && live.base == 0 {
+			live.summary.Title = title
+			return result{"session": live.summary}, nil
+		}
 		return nil, err
 	}
-	s.Title = strings.TrimSpace(p.Title)
+	s.Title = title
 	s.UpdatedAt = time.Now().UTC()
 	return result{"session": s.summary}, m.saveThread(ctx, s)
 }
 func (m *Manager) deleteThread(p saaswire.PiSession) (result, error) {
+	if m.sessionBusy(p.SessionID) {
+		return nil, errBusy
+	}
 	if _, err := m.thread(p.SessionID); err != nil {
 		return nil, err
 	}
-	if err := os.Remove(filepath.Join(m.dir, receiptFile(p.SessionID))); err != nil && !os.IsNotExist(err) {
-		return nil, ErrState
-	}
-	if os.Remove(filepath.Join(m.dir, threadFile(p.SessionID))) != nil {
-		return nil, ErrState
+	// The thread file goes last: while it exists the session stays listed.
+	for _, name := range []string{receiptFile(p.SessionID), chatFile(p.SessionID), threadFile(p.SessionID)} {
+		if err := os.Remove(filepath.Join(m.dir, name)); err != nil && !os.IsNotExist(err) {
+			return nil, ErrState
+		}
 	}
 	return result{"ok": true}, nil
 }
 
 // Budget conservatively in UTF-8 bytes plus role delimiters. Preserve complete
 // user/assistant pairs and reserve space for the system prompt and output.
-func recent(p saaswire.PiProfile, text string, h []turn) ([]turn, error) {
+func recent(p saaswire.PiProfile, text string, history []turn, output int) ([]turn, error) {
+	// A turn that failed before writing anything has nothing to replay.
+	h := make([]turn, 0, len(history))
+	for _, t := range history {
+		if t.Assistant != "" {
+			h = append(h, turn{User: t.User, Assistant: t.Assistant})
+		}
+	}
 	window := p.ContextWindow
 	if window == 0 {
-		window = max(32768, p.OutputTokens()+maxInput+128)
+		window = max(32768, output+maxInput+128)
 	}
-	left := window - p.OutputTokens() - 128 - len(text)
+	left := window - output - 128 - len(text)
 	if left < 0 {
 		return nil, ErrInvalid
 	}

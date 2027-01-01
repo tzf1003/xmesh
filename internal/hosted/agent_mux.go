@@ -20,6 +20,7 @@ type agentMux struct {
 	report  *saaswire.Heartbeat
 	metrics func(saaswire.Metrics) // set before the reader starts
 	slots   chan struct{}
+	watches chan struct{}
 	pending map[string]*subscription
 }
 type subscription struct {
@@ -45,10 +46,24 @@ func (ch *agentChannel) release() {
 	}
 	<-ch.mux.slots
 }
-func (ch *agentChannel) startMux(metrics func(saaswire.Metrics)) {
-	m := &agentMux{slots: make(chan struct{}, 12), pending: make(map[string]*subscription), metrics: metrics}
+func (ch *agentChannel) startMux(metrics func(saaswire.Metrics), admit func(saaswire.PiAdmission)) {
+	m := &agentMux{slots: make(chan struct{}, 12), watches: make(chan struct{}, piWatchSlots), pending: make(map[string]*subscription), metrics: metrics}
 	ch.mux = m
 	ch.conn.SetReadLimit(saaswire.MaxMessage)
+	// Admission touches storage, so it never runs on the reader.
+	admissions := make(chan saaswire.PiAdmission, 128)
+	for range 4 {
+		go func() {
+			for {
+				select {
+				case <-ch.ctx.Done():
+					return
+				case a := <-admissions:
+					admit(a)
+				}
+			}
+		}()
+	}
 	go func() {
 		defer ch.cancel()
 		var reported time.Time
@@ -81,6 +96,18 @@ func (ch *agentChannel) startMux(metrics func(saaswire.Metrics)) {
 				m.Lock()
 				m.report = &v
 				m.Unlock()
+				continue
+			}
+			if r.ID == saaswire.PiEventID {
+				var a saaswire.PiAdmission
+				if !saaswire.Decode(r.Result, &a) || !a.Valid() {
+					continue
+				}
+				select {
+				case admissions <- a:
+				default:
+					return // The device repeats them on a new connection.
+				}
 				continue
 			}
 			m.Lock()
@@ -135,9 +162,10 @@ func (t *tenant) streamExchange(parent context.Context, id string, ch *agentChan
 			if !active() {
 				return bad
 			}
-			if r.Delta != "" || r.PiTool != nil {
+			if r.Delta != "" || r.PiTool != nil || r.PiEvent != nil {
 				if emit == nil || len(r.Result) > 0 || r.Error != "" ||
-					r.PiTool != nil && (cmd.Action != "pi.send" || r.Delta != "") || emit(r) != nil {
+					r.PiTool != nil && (cmd.Action != "pi.send" || r.Delta != "") ||
+					r.PiEvent != nil && (cmd.Action != "pi.watch" || r.PiTool != nil || r.Delta != "") || emit(r) != nil {
 					return bad
 				}
 				continue
@@ -158,7 +186,7 @@ func internalAction(cmd saaswire.Command) bool {
 		return true
 	}
 	switch cmd.Action {
-	case "pi.deploy", "pi.remove", "pi.send", "ci.install", "ci.takeover":
+	case "pi.deploy", "pi.remove", "pi.send", "pi.start", "pi.watch", "ci.install", "ci.takeover":
 		return true
 	}
 	if in, ok := cmd.Parse().(saaswire.CIRequest); ok {
@@ -198,7 +226,7 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 		Action string          `json:"action"`
 		Input  json.RawMessage `json:"input"`
 	}
-	if !readAgentBody(r, &in) || in.Action != "pi.send" || !commandIDPattern.MatchString(in.ID) {
+	if !readAgentBody(r, &in) || in.Action != "pi.send" && in.Action != "pi.start" || !commandIDPattern.MatchString(in.ID) {
 		reject(w, 400, "invalid_request")
 		return
 	}
@@ -229,6 +257,10 @@ func (t *tenant) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 		cmd.Input = asRaw(input)
+	}
+	if cmd.Action == "pi.start" {
+		t.startTurn(w, r, key, cmd, input, len(in.Input))
+		return
 	}
 	ch, prev := t.beginCommand(key, true, cmd.Action, input)
 	if ch == nil {

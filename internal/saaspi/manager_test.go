@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -135,7 +136,7 @@ func TestHistoryBounds(t *testing.T) {
 	large := turn{User: strings.Repeat("a", maxInput), Assistant: strings.Repeat("b", maxReply)}
 	s.append(large)
 	s.append(large)
-	if len(s.History) != 1 || s.History[0] != large {
+	if len(s.History) != 1 || !reflect.DeepEqual(s.History[0], large) {
 		t.Fatal("history byte budget must preserve the latest complete pair")
 	}
 }

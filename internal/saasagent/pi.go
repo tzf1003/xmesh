@@ -20,7 +20,29 @@ func (s *Service) managePi(ctx context.Context, cmd saaswire.Command, in any, em
 	if emit != nil {
 		text = func(delta string) { emit(saaswire.Reply{Delta: delta}) }
 	}
-	if send, ok := in.(saaswire.PiSend); ok && send.DeviceMode != "" {
+	if cmd.Action == "pi.watch" {
+		if emit == nil {
+			return nil, "invalid_request"
+		}
+		return s.pi.Watch(ctx, cmd, func(event saaswire.PiEvent) { emit(saaswire.Reply{PiEvent: &event}) })
+	}
+	if send, ok := in.(saaswire.PiSend); ok && cmd.Action == "pi.start" && send.DeviceMode != "" {
+		if len(send.Tools) == 0 {
+			return nil, "pi_tools_unavailable"
+		}
+		// The tool session lives as long as the turn, not this request.
+		device, closeSession, err := s.piSession(context.WithoutCancel(ctx), cmd.ID, send)
+		if err != nil {
+			return nil, "pi_tools_unavailable"
+		}
+		device.Admit, device.Close = s.gate.admit(cmd.ID, send.DeviceMode, send.ModeRevision), closeSession
+		out, code := s.pi.ManageWithTools(ctx, cmd, nil, device)
+		if code != "" {
+			closeSession()
+		}
+		return out, code
+	}
+	if send, ok := in.(saaswire.PiSend); ok && cmd.Action == "pi.send" && send.DeviceMode != "" {
 		if emit == nil || len(send.Tools) == 0 {
 			return nil, "pi_tools_unavailable"
 		}
@@ -38,6 +60,7 @@ func (s *Service) managePi(ctx context.Context, cmd saaswire.Command, in any, em
 		out.(map[string]any)["device_tools"] = s.settings.PiTools(s.opt.Terminal)
 		out.(map[string]any)["device_files"] = s.opt.DeviceFiles
 		out.(map[string]any)["supports_full_access"] = true
+		out.(map[string]any)["live_turns"] = true
 		s.mu.RUnlock()
 	}
 	return out, code
@@ -79,9 +102,12 @@ func (s *Service) piSession(ctx context.Context, trace string, send saaswire.PiS
 		}
 	}
 	d.Call = func(ctx context.Context, name string, args json.RawMessage) (any, bool) {
+		// Not held across the call: a long command must not stall a
+		// configuration save and every reader queued behind it.
 		s.mu.RLock()
-		defer s.mu.RUnlock()
-		if current != s.current || ctx.Err() != nil || !allowed(name) {
+		replaced := current != s.current
+		s.mu.RUnlock()
+		if replaced || ctx.Err() != nil || !allowed(name) {
 			return map[string]string{"error": "policy_denied"}, true
 		}
 		r, err := bridge.Call(mcpmux.WithTraceID(ctx, trace), name, args, mcpmux.Progress{})

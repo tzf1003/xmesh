@@ -187,7 +187,7 @@ func Open(parent context.Context, o Options) (*Platform, error) {
 	mux.HandleFunc("POST /v1/connector/{tenant}/start", p.connectorDevice)
 	mux.HandleFunc("POST /v1/connector/{tenant}/poll", p.connectorDevice)
 	mux.HandleFunc("GET /v1/connector/{tenant}/callback", p.connectorCallback)
-	for _, path := range []string{"/v1/control", "/v1/pi/chat", "/v1/pi/profiles", "/v1/pi/deployments", "/v1/pi/sessions", "/v1/ci/sources", "/v1/ci/bindings", "/v1/devices/{id}/config", "/v1/devices/{id}/connector", "/v1/tasks"} {
+	for _, path := range []string{"/v1/control", "/v1/pi/chat", "/v1/pi/watch", "/v1/pi/profiles", "/v1/pi/deployments", "/v1/pi/sessions", "/v1/ci/sources", "/v1/ci/bindings", "/v1/devices/{id}/config", "/v1/devices/{id}/connector", "/v1/tasks"} {
 		mux.HandleFunc("POST "+path, p.manage)
 	}
 	p.registerHistory(mux)
@@ -544,6 +544,8 @@ func (p *Platform) manage(w http.ResponseWriter, r *http.Request) {
 		t.manageAgent(w, r)
 	case "/v1/pi/chat":
 		t.chat(w, r)
+	case "/v1/pi/watch":
+		t.watchTurn(w, r)
 	case "/v1/control", "/v1/pi/profiles", "/v1/pi/deployments", "/v1/ci/sources", "/v1/ci/bindings", "/v1/tasks":
 		p.control.handle(t, w, r)
 	case "/v1/devices/" + r.PathValue("id") + "/config", "/v1/devices/" + r.PathValue("id") + "/connector":

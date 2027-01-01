@@ -32,7 +32,7 @@ func Handler() http.Handler {
 		case "/bind":
 			file = "static/bind.html"
 		case "/portal/portal.js", "/portal/updates.js", "/portal/bind.js", "/portal/launch.js", "/portal/agent.js",
-			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js",
+			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js", "/portal/transcript.js",
 			"/portal/workspace.js", "/portal/kit.js", "/portal/tools.js", "/portal/files.js",
 			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js",
 			"/portal/charts.js", "/portal/dashboard.js", "/portal/history.js", "/portal/monitor.js":

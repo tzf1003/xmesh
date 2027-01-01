@@ -208,6 +208,7 @@ python3 docs/contracts/schemas/check_examples.py
 - `TestPiDeviceModes`、`TestPiDeviceSession` 和 `TestPiDevicePaths` 核对执行模式与版本字段、两种模式的权限交集、目录边界及配置重载。
 - `TestPiDeviceModePersistence` 核对默认模式、选择持久化、登记代次隔离和模式版本冲突。`TestPiDeviceOwnerChannel` 通过账号管理通道核对模型配置版本、调用准入与计量、实际文件读写、拒绝、重复请求、历史回执和纯文字重新生成。切回逐次确认后须拒绝旧页面的完整访问请求及尚未放行的后续调用。
 - `TestPiToolConfirmation` 和 `TestPiWorkerToolLimits` 验证单次确认、拒绝、停止和调用限额。`TestPiToolRoundTrip` 使用本地模型接口验证四种协议的流式和非流式调用。`TestPiIncompleteToolCall` 核对模型输出截断或缺少有效调用结束标记时的行为。
+- 设备持有的轮次由 `TestTurn*` 和 `TestPiDeviceTurns` 核对断线续看、停止与输出上限时保留内容、错误分类、无响应超时、崩溃草稿恢复、无浏览器执行工具、重连后只计量一次和平台库无对话内容。`studio.test.mjs` 核对界面的续看、对话内确认、失败重试、继续和停止。真实厂商模型和真机未验证。
 
 `internal/hostportal/portal.test.mjs` 核对目录与审计周期选择、模板自动命名、资料复用及折叠配置的保存结果。`studio.test.mjs` 覆盖模型选择、凭据隔离、来源授权范围与运行器预览确认。`TestCIRosterKeepsExpectedDevices`、`TestCIRosterRemovedDeviceAndCancelledTask`、`TestCIRosterOnlineDevice`、`studio.test.mjs` 和 `portal.test.mjs` 核对项目设备名单、缺台与异常提示和从项目移除。Pi 对话需核对默认逐次确认、原始参数展示、允许与拒绝、开启完整访问时的确认、模式保留与手动切回、旧版 Agent 兼容、中断提示和工具回执。`workspace.browser.mjs` 使用本地 Agent 验证目录点选、取消、应用与终端起始目录。
 

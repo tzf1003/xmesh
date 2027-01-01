@@ -99,7 +99,7 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 			status["startup"] = info
 		}
 		status["device_id"] = s.opt.Binding.DeviceID
-		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "ci.v2", "update.v2"}
+		status["capabilities"] = []string{"config.v2", "connector.v2", "pi.v2", "pi.v3", "ci.v2", "update.v2"}
 		if outcome := saasupdate.Activation(); outcome != nil {
 			status["update_outcome"] = outcome
 		}
@@ -128,7 +128,7 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 		if s.restart == nil {
 			return nil, "agent_unavailable"
 		}
-		if cmd.Action == "update.apply" && s.pendingConfig() != nil {
+		if cmd.Action == "update.apply" && (s.pendingConfig() != nil || s.pi != nil && s.pi.Busy()) {
 			return nil, "agent_busy"
 		}
 		if cmd.Action == "update.apply" && s.current != nil {

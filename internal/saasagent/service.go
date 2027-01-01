@@ -63,6 +63,7 @@ type Service struct {
 	root              string
 	log               *audit.Logger
 	pi                *saaspi.Manager
+	gate              piGate
 	ci                *saasci.Manager
 	metrics           metricsSource
 	mu                sync.RWMutex // accepts can race an apply; configuration commands are serialized on one channel
@@ -140,6 +141,8 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	defer func() { s.current.Close() }()
 	s.pi = saaspi.New(dir)
+	// Running turns are saved before the tool runtime closes.
+	defer s.pi.Close()
 	s.ci, err = saasci.NewWithClassicSource(ctx, dir, opt.ClassicSource)
 	if err != nil {
 		s.ci = nil

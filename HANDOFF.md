@@ -9,6 +9,7 @@
 | issue | 执行方 | 分支 | 状态 | 卡在哪 / 下一步 |
 | --- | --- | --- | --- | --- |
 | #324 控制台浅色监控 Dashboard（`codex/saas`） | claude | `claude/project-thread-qbv3oh` | 待评审 | 等交叉评审和业主确认。合并部署后设备需更新 Agent 才有资源指标，Windows 与 macOS 实机指标未验证 |
+| #328 Pi 对话平台第一期（`codex/saas`） | claude | `claude/project-thread-e879ht` | 待评审 | 等方案线程验收和交叉评审。合并部署后设备需更新 Agent 才用新流程，真实厂商模型和真机未验证 |
 | #207 接通 Windows 生产 L2 启动链（目前 `sandbox.unavailable`） | claude | `antigravity/windows-l2-production-chain`（PR #237 已合并，远端分支仍在；前缀与 `执行/claude` 不一致，业主已接受，见 PR #286） | 等用户 | 等用户在 Windows 真机上验收 |
 | #205 补完控制通道 pair、PAT、ingress 的使用端 | claude | `antigravity/control-pair-pat-ingress-client`（远端已不存在，内容已在 master） | 等用户 | 等用户真机冒烟（`发版前冒烟`） |
 

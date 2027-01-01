@@ -28,7 +28,7 @@ standard output. Both directions use newline-delimited JSON.
 
 The agent accepts these actions on the authenticated owner channel. Request
 objects reject unknown fields. The command `id` is a 32-character hexadecimal
-request identifier and is used by `pi.stop` to identify a running `pi.send`.
+request identifier and is used by `pi.stop` to identify a running turn.
 
 | Action | Input fields | Successful result |
 | --- | --- | --- |
@@ -42,6 +42,8 @@ request identifier and is used by `pi.stop` to identify a running `pi.send`.
 | `pi.test` | `profile_id`, optional `model` | `ok`, `latency_ms`, `model` |
 | `pi.send` | `profile_id`, `text`, optional `model` and `session_id`. Device turns use `device_mode` and `profile_revision`. Only `full` also requires `mode_revision`. | `session_id`, `session`, `text`, optional `calls` |
 | `pi.send` regeneration | `profile_id`, `session_id`, `regenerate: true`, optional `model` | Updated text and session with original tool receipts |
+| `pi.start` | Same as `pi.send`, including `regenerate` | `turn_id`, `session` as soon as the turn is accepted |
+| `pi.watch` | `turn_id`, `after` | Event frames, then `state` and `seq` |
 | `pi.approve` | `request_id`, `call_id`, boolean `allow` | `{ "ok": true }` |
 | `pi.stop` | `request_id` | `{ "stopped": boolean }` |
 | `pi.sessions` | optional `query`, `profile_id`, `offset`, `limit` | `sessions`, `total`, optional `next_offset` |
@@ -49,8 +51,9 @@ request identifier and is used by `pi.stop` to identify a running `pi.send`.
 | `pi.rename` | `session_id`, `title` | `{ "session": summary }` |
 | `pi.delete` | `session_id` | `{ "ok": true }` |
 
-Text chat streams `delta` frames using the command ID. Tool-enabled turns emit
-tool events as they happen and hold back text until the final answer. Setting
+For `pi.send`, text chat streams `delta` frames using the command ID.
+Tool-enabled turns emit tool events as they happen and hold back text until the
+final answer. Setting
 `stream: false` suppresses text deltas and keeps tool events active. A final
 frame carries the result or error.
 
@@ -201,6 +204,34 @@ Qwen, Moonshot, xAI, Groq, Mistral, local loopback and custom gateways. A
 preset supplies defaults for provider, protocol and address. The platform
 selects model IDs and can override the address before sealing a profile.
 
+## Device-owned turns
+
+`pi.profiles` reports `live_turns: true` when the agent supports `pi.start` and
+`pi.watch`. The device then owns the turn: it keeps running when the browser
+leaves, and any number of watchers can replay it from a sequence number. Text
+streams immediately, also in tool-enabled turns. Events stay in memory for
+about ten minutes after the turn ends, after which `pi.watch` returns
+`pi_turn_gone` and clients read `pi.history`.
+
+Every turn is saved with its state (`ok`, `length`, `stopped`, `failed` or
+`interrupted`), an error code and its text and tool blocks in order, including
+partial text. A draft written while the turn runs lets a restarted agent keep
+it as `interrupted`. Sessions holding such turns are stored as `chat-<id>.json`
+so that older agents, which decode `thread-<id>.json` strictly, keep working.
+
+A turn lasts at most 30 minutes, not counting time spent waiting for a
+confirmation, which expires after 24 hours. It accepts up to 100 tool calls and
+96 KiB of text, past which it ends with `length`. A tool call in a reply cut off
+by the output limit is not run. The profile timeout bounds one silent model
+request (ten minutes by default). Without a configured concurrency a profile
+runs three turns at once, turns waiting for a confirmation not counted, and a
+device runs at most 16. Without a configured output limit a turn asks for 4096
+tokens, bounded by the context window. Changing the model within one profile
+and destination continues the session.
+
+The device asks the platform to admit each tool call over the owner channel and
+reports how it ended. Both messages carry names, sizes and timings only.
+
 ## Conversations and history
 
 Sessions and complete user/assistant turns are persisted on the device. The
@@ -208,8 +239,8 @@ history API returns messages in chronological order and supports backwards
 pagination. Session listing supports pagination and case-insensitive full-text
 search through titles, model IDs and message text.
 
-Changing the selected profile, model or destination while continuing an
-existing session creates a linked session with `parent_id` and retains the
+With `pi.send`, changing the selected profile, model or destination while
+continuing an existing session creates a linked session with `parent_id` and retains the
 source session. The send result and assistant history can include `calls`.
 Each receipt stores only the tool name and final state. An empty array means
 the model used zero tools on a device turn. Receipts are stored separately for
@@ -224,7 +255,8 @@ session also clears the legacy copy so it is not imported again.
 The full stored history is retained subject to the per-session 128 MiB safety
 limit. Before a request, the device selects the most recent complete turns
 that fit the configured context window and output allowance. Input is limited
-to 16 KiB and assistant output to 32 KiB. Only complete turns are committed.
+to 16 KiB. `pi.send` limits assistant output to 32 KiB and commits only complete
+turns.
 If a turn fails or is interrupted, earlier device operations can still have
 taken effect. Check the actual files and command outcomes before retrying.
 Continuing a conversation sends the selected history text to the provider.
@@ -232,9 +264,9 @@ Continuing a conversation sends the selected history text to the provider.
 The agent cancels work on `pi.stop`, request cancellation, profile revocation
 and profile changes. A stop accepted before the atomic history commit leaves
 the turn uncommitted. Once that commit starts, `pi.stop` reports
-`stopped: false`. A same-session request is serialized. Per-profile
-concurrency defaults to one and can be configured up to eight. The agent
-allows 80 seconds for the management request and up to 75 seconds for Pi.
+`stopped: false`. A same-session request is serialized. For `pi.send`,
+per-profile concurrency defaults to one and can be configured up to eight. The agent
+allows 80 seconds for the `pi.send` management request and up to 75 seconds for Pi.
 The profile can set a shorter timeout in whole seconds.
 
 ## Verification boundaries

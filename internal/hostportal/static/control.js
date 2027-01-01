@@ -126,13 +126,13 @@ export function setupControl({ api, agent, dashboard, toast, signOut, renderTime
     }
   });
   const links = [...nav.querySelectorAll('a')];
-  // A wide sidebar lists CI and the call log right under the overview. A narrow
+  // A wide sidebar lists CI and the call log right under conversations. A narrow
   // bar keeps them in the menu. Moving the links keeps the tab order as shown.
   const wide = matchMedia('(min-width: 1101px)');
   const [ciLink, callsLink] = ['ci', 'calls'].map(kind => nav.querySelector(`a[data-kind="${kind}"]`));
   const home = [ciLink, callsLink].map(link => ({ link, parent: link.parentElement, next: link.nextElementSibling }));
   function place() {
-    if (wide.matches) links[0].after(ciLink, callsLink);
+    if (wide.matches) nav.querySelector('a[data-kind="chat"]').after(ciLink, callsLink);
     else for (const { link, parent, next } of home) parent.insertBefore(link, next);
   }
   wide.addEventListener('change', place);
@@ -146,10 +146,12 @@ export function setupControl({ api, agent, dashboard, toast, signOut, renderTime
   function linkDevice(device, kind) {
     for (const link of links) {
       const key = link.dataset.kind;
-      if (!workModes.has(key) && !services.has(key)) continue;
+      // Conversations belong to a device, while the model catalog never does.
+      if (key === 'pi' || !workModes.has(key) && !services.has(key) && key !== 'chat') continue;
       // The active service links back to its catalog. Other entries follow the device.
       const scoped = device && key !== kind;
-      link.setAttribute('href', '#' + key + (scoped ? '/' + encodeURIComponent(device.device_id) : ''));
+      const target = scoped && key === 'chat' ? 'pi' : key;
+      link.setAttribute('href', '#' + target + (scoped ? '/' + encodeURIComponent(device.device_id) : ''));
       if (scoped) link.title = (device.name || short(device.device_id)) + ' · ' + link.textContent;
       else link.removeAttribute('title');
     }
@@ -159,11 +161,14 @@ export function setupControl({ api, agent, dashboard, toast, signOut, renderTime
   // Read-only checks have no task record. Keep rejected choices scoped to this account and device.
   const rejectedSources = new Map();
   let devices = [], active, seed;
+  // The device whose conversations the chat entry reopens.
+  let chatDevice = '';
   function reset() {
     collapse();
     workspace.reset();
     active?.controller.abort();
     active = seed = undefined;
+    chatDevice = '';
     rejectedSources.clear();
     devices = [];
     linkDevice();
@@ -209,10 +214,18 @@ export function setupControl({ api, agent, dashboard, toast, signOut, renderTime
     const [kind, raw] = location.hash.slice(1).split('/');
     let id = '';
     try { id = decodeURIComponent(raw || ''); } catch { /* Invalid fragment. */ }
+    if (kind === 'chat') {
+      // Reopen the last device while it is online, otherwise the first one that is.
+      const last = devices.find(d => d.device_id === chatDevice);
+      const target = last?.online ? last : devices.find(d => d.online) || last || devices[0];
+      history.replaceState(null, '', target ? '#pi/' + encodeURIComponent(target.device_id) : '#pi');
+      return route(focus);
+    }
+    if (kind === 'pi' && id) chatDevice = id;
     const device = id && devices.find(d => d.device_id === id);
     const scoped = kind === 'device' ? canManage(device) : device?.online && services.has(kind);
     const detail = kind === 'device' || (kind === 'connector' && id) || (scoped && agent.needsPanel(id, kind));
-    const selected = kind === 'device' ? 'overview' : kind;
+    const selected = kind === 'device' ? 'overview' : kind === 'pi' && id ? 'chat' : kind;
     if (kind && !links.some(link => link.dataset.kind === selected)) return open('overview');
     const work = workModes.has(kind);
     const previous = active?.kind;

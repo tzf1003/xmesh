@@ -360,3 +360,7 @@ progress.full { --bar: var(--warn); }
   #console #console-nav a { padding-inline: 5px; font-size: 13px; }
   #nav-more { width: 30px; }
 }
+@media (max-width: 360px) {
+  #console #console-nav { padding-inline: 4px 2px; }
+  #console #console-nav a { padding-inline: 2px; font-size: 12.5px; }
+}

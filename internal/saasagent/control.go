@@ -105,7 +105,7 @@ func (s *Service) serveControl(parent context.Context, ws *websocket.Conn) {
 			}
 			reply := saaswire.Reply{ID: cmd.ID, Error: code}
 			if code == "" {
-				raw, err := json.Marshal(result)
+				raw, err := saaswire.Marshal(result)
 				if err != nil || len(raw) > saaswire.MaxMessage-256 {
 					reply.Error = "agent_failed"
 				} else {
@@ -135,6 +135,9 @@ func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit fun
 	switch cmd.Action {
 	case "status", "pi.profiles", "pi.history", "pi.sessions", "ci.list", "ci.status", "connector.status":
 		return s.dispatch(ctx, cmd)
+	case "pi.watch":
+		// Read only and repeatable: nothing to deduplicate or retain.
+		return s.dispatchStream(ctx, cmd, emit)
 	}
 	s.recentMu.Lock()
 	defer s.recentMu.Unlock()
