@@ -89,6 +89,9 @@ type toolTurn struct {
 	// live is set for device-owned turns. It pauses the turn clock while the
 	// owner decides.
 	live *liveTurn
+	// reader serves the conversation's attachments on a device-owned turn,
+	// with or without device tools.
+	reader *attachmentTools
 }
 
 func (t *toolTurn) limit() int {
@@ -162,8 +165,12 @@ func (t *toolTurn) confirm(ctx context.Context, call toolCall, n int) bool {
 // Calls run serially. Only operation names and outcomes enter device history.
 func (t *toolTurn) invoke(ctx context.Context, key string, call toolCall) (toolAnswer, error) {
 	if t == nil || len(call.Arguments) > maxInput || len(call.Arguments) == 0 || call.Arguments[0] != '{' ||
-		!slices.ContainsFunc(t.device.Specs, func(spec ToolSpec) bool { return spec.Name == call.Name }) ||
 		containsKey(call.Arguments, key) {
+		return toolAnswer{}, ErrChat
+	}
+	attached := t.reader != nil && isAttachmentTool(call.Name)
+	if !attached && (t.device == nil ||
+		!slices.ContainsFunc(t.device.Specs, func(spec ToolSpec) bool { return spec.Name == call.Name })) {
 		return toolAnswer{}, ErrChat
 	}
 	if len(t.receipts) >= t.limit() {
@@ -171,6 +178,9 @@ func (t *toolTurn) invoke(ctx context.Context, key string, call toolCall) (toolA
 	}
 	if err := ctx.Err(); err != nil {
 		return toolAnswer{}, err
+	}
+	if attached {
+		return t.read(ctx, key, call)
 	}
 	// Only watched turns number their calls and preview results. An older
 	// platform strictly decodes the pi.send stream.
@@ -230,6 +240,24 @@ func (t *toolTurn) invoke(ctx context.Context, key string, call toolCall) (toolA
 		done.Bytes, done.Arguments = 0, call.Arguments
 	}
 	t.device.Notify(done)
+	return answer, ctx.Err()
+}
+
+// read answers an attachment tool. It stays inside the conversation's own
+// files, so the platform is not asked and the owner is not interrupted.
+func (t *toolTurn) read(ctx context.Context, key string, call toolCall) (toolAnswer, error) {
+	n := len(t.receipts) + 1
+	t.live.tool(saaswire.PiToolEvent{Call: n, Name: call.Name, State: "running", Arguments: call.Arguments})
+	answer := t.reader.call(call.Name, call.Arguments)
+	if containsKey([]byte(answer.Text), key) {
+		answer = toolAnswer{Text: `{"error":"result_unavailable"}`, Failed: true}
+	}
+	state := "done"
+	if answer.Failed {
+		state = "error"
+	}
+	t.receipts = append(t.receipts, toolReceipt{call.Name, state})
+	t.live.tool(saaswire.PiToolEvent{Call: n, Name: call.Name, State: state, Output: preview(answer.Text), Arguments: call.Arguments})
 	return answer, ctx.Err()
 }
 

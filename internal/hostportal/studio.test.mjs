@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const { chromium, expect } = createRequire(new URL('../../ui/package.json', import.meta.url))('@playwright/test');
 let browser;
@@ -55,22 +56,22 @@ async function setup(t, route, overrides = {}, agentVersion) {
     const req = r.request();
     const { pathname, origin: host } = new URL(req.url());
     if (host !== origin) { errors.push('unexpected host'); return r.abort(); }
-    if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'" },
+    if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:" },
       body: shell });
     if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot(agentVersion) });
-    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor|transcript)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
+    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor|transcript|attach)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
       body: await readFile(new URL(`./static/${pathname.slice(8)}`, import.meta.url)),
       contentType: pathname.endsWith('svg') ? 'image/svg+xml' : pathname.endsWith('js') ? 'text/javascript' : 'text/css' });
     // The CI page also lists recorded runs below the runners.
     if (pathname === '/v1/ci/runs' && req.method() === 'GET') return r.fulfill({ json: { range: '14d', items: [], hours: [],
       summary: { ok: 0, failed: 0, cancelled: 0, running: 0, total: 0, avg_ms: 0, previous_avg_ms: 0 } } });
-    if (!['/v1/control', '/v1/agent', '/v1/pi/chat', '/v1/pi/watch'].includes(pathname) || req.method() !== 'POST') {
+    if (!['/v1/control', '/v1/agent', '/v1/pi/chat', '/v1/pi/watch', '/v1/pi/attach'].includes(pathname) || req.method() !== 'POST') {
       errors.push('unexpected request'); return r.abort();
     }
     const body = req.postDataJSON();
     calls.push(body);
     if (body.op === 'takeover_check' && pathname !== '/v1/control') errors.push('unexpected preflight route');
-    if ((body.action && body.action !== 'pi.watch' || ['deploy', 'revoke'].includes(body.op)) && (!/^[a-f0-9]{32}$/.test(body.request_id) || req.headers().origin !== origin)) errors.push('invalid agent request');
+    if (pathname !== '/v1/pi/attach' && (body.action && body.action !== 'pi.watch' || ['deploy', 'revoke'].includes(body.op)) && (!/^[a-f0-9]{32}$/.test(body.request_id) || req.headers().origin !== origin)) errors.push('invalid agent request');
     const key = body.action || body.op;
     if (overrides[key]) return overrides[key](r, body);
     if (pathname === '/v1/control') {
@@ -452,6 +453,185 @@ const started = (r, body) => r.fulfill({ json: { result: { turn_id: body.request
 const events = (r, list, result) => r.fulfill({ contentType: 'application/x-ndjson',
   body: ['', ...list.map(event => JSON.stringify({ event })), ...result ? [JSON.stringify({ result })] : []].join('\n') + '\n' });
 const finished = (r, list, end = { state: 'ok' }) => events(r, [...list, { seq: list.length + 1, end }], { state: end.state });
+
+// Stands in for the device's side of the upload endpoint.
+function attachmentStore() {
+  const uploads = new Map(), reads = [], discarded = [], problems = [];
+  const chunk = 128 << 10;
+  const answer = (r, result) => r.fulfill({ json: { result } });
+  const status = file => ({ chunk, ready: file.data.every((d, i) => d.length === file.parts[i].size),
+    received: file.parts.map((p, i) => file.data[i].length === p.size ? Array.from({ length: Math.ceil(p.size / chunk) }, (_, n) => n) : []) });
+  const guard = body => { if ('request_id' in body || body.device_id !== 'a') problems.push('unexpected attach envelope'); };
+  return { uploads, reads, discarded, problems,
+    'pi.attach.begin': (r, body) => {
+      guard(body);
+      const { input } = body;
+      if (!uploads.has(input.attachment_id)) uploads.set(input.attachment_id, { ...input, data: input.parts.map(() => Buffer.alloc(0)), pieces: input.parts.map(() => []) });
+      return answer(r, status(uploads.get(input.attachment_id)));
+    },
+    'pi.attach.chunk': (r, body) => {
+      guard(body);
+      const { attachment_id, part, index, data } = body.input, file = uploads.get(attachment_id);
+      file.pieces[part][index] = Buffer.from(data, 'base64');
+      const joined = Buffer.concat(file.pieces[part].filter(Boolean));
+      if (joined.length === file.parts[part].size) {
+        file.data[part] = joined;
+        if (createHash('sha256').update(joined).digest('hex') !== file.parts[part].sha256) problems.push('checksum');
+      }
+      return answer(r, { ready: status(file).ready });
+    },
+    'pi.attach.discard': (r, body) => { discarded.push(body.input.attachment_id); return answer(r, { ok: true }); },
+    'pi.attach.read': (r, body) => {
+      const { attachment_id, part, index } = body.input, file = uploads.get(attachment_id);
+      reads.push(`${file.name}/${file.parts[part].role}`);
+      return answer(r, { data: file.data[part].subarray(index * chunk, (index + 1) * chunk).toString('base64'),
+        size: file.data[part].length, type: file.parts[part].type });
+    },
+  };
+}
+const seeing = { ...pi, vision: { alpha: 'yes', beta: 'no' } };
+const attachProfiles = r => r.fulfill({ json: { result: { profiles: [seeing], live_turns: true, attachments: true, device_tools: ['fs_read'],
+  device_mode: 'ask', mode_revision: 'a'.repeat(32) } } });
+const picture = async (page, width, height) => Buffer.from(await page.evaluate(([w, h]) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#c33';
+  context.fillRect(0, 0, w / 2, h);
+  return canvas.toDataURL('image/png').split(',')[1];
+}, [width, height]), 'base64');
+// "中文" in GBK, then a line break.
+const gbk = Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0x0a]);
+const choose = (page, files) => page.locator('.st-add input[type=file]').first().setInputFiles(files);
+
+test('Pi uploads pictures and text, sends them without words and shows them from history', async t => {
+  const store = attachmentStore();
+  let sent;
+  const { page, click, field, call, calls, mobile } = await setup(t, 'pi/a', { ...store,
+    'pi.profiles': attachProfiles,
+    'pi.start': (r, body) => { sent = body.input; return started(r, body); },
+    'pi.watch': r => finished(r, [{ seq: 1, text: '看到了。' }]),
+    'pi.history': r => r.fulfill({ json: { result: { messages: sent ? [
+      { role: 'user', text: '附件：图.png、gbk.log', auto_text: true, attachments: [...store.uploads].map(([id, f]) =>
+        ({ id, name: f.name, kind: f.kind, size: f.size, parts: f.parts.map(({ role, type, size }) => ({ role, type, size })) })) },
+      { role: 'assistant', text: '看到了。' }] : [{ role: 'user', text: '原问题' }, { role: 'assistant', text: '原回复' }], session } } }),
+  });
+  const png = await picture(page, 2600, 1300);
+  await choose(page, [{ name: '图.png', mimeType: 'image/png', buffer: png }, { name: 'gbk.log', mimeType: '', buffer: gbk }]);
+  const tray = page.locator('.st-tray li');
+  await expect(tray).toHaveCount(2);
+  await expect(tray.first()).toContainText('已就绪');
+  await expect(tray.last()).toContainText('已就绪');
+  await expect(page.locator('.st-attach-hint')).toContainText('发送后内容会交给 alpha（models.invalid）');
+  const [image, log] = [...store.uploads.values()].sort((a, b) => a.name === '图.png' ? -1 : 1);
+  assert.equal(image.kind, 'image');
+  assert.deepEqual(image.parts.map(p => p.role), ['original', 'view', 'thumb']);
+  assert.deepEqual([image.parts[1].width, image.parts[1].height], [2000, 1000]);
+  assert.ok(image.data[0].equals(png), 'the original must arrive unchanged');
+  assert.equal(log.kind, 'text');
+  assert.deepEqual(log.parts.map(p => p.role), ['original', 'text']);
+  assert.equal(log.data[1].toString('utf8'), '中文\n');
+  await mobile();
+  await click('发送');
+  await expect(page.locator('.st-reply')).toContainText('看到了。');
+  assert.equal(sent.text, '');
+  assert.deepEqual([...sent.attachments].sort(), [...store.uploads.keys()].sort());
+  await expect(tray).toHaveCount(0);
+  const mine = page.locator('.st-user').last();
+  await expect(mine.locator('.st-thumb img')).toHaveAttribute('src', /^blob:/);
+  await expect(mine).toContainText('gbk.log');
+  await expect(mine.locator('.st-plain')).toHaveCount(0);
+
+  // Another browser has only what the device holds.
+  await page.reload();
+  await page.waitForFunction(() => typeof window.reportVersion === 'function');
+  const old = page.locator('.st-user').first();
+  await expect(old.locator('.st-thumb img')).toHaveAttribute('src', /^blob:/);
+  await expect(old.locator('.st-plain')).toHaveCount(0);
+  assert.ok(store.reads.includes('图.png/thumb'));
+  await old.getByRole('button', { name: '查看图片 图.png' }).click();
+  await expect(page.locator('dialog.st-viewer img')).toHaveAttribute('src', /^blob:/);
+  assert.ok(store.reads.includes('图.png/view'));
+  await page.locator('dialog.st-viewer').getByRole('button', { name: '关闭' }).click();
+  const download = page.waitForEvent('download');
+  await old.getByRole('button', { name: '下载 gbk.log' }).click();
+  const saved = await download;
+  assert.equal(saved.suggestedFilename(), 'gbk.log');
+  assert.ok((await readFile(await saved.path())).equals(gbk));
+  assert.deepEqual(store.problems, []);
+});
+
+test('Pi holds a picture back from a model that cannot see and resends files the device lost', async t => {
+  const store = attachmentStore();
+  let starts = 0;
+  const { page, click, field, call, calls } = await setup(t, 'pi/a', { ...store,
+    'pi.profiles': attachProfiles,
+    'pi.vision': r => r.fulfill({ json: { result: { ok: true } } }),
+    'pi.start': (r, body) => ++starts === 1 ? r.fulfill({ status: 409, json: { error: 'pi_attachment_missing' } }) : started(r, body),
+    'pi.watch': r => finished(r, [{ seq: 1, text: '好。' }]),
+  });
+  await field('model').selectOption('beta');
+  await field('text').fill('看这张图');
+  // Pasting a file adds it.
+  await field('text').evaluate((node, base64) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'p.png', { type: 'image/png' }));
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, (await picture(page, 40, 20)).toString('base64'));
+  const send = page.locator('.st-box-bar .primary');
+  await expect(send).toHaveText('模型不能看图');
+  await expect(send).toBeDisabled();
+  await field('text').press('Enter');
+  assert.equal(starts, 0);
+  await click('这个模型能看图');
+  const vision = await call('pi.vision');
+  assert.deepEqual(vision.input, { profile_id: 'profile', model: 'beta', vision: true });
+  await expect(send).toHaveText('发送');
+  const first = [...store.uploads.keys()];
+  await send.click();
+  await expect(page.locator('.st-root [role=alert]').first()).toContainText('附件已经不在设备上');
+  await expect(field('text')).toHaveValue('看这张图');
+  await expect(send).toHaveText('发送');
+  await expect.poll(() => store.uploads.size).toBe(2);
+  await send.click();
+  await expect(page.locator('.st-reply').last()).toContainText('好。');
+  const last = calls.findLast(c => c.action === 'pi.start');
+  assert.equal(last.input.attachments.length, 1);
+  assert.notEqual(last.input.attachments[0], first[0]);
+  assert.deepEqual(store.problems, []);
+});
+
+test('Pi retries and removes uploads and keeps them with their conversation', async t => {
+  const store = attachmentStore();
+  let fail = true;
+  const begin = store['pi.attach.begin'];
+  const { page, click, field } = await setup(t, 'pi/a', { ...store,
+    'pi.profiles': attachProfiles,
+    'pi.attach.begin': (r, body) => fail ? r.fulfill({ status: 409, json: { error: 'pi_attachment_full' } }) : begin(r, body),
+  });
+  await choose(page, [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('甲') }]);
+  const item = page.locator('.st-tray li');
+  await expect(item).toContainText('空间不够');
+  const send = page.locator('.st-box-bar .primary');
+  await expect(send).toHaveText('附件失败');
+  await expect(send).toBeDisabled();
+  fail = false;
+  await click('重试 a.txt');
+  await expect(item).toContainText('已就绪');
+  // The draft stays with the new conversation while another one is open.
+  await page.locator('.st-session').first().click();
+  await expect(page.locator('.st-user')).toHaveCount(1);
+  await expect(item).toHaveCount(0);
+  await click('新建对话');
+  await expect(item).toContainText('a.txt');
+  await click('移除 a.txt');
+  await expect(item).toHaveCount(0);
+  await expect.poll(() => store.discarded.length).toBe(1);
+  await expect(send).toHaveText('发送');
+  await choose(page, [{ name: 'empty', mimeType: '', buffer: Buffer.alloc(0) }]);
+  await expect(page.locator('.st-attach [role=alert]')).toContainText('是空文件');
+});
 
 test('Pi keeps a device-owned reply across a dropped stream and confirms inside the conversation', async t => {
   let approved;

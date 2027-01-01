@@ -241,6 +241,10 @@ type message struct {
 	Blocks []block       `json:"blocks,omitempty"`
 	// Truncated marks a message that did not fit; the device still has all of it.
 	Truncated bool `json:"truncated,omitempty"`
+	// Attachments are the files of a question. AutoText marks a question whose
+	// text only names them.
+	Attachments []result `json:"attachments,omitempty"`
+	AutoText    bool     `json:"auto_text,omitempty"`
 }
 
 // fit sends the words once and, only if a message is still larger than limit,
@@ -300,6 +304,10 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 	if err != nil {
 		return nil, err
 	}
+	carried, err := m.sessionFiles(s.ID)
+	if err != nil {
+		return nil, err
+	}
 	// The running turn may replace the last one, which the browser then omits.
 	count := s.Turns
 	if running {
@@ -314,8 +322,13 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 	}
 	messages := []message{}
 	budget := historyBudget
+	var inFlight result
 	if running {
-		raw, _ := saaswire.Marshal(live.user)
+		inFlight = result{"turn_id": live.turnID, "state": live.state, "user": live.user}
+		if f, ok := carried.Turns[live.turnID]; ok {
+			inFlight["attachments"], inFlight["auto_text"] = views(m.turnAttachments(f)), f.Auto
+		}
+		raw, _ := saaswire.Marshal(inFlight)
 		budget -= len(raw)
 	}
 	// Any one message fits an empty page, so paging always moves.
@@ -323,6 +336,9 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 	for i := end - 1; i >= 0 && len(messages) < q.Limit; i-- {
 		t := s.History[i/2]
 		v := message{Role: "user", Text: t.User}
+		if f, ok := carried.Turns[t.ID]; ok && t.ID != "" && i%2 == 0 {
+			v.Attachments, v.AutoText = views(m.turnAttachments(f)), f.Auto
+		}
 		if i%2 == 1 {
 			v = message{Role: "assistant", Text: t.Assistant, Calls: entries[i/2], State: t.State, Error: t.Error, Blocks: t.Blocks}
 			if len(t.Blocks) > 0 {
@@ -339,7 +355,7 @@ func (m *Manager) history(q saaswire.PiHistory) (result, error) {
 	slices.Reverse(messages)
 	out := result{"session": s.summary, "messages": messages, "next_before": end - len(messages), "total": count * 2}
 	if running {
-		out["turn"] = result{"turn_id": live.turnID, "state": live.state, "user": live.user}
+		out["turn"] = inFlight
 	}
 	return out, nil
 }
@@ -368,6 +384,9 @@ func (m *Manager) deleteThread(p saaswire.PiSession) (result, error) {
 	if _, err := m.thread(p.SessionID); err != nil {
 		return nil, err
 	}
+	if err := m.forgetFiles(p.SessionID); err != nil {
+		return nil, err
+	}
 	// The thread file goes last: while it exists the session stays listed.
 	for _, name := range []string{receiptFile(p.SessionID), chatFile(p.SessionID), threadFile(p.SessionID)} {
 		if err := os.Remove(filepath.Join(m.dir, name)); err != nil && !os.IsNotExist(err) {
@@ -377,32 +396,109 @@ func (m *Manager) deleteThread(p saaswire.PiSession) (result, error) {
 	return result{"ok": true}, nil
 }
 
-// Budget conservatively in UTF-8 bytes plus role delimiters. Preserve complete
-// user/assistant pairs and reserve space for the system prompt and output.
-func recent(p saaswire.PiProfile, text string, history []turn, output int) ([]turn, error) {
-	// A turn that failed before writing anything has nothing to replay.
-	h := make([]turn, 0, len(history))
-	for _, t := range history {
-		if t.Assistant != "" {
-			h = append(h, turn{User: t.User, Assistant: t.Assistant})
-		}
+// originals names the attached files of the conversation still in context.
+func (t task) originals() []wireFile {
+	var out []wireFile
+	for _, a := range t.files {
+		out = append(out, wireFile{a.Name, a.path(a.part(saaswire.PiOriginal))})
 	}
+	return out
+}
+
+type modelInput struct {
+	text    string
+	parts   []wirePart
+	history []wireTurn
+	// files are every upload the request draws on.
+	files  []attachment
+	reader *attachmentTools
+}
+
+// compose fits a message, its files and as much history as there is room for
+// into the context. Budget conservatively in UTF-8 bytes plus role delimiters,
+// preserve complete user/assistant pairs and reserve space for the system
+// prompt and output.
+func (m *Manager) compose(p saaswire.PiProfile, text string, auto bool, files []attachment, history []turn, carried sessionFiles, output int, vision bool) (modelInput, error) {
+	// A turn that failed before writing anything has nothing to replay.
+	type earlier struct {
+		turn
+		files []attachment
+		auto  bool
+	}
+	h := make([]earlier, 0, len(history))
+	c := &composer{vision: vision}
+	var all []attachment
+	for _, t := range history {
+		if t.Assistant == "" {
+			continue
+		}
+		e := earlier{turn: t}
+		if f, ok := carried.Turns[t.ID]; ok && t.ID != "" {
+			e.files, e.auto = m.turnAttachments(f), f.Auto
+			all = append(all, e.files...)
+		}
+		h = append(h, e)
+	}
+	all = append(all, files...)
+	c.labelled(all)
 	window := p.ContextWindow
 	if window == 0 {
 		window = max(32768, output+maxInput+128)
 	}
-	left := window - output - 128 - len(text)
-	if left < 0 {
-		return nil, ErrInvalid
+	c.left = window - output - 128
+	c.half = c.left / 2
+	var out modelInput
+	if len(files) == 0 {
+		out.text = text
+		if c.left -= len(text); c.left < 0 {
+			return out, ErrInvalid
+		}
+	} else {
+		question := text
+		if auto {
+			question = ""
+		}
+		parts, cost, ok := c.message(question, files, true)
+		if !ok {
+			return out, errContextSmall
+		}
+		c.left -= cost
+		out.text, out.parts = flatten(parts)
+		out.files = files
 	}
-	i := len(h)
-	for i > 0 {
-		t := h[i-1]
-		left -= len(t.User) + len(t.Assistant) + 16
+	var replay []wireTurn
+	var used []attachment
+	for i := len(h) - 1; i >= 0; i-- {
+		t := h[i]
+		v := wireTurn{User: t.User, Assistant: t.Assistant}
+		left := c.left - len(t.Assistant) - 16
+		if len(t.files) == 0 {
+			left -= len(t.User)
+		} else {
+			question := t.User
+			if t.auto {
+				question = ""
+			}
+			c.left = left
+			parts, cost, ok := c.message(question, t.files, false)
+			if !ok {
+				break
+			}
+			left -= cost
+			v.User, v.Parts = flatten(parts)
+		}
 		if left < 0 {
 			break
 		}
-		i--
+		c.left = left
+		replay = append(replay, v)
+		used = append(used, t.files...)
 	}
-	return h[i:], nil
+	slices.Reverse(replay)
+	out.history = replay
+	out.files = append(used, out.files...)
+	if c.partial {
+		out.reader = newAttachmentTools(c, all)
+	}
+	return out, nil
 }

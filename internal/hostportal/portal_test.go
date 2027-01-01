@@ -15,7 +15,7 @@ func TestPortal(t *testing.T) {
 		"/": "text/html", "/bind": "text/html", "/portal/portal.css": "text/css",
 		"/portal/portal.js": "text/javascript", "/portal/bind.js": "text/javascript", "/portal/launch.js": "text/javascript",
 		"/portal/control.js": "text/javascript", "/portal/device.js": "text/javascript", "/portal/config.js": "text/javascript", "/portal/control.css": "text/css",
-		"/portal/studio.js": "text/javascript", "/portal/studio.css": "text/css",
+		"/portal/studio.js": "text/javascript", "/portal/studio.css": "text/css", "/portal/attach.js": "text/javascript",
 		"/portal/workspace.js": "text/javascript", "/portal/kit.js": "text/javascript", "/portal/workspace.css": "text/css",
 		"/portal/tools.js": "text/javascript", "/portal/files.js": "text/javascript", "/portal/terminal.js": "text/javascript",
 		"/portal/xterm.js": "text/javascript", "/portal/xterm.css": "text/css", "/portal/fit.js": "text/javascript",

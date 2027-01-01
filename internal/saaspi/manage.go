@@ -157,6 +157,23 @@ func (m *Manager) ManageWithTools(ctx context.Context, cmd saaswire.Command, emi
 		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID, Model: v.Model, Text: "Reply with OK."}, nil, nil)
 	case saaswire.PiDiscover:
 		out, err = m.execute(ctx, cmd, saaswire.PiSend{ProfileID: v.ProfileID}, nil, nil)
+	case saaswire.PiAttachChunk:
+		// Chunks arrive several at a time and only touch their own upload.
+		out, err = m.attachChunk(ctx, v)
+	case saaswire.PiAttachRead:
+		out, err = m.attachRead(v)
+	case saaswire.PiAttachBegin:
+		err = m.locked(ctx, func() error {
+			var e error
+			out, e = m.attachBegin(ctx, v)
+			return e
+		})
+	case saaswire.PiAttachDiscard:
+		err = m.locked(ctx, func() error {
+			var e error
+			out, e = m.attachDiscard(v)
+			return e
+		})
 	default:
 		switch cmd.Action {
 		case "pi.presets":
@@ -214,7 +231,10 @@ func (m *Manager) manageLocked(ctx context.Context, action string, in any) (resu
 		return nil, err
 	}
 	m.recover(ctx)
+	m.sweep()
 	switch p := in.(type) {
+	case saaswire.PiVision:
+		return m.setVision(ctx, c, p)
 	case saaswire.PiProfile:
 		return m.deploy(ctx, c, p)
 	case saaswire.PiRemove:
@@ -228,7 +248,7 @@ func (m *Manager) manageLocked(ctx context.Context, action string, in any) (resu
 	case saaswire.PiRename:
 		return m.rename(ctx, p)
 	default:
-		return c.list(), nil
+		return result{"profiles": m.listProfiles(c), "attachments": true}, nil
 	}
 }
 
@@ -237,6 +257,15 @@ type task struct {
 	request request
 	source  thread
 	branch  bool
+	// files are the uploads of the message being sent; auto marks one that
+	// carries nothing else.
+	files []attachment
+	auto  bool
+	// reader is set when some attached file is not wholly in the context.
+	reader *attachmentTools
+	// saved is the question as the conversation keeps it; the request's text
+	// may also hold what the attached files say.
+	saved string
 }
 
 // prepare loads the assignment and history for one request. A device-owned
@@ -267,6 +296,7 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (t
 		return t, err
 	}
 	var history []turn
+	var carried sessionFiles
 	if in.SessionID != "" {
 		t.source, err = m.thread(in.SessionID)
 		if err != nil {
@@ -276,6 +306,9 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (t
 		t.branch = !live && s.Model != in.Model || s.ProfileID != in.ProfileID || s.Destination != destination(p.PiProfile)
 		if !t.branch {
 			history = s.History
+			if carried, err = m.sessionFiles(s.ID); err != nil {
+				return t, err
+			}
 		}
 		if in.Regenerate {
 			if t.branch {
@@ -284,8 +317,28 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (t
 			if len(history) == 0 {
 				return t, ErrInvalid
 			}
-			in.Text = history[len(history)-1].User
+			replaced := history[len(history)-1]
+			in.Text = replaced.User
+			if files, ok := carried.Turns[replaced.ID]; ok && replaced.ID != "" {
+				t.files, t.auto = m.turnAttachments(files), files.Auto
+			}
 			history = history[:len(history)-1]
+		}
+	}
+	if len(in.Attachments) > 0 {
+		session := ""
+		if !t.branch {
+			session = t.source.ID
+		}
+		if t.files, err = m.sendable(in.Attachments, session); err != nil {
+			return t, err
+		}
+		if strings.TrimSpace(in.Text) == "" {
+			names := make([]string, len(t.files))
+			for i, a := range t.files {
+				names[i] = a.Name
+			}
+			in.Text, t.auto = "附件："+strings.Join(names, "、"), true
 		}
 	}
 	output := p.OutputTokens()
@@ -295,29 +348,45 @@ func (m *Manager) prepare(ctx context.Context, in saaswire.PiSend, live bool) (t
 			output = min(output, p.ContextWindow/2)
 		}
 	}
-	history, err = recent(p.PiProfile, in.Text, history, output)
+	vision := m.visionChoices().of(in.ProfileID, in.Model) != visionNo
+	input, err := m.compose(p.PiProfile, in.Text, t.auto, t.files, history, carried, output, vision)
 	if err != nil {
 		return t, err
 	}
 	if key != "" {
-		if strings.Contains(in.Text, key) {
-			return t, ErrInvalid
-		}
+		// Names and file contents are checked with everything else that is sent.
+		texts := []string{in.Text, input.text}
 		for _, v := range history {
-			if strings.Contains(v.User, key) || strings.Contains(v.Assistant, key) {
-				return t, ErrInvalid
+			texts = append(texts, v.User, v.Assistant)
+		}
+		for _, v := range input.history {
+			texts = append(texts, v.User, v.Assistant)
+			for _, part := range v.Parts {
+				texts = append(texts, part.Text)
 			}
 		}
+		for _, part := range input.parts {
+			texts = append(texts, part.Text)
+		}
+		for _, a := range input.files {
+			texts = append(texts, a.Name)
+		}
+		if slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, key) }) {
+			return t, ErrInvalid
+		}
 	}
-	t.profileView = p
+	t.profileView, t.reader = p, input.reader
 	t.request = request{
 		Provider: p.Provider, Protocol: p.Protocol, BaseURL: apiRoot(p.PiProfile),
-		Model: in.Model, APIKey: key, History: history, Text: in.Text,
+		Model: in.Model, APIKey: key, History: input.history, Text: input.text, Parts: input.parts, Vision: vision,
 		Temperature: p.Temperature, MaxTokens: output, ContextWindow: p.ContextWindow,
 		Reasoning: p.Reasoning, TimeoutMS: p.TimeoutSeconds * 1000, Stream: p.Stream,
 	}
+	// saved is the question as the conversation keeps it.
+	t.saved = in.Text
 	return t, nil
 }
+
 func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire.PiSend, emit func(string), device *DeviceTools) (result, error) {
 	var t task
 	ctx, cancel := context.WithCancel(ctx)
@@ -390,7 +459,7 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 		}
 		if s.ID == "" || t.branch {
 			s = thread{
-				summary: summary{ID: rand.Text(), Title: titleOf(t.request.Text),
+				summary: summary{ID: rand.Text(), Title: titleOf(t.saved),
 					ProfileID: in.ProfileID, Model: t.request.Model, ParentID: s.ID},
 				Destination: destination(t.PiProfile),
 			}
@@ -398,7 +467,7 @@ func (m *Manager) execute(ctx context.Context, cmd saaswire.Command, in saaswire
 		if in.Regenerate {
 			s.History = s.History[:len(s.History)-1]
 		}
-		s.History = append(s.History, turn{User: t.request.Text, Assistant: text})
+		s.History = append(s.History, turn{User: t.saved, Assistant: text})
 		s.Turns = len(s.History)
 		s.UpdatedAt = time.Now().UTC()
 		// Mark the atomic history publication boundary while holding the flight

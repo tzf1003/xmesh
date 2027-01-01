@@ -6,6 +6,7 @@ export const operations = new Map(Object.entries({
   sys_info: '查询系统信息', fs_list: '列出目录', fs_stat: '查询文件信息', fs_read: '读取文件',
   fs_glob: '查找文件', fs_grep: '搜索内容', fs_sha256: '计算文件摘要', fs_write: '写入文件',
   fs_edit: '编辑文件', fs_mkdir: '创建目录', fs_move: '移动文件', fs_delete: '删除文件', exec_run: '运行命令',
+  attachment_read: '读取附件', attachment_search: '搜索附件',
 }));
 export const operationStates = new Map(Object.entries({
   approval: '等待确认', running: '正在执行', done: '已完成', error: '执行失败', denied: '已拒绝', unknown: '结果待核对',
@@ -97,7 +98,7 @@ export function markdown(text) {
 export const visible = value => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   .replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
 const subject = args => {
-  const value = args?.command ?? args?.path ?? args?.pattern ?? args?.source ?? '';
+  const value = args?.command ?? args?.path ?? args?.file ?? args?.pattern ?? args?.source ?? '';
   return visible(Array.isArray(value) ? value.join(' ') : String(value)).split('\n')[0];
 };
 
@@ -150,6 +151,7 @@ export function reply({ decide, device, model } = {}) {
       part.args !== undefined ? el('pre', '', visible(part.args)) : null,
       part.output ? el('pre', '', visible(part.output)) : null);
     box.dataset.state = part.state;
+    box.dataset.tool = part.name;
     box.open = !!part.node.open;
     return box;
   }

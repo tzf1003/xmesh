@@ -21,6 +21,7 @@ type agentMux struct {
 	metrics func(saaswire.Metrics) // set before the reader starts
 	slots   chan struct{}
 	watches chan struct{}
+	uploads chan struct{}
 	pending map[string]*subscription
 }
 type subscription struct {
@@ -47,7 +48,7 @@ func (ch *agentChannel) release() {
 	<-ch.mux.slots
 }
 func (ch *agentChannel) startMux(metrics func(saaswire.Metrics), admit func(saaswire.PiAdmission)) {
-	m := &agentMux{slots: make(chan struct{}, 12), watches: make(chan struct{}, piWatchSlots), pending: make(map[string]*subscription), metrics: metrics}
+	m := &agentMux{slots: make(chan struct{}, 12), watches: make(chan struct{}, piWatchSlots), uploads: make(chan struct{}, piAttachSlots), pending: make(map[string]*subscription), metrics: metrics}
 	ch.mux = m
 	ch.conn.SetReadLimit(saaswire.MaxMessage)
 	// Admission touches storage, so it never runs on the reader.
@@ -187,6 +188,9 @@ func internalAction(cmd saaswire.Command) bool {
 	}
 	switch cmd.Action {
 	case "pi.deploy", "pi.remove", "pi.send", "pi.start", "pi.watch", "ci.install", "ci.takeover":
+		return true
+	}
+	if saaswire.PiAttachAction(cmd.Action) {
 		return true
 	}
 	if in, ok := cmd.Parse().(saaswire.CIRequest); ok {

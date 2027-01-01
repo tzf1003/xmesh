@@ -139,6 +139,11 @@ func (s *Service) onceStream(ctx context.Context, cmd saaswire.Command, emit fun
 		// Read only and repeatable: nothing to deduplicate or retain.
 		return s.dispatchStream(ctx, cmd, emit)
 	}
+	// Attachment actions are idempotent on the upload's identifier. One upload
+	// has hundreds of them, which would fill the cache.
+	if saaswire.PiAttachAction(cmd.Action) {
+		return s.dispatch(ctx, cmd)
+	}
 	s.recentMu.Lock()
 	defer s.recentMu.Unlock()
 	now := time.Now()

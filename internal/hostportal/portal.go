@@ -12,7 +12,7 @@ import (
 var assets embed.FS
 
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
-	"object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+	"object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
 
 // Handler is the fallback route at /. API, OAuth and MCP routes belong to the parent mux.
 func Handler() http.Handler {
@@ -35,7 +35,7 @@ func Handler() http.Handler {
 			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js", "/portal/transcript.js",
 			"/portal/workspace.js", "/portal/kit.js", "/portal/tools.js", "/portal/files.js",
 			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js",
-			"/portal/charts.js", "/portal/dashboard.js", "/portal/history.js", "/portal/monitor.js":
+			"/portal/charts.js", "/portal/dashboard.js", "/portal/history.js", "/portal/monitor.js", "/portal/attach.js":
 			// Windows can override extension types via its registry. Serve the
 			// same module MIME type with nosniff on every host.
 			h.Set("Content-Type", "text/javascript; charset=utf-8")

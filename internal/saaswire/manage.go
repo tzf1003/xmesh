@@ -164,7 +164,8 @@ func ErrorCode(code string) string {
 	}
 	switch code {
 	case "pi_tools_unavailable", "pi_approval_expired", "pi_tool_limit", "pi_mode_changed",
-		"pi_auth", "pi_rate_limited", "pi_model_missing", "pi_request_rejected", "pi_provider_unavailable", "pi_timeout", "pi_time_limit", "pi_turn_gone":
+		"pi_auth", "pi_rate_limited", "pi_model_missing", "pi_request_rejected", "pi_provider_unavailable", "pi_timeout", "pi_time_limit", "pi_turn_gone",
+		"pi_attachment_missing", "pi_attachment_limit", "pi_attachment_invalid", "pi_attachment_full", "pi_image_rejected", "pi_context_small":
 		return code
 	case "ci_runner_unverified", "ci_service_unavailable", "ci_handoff_timeout", "ci_takeover_pending":
 		return code

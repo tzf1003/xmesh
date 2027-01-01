@@ -84,7 +84,8 @@ def server(version, target):
 
 def build(args, key):
     worker = ROOT / 'internal/saaspi/assets/worker.cjs.gz'
-    if not worker.is_file() or not gzip.decompress(worker.read_bytes()):
+    models = worker.with_name('models.json.gz')
+    if not all(path.is_file() and gzip.decompress(path.read_bytes()) for path in (worker, models)):
         raise ValueError('build packages/saas-pi before compiling xmesh-saas')
     args.out.mkdir(parents=True, exist_ok=True)
     system, arch = args.target.split('-')
