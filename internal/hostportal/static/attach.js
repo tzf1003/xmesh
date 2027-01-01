@@ -515,8 +515,8 @@ export function gallery({ device, signal, report }) {
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    url(file.id, full).then(src => { image.src = src; note.remove(); }, err => {
-      note.textContent = err?.code === 'quota_unavailable' ? '本月用量已用完，图片读不出来。' : '图片读取失败，请确认设备在线后重试。';
+    url(file.id, full).then(src => { image.src = src; note.remove(); }, () => {
+      note.textContent = '图片读取失败，请确认设备在线后重试。';
     });
   }
   // Describes files just sent, showing the thumbnails this browser already has.

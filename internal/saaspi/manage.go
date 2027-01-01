@@ -262,7 +262,7 @@ type task struct {
 	files []attachment
 	// inContext is every file this request still carries, from earlier messages too.
 	inContext []attachment
-	auto  bool
+	auto      bool
 	// reader is set when some attached file is not wholly in the context.
 	reader *attachmentTools
 	// saved is the question as the conversation keeps it; the request's text
