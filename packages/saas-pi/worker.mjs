@@ -301,6 +301,8 @@ async function chat({ provider, protocol, model: id, baseUrl, apiKey, history, t
     'Use only actions requested by the owner. Never seek or reveal credentials. Respect declined calls and do not retry them.',
     'Only report actions supported by successful tool results in this turn. Explain limitations and failures.',
     'Preserve user data and avoid unnecessary changes. You have at most ' + maxCalls + ' calls.',
+    ...specs.some(spec => spec.name === 'show_file') ?
+      ['Call show_file when the user should see or download a file, such as one you just created.'] : [],
     ...files?.length ? ['Originals of the attached files are on this device, for commands that need them: ' +
       files.map(file => JSON.stringify(file.name) + ' at ' + JSON.stringify(file.path)).join(', ') + '.'] : [],
   ].join(' ') : 'You are Pi in text chat mode. Answer in the language of the user. For device tasks suggest selecting a device tool mode if available.' +

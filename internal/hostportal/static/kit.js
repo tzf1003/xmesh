@@ -62,10 +62,11 @@ export async function copy(value, toast) {
 }
 
 // Native modal focus trapping, Escape and return-to-trigger behavior.
-export function promptAction({ title, body, label, danger, field, value = '', match, validate, signal }) {
+export function promptAction({ title, body, label, danger, field, secret, value = '', match, validate, signal }) {
   return new Promise(resolve => {
     if (signal?.aborted) return resolve(null);
     const input = el('input', 'work-input');
+    if (secret) input.type = 'password';
     input.value = value;
     input.autocomplete = 'off';
     input.spellcheck = false;

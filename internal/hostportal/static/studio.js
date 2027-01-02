@@ -2,6 +2,7 @@
 import { ciFailure, recordFailure, requestID, reselectSource, short, showCIAlerts, takeoverTitle } from './control.js';
 import { agentAtLeast } from './updates.js';
 import { carry, gallery, tray } from './attach.js';
+import { downloadFile, pickDeviceFile, previewFile } from './devicefiles.js';
 import { icon, sleep } from './kit.js';
 import { modelShortcuts, presetInput } from './config.js';
 import { copyButton, markdown, operations, operationStates, reply } from './transcript.js';
@@ -1483,7 +1484,10 @@ async function conversations(v) {
   // The profile and model whose provider last refused a picture.
   let rejected, described;
   const vision = () => active()?.vision?.[model.value] || 'unknown';
-  const pictured = () => !!outbox?.items.some(item => item.image ?? item.file.type.startsWith('image/'));
+  const pictureFile = item => item.file.type.startsWith('image/');
+  const pictured = () => !!outbox?.items.some(item => item.pictures ?? pictureFile(item));
+  // Nothing else of these could be sent to a model that cannot see.
+  const blind = () => vision() === 'no' && !!outbox?.items.some(item => item.image ?? pictureFile(item));
   function correct(value) {
     const p = active(), target = model.value;
     run(async () => {
@@ -1497,7 +1501,7 @@ async function conversations(v) {
   function describeFiles() {
     const p = active(), can = vision(), carrying = !!outbox.items.length;
     const refused = rejected === `${profile.value}/${model.value}` && can !== 'no';
-    const state = [carrying, pictured(), refused, can, profile.value, model.value].join('\n');
+    const state = [carrying, pictured(), blind(), refused, can, profile.value, model.value].join('\n');
     if (state === described) return;
     described = state;
     const nodes = [];
@@ -1507,7 +1511,7 @@ async function conversations(v) {
       nodes.push(note(`发送后内容会交给 ${modelName(p, model.value)}（${host}）。`));
     }
     if (pictured() && can === 'no') {
-      const warning = note('这个模型不能看图，现在发不出图片。');
+      const warning = note(blind() ? '这个模型不能看图，现在发不出图片。' : '这个模型不能看图，PDF 里的扫描页它看不到。');
       warning.classList.add('st-bad');
       nodes.push(warning, row(button('换模型', () => model.focus(), 'quiet'), button('这个模型能看图', () => correct(true), 'quiet')));
     } else if (refused) nodes.push(row(button('标记这个模型不能看图', () => correct(false), 'quiet')));
@@ -1522,14 +1526,13 @@ async function conversations(v) {
   function holdForFiles() {
     const items = outbox.items;
     const ready = items.filter(item => item.state === 'ready').length;
-    const blind = pictured() && vision() === 'no';
     submit.textContent = items.some(item => item.state === 'error') ? '附件失败' :
-      ready < items.length ? `上传中 ${ready}/${items.length}` : blind ? '模型不能看图' : '发送';
-    if (ready < items.length || blind) submit.disabled = true;
+      ready < items.length ? `上传中 ${ready}/${items.length}` : blind() ? '模型不能看图' : '发送';
+    if (ready < items.length || blind()) submit.disabled = true;
   }
   let adding;
   if (outbox) {
-    const chooser = (label, glyph, cls, camera) => {
+    const chooser = (label, glyph, cls, camera, action) => {
       const source = input('', '', 'file');
       source.hidden = true;
       if (camera) {
@@ -1540,13 +1543,43 @@ async function conversations(v) {
         outbox.add([...source.files]);
         source.value = '';
       };
-      const b = button('', () => source.click(), `quiet ${cls}`);
+      const b = button('', action || (() => source.click()), `quiet ${cls}`);
       b.append(icon(glyph));
       b.setAttribute('aria-label', label);
       b.title = label;
       return [b, source];
     };
-    adding = el('div', 'st-add', ...chooser('添加附件', 'plus', 'st-add-file'), ...chooser('拍照', 'camera', 'st-add-camera', true));
+    // The plus button offers this browser's files or the device's.
+    const menu = el('div', 'st-menu');
+    const [plus, source] = chooser('添加附件', 'plus', 'st-add-file', false, () => show(menu.hidden));
+    function show(open) {
+      menu.hidden = !open;
+      plus.setAttribute('aria-expanded', String(open));
+      if (open) menu.firstChild.focus();
+    }
+    const fromDevice = () => pickDeviceFile(id, signal, {
+      attach: file => { if (!text.disabled) outbox.add([file]); },
+      insert: path => {
+        text.value = [text.value.trimEnd(), path].filter(Boolean).join('\n');
+        text.dispatchEvent(new Event('input', { bubbles: true }));
+        text.focus();
+      },
+    });
+    for (const [label, glyph, action] of [['上传文件', 'up', () => source.click()], ['设备上的文件', 'device', fromDevice]]) {
+      const item = button('', () => { show(false); action(); }, 'quiet');
+      item.append(icon(glyph), label);
+      menu.append(item);
+    }
+    plus.setAttribute('aria-expanded', 'false');
+    menu.hidden = true;
+    adding = el('div', 'st-add', plus, menu, source, ...chooser('拍照', 'camera', 'st-add-camera', true));
+    adding.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || menu.hidden) return;
+      event.preventDefault();
+      show(false);
+      plus.focus();
+    });
+    adding.addEventListener('focusout', event => { if (!adding.contains(event.relatedTarget)) menu.hidden = true; });
     text.onpaste = event => {
       const list = [...event.clipboardData.files];
       if (text.disabled || !list.length) return;
@@ -1672,6 +1705,7 @@ async function conversations(v) {
     submit.disabled = text.disabled || !!watching || sending || !online;
     if (outbox) {
       adding.querySelectorAll('button').forEach(b => { b.disabled = text.disabled; });
+      if (text.disabled) adding.querySelector('.st-menu').hidden = true;
       holdForFiles();
       describeFiles();
     }
@@ -1699,9 +1733,15 @@ async function conversations(v) {
   const atEnd = () => history.scrollHeight - history.clientHeight - history.scrollTop < 80;
   const toEnd = () => { history.scrollTop = history.scrollHeight; };
 
+  // Files a reply mentions are read over the owner's own workspace connection.
+  const deviceFiles = {
+    preview: (path, cwd) => previewFile(id, path, cwd, signal),
+    download: (path, cwd, control) => downloadFile(id, path, cwd, signal, control).catch(err => v.report(new Hint(err.message))),
+  };
+
   function answer() {
     const turn = {};
-    turn.body = reply({ device: name, model: model.value, decide: async (call_id, allow) => {
+    turn.body = reply({ device: name, model: model.value, files: deviceFiles, decide: async (call_id, allow) => {
       try { await agent(id, 'pi.approve', { request_id: turn.id, call_id, allow }, signal); }
       catch (err) { v.report(err); throw err; }
     } });
@@ -1947,7 +1987,7 @@ async function conversations(v) {
       check(ready() && !blocked(), '请先选择有效的配置和模型。');
       check(online, '请等待设备上线后重试。');
       // Redoing a turn that acted on the device repeats those actions unasked.
-      if (retry && live && savedMode === 'full' && thread.lastElementChild?.querySelector('.st-tool:not([data-tool^=attachment_]), .st-receipts') &&
+      if (retry && live && savedMode === 'full' && thread.lastElementChild?.querySelector('.st-tool:not([data-tool^=attachment_], [data-tool=show_file]), .st-receipts') &&
         !confirm('这一轮在设备上执行过操作。当前是完整访问，重新生成会直接再执行一遍。继续吗？')) return;
       if (attached.length && !value.trim()) value = '';
       const request = { profile_id: profile.value, model: model.value, text: value };
@@ -1963,9 +2003,10 @@ async function conversations(v) {
     } catch (error) {
       if (error?.code === 'pi_mode_changed') requireModeRefresh();
       if (error?.code === 'pi_attachment_missing') outbox?.again();
-      const pictures = attached.filter(item => item.image).length;
+      const pictures = attached.reduce((sum, item) => sum + (item.pictures || 0), 0);
       if (error?.code === 'pi_context_small' && pictures) {
-        error = new Hint(`${pictures} 张图片超出了这个模型的上下文。请少带几张，或在模型配置里把上下文大小调大。`);
+        const pages = attached.some(item => item.prepared?.kind === 'pdf') ? '（含 PDF 扫描页）' : '';
+        error = new Hint(`${pictures} 张图片${pages}超出了这个模型的上下文。请少带几张，或在模型配置里把上下文大小调大。`);
       }
       v.report(live && error?.code === 'agent_busy' ? await explainBusy() : error);
       update();

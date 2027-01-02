@@ -24,7 +24,7 @@ function decode(data) {
 function tooLarge() { return new Error('浏览器单文件传输上限为 ' + size(fileLimit) + '。'); }
 function invalid() { return new Error('文件校验失败，请刷新目录后重新传输。'); }
 
-async function receive(invoke, path, signal, progress, limit = fileLimit) {
+export async function receive(invoke, path, signal, progress, limit = fileLimit) {
   let offset = 0, transfer, file;
   for (;;) {
     signal.throwIfAborted();
@@ -73,7 +73,7 @@ async function send(invoke, path, file, signal, progress) {
   } while (offset < bytes.length);
 }
 
-function saveAs(bytes, name) {
+export function saveAs(bytes, name) {
   const a = el('a');
   a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
   a.download = name;

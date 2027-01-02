@@ -35,7 +35,8 @@ func Handler() http.Handler {
 			"/portal/control.js", "/portal/device.js", "/portal/config.js", "/portal/studio.js", "/portal/transcript.js",
 			"/portal/workspace.js", "/portal/kit.js", "/portal/tools.js", "/portal/files.js",
 			"/portal/terminal.js", "/portal/xterm.js", "/portal/fit.js",
-			"/portal/charts.js", "/portal/dashboard.js", "/portal/history.js", "/portal/monitor.js", "/portal/attach.js":
+			"/portal/charts.js", "/portal/dashboard.js", "/portal/history.js", "/portal/monitor.js", "/portal/attach.js",
+			"/portal/pdfread.js", "/portal/devicefiles.js", "/portal/socket.js":
 			// Windows can override extension types via its registry. Serve the
 			// same module MIME type with nosniff on every host.
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
@@ -44,6 +45,16 @@ func Handler() http.Handler {
 			"/portal/workspace.css", "/portal/xterm.css", "/portal/dashboard.css",
 			"/portal/mark.svg", "/portal/mesh.svg", "/portal/icons.svg":
 			file = "static/" + r.URL.Path[len("/portal/"):]
+		// The PDF reader is stored compressed and only loaded for a PDF.
+		case "/portal/pdf/pdf.mjs", "/portal/pdf/pdf.worker.mjs",
+			"/portal/pdf/jbig2_nowasm_fallback.js", "/portal/pdf/openjpeg_nowasm_fallback.js":
+			h.Set("Content-Type", "text/javascript; charset=utf-8")
+			h.Set("Content-Encoding", "gzip")
+			file = "static/" + r.URL.Path[len("/portal/"):] + ".gz"
+		case "/portal/pdf/cmaps.bin":
+			h.Set("Content-Type", "application/octet-stream")
+			h.Set("Content-Encoding", "gzip")
+			file = "static/pdf/cmaps.bin.gz"
 		default:
 			http.NotFound(w, r)
 			return

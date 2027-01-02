@@ -106,7 +106,7 @@ func (m *Manager) toolTurn(id string, in saaswire.PiSend, device *DeviceTools) *
 		return nil
 	}
 	for _, spec := range device.Specs {
-		if !slices.Contains(in.Tools, spec.Name) || !saaswire.PiModeAllows(in.DeviceMode, spec.Name) {
+		if name := grantName(spec.Name); !slices.Contains(in.Tools, name) || !saaswire.PiModeAllows(in.DeviceMode, name) {
 			return nil
 		}
 	}
@@ -138,7 +138,9 @@ func (t *toolTurn) confirm(ctx context.Context, call toolCall, n int) bool {
 	} else if deadline, ok := ctx.Deadline(); ok {
 		remaining = time.Until(deadline)
 	}
-	t.device.Notify(saaswire.PiToolEvent{Call: n, Name: call.Name, State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
+	// A console older than a tool draws only the names it knows, so the question
+	// is asked under the permission the tool needs.
+	t.device.Notify(saaswire.PiToolEvent{Call: n, Name: grantName(call.Name), State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
 	select {
 	case allowed := <-p.answer:
 		if t.live != nil && !m.unpark(ctx, t.id) {
@@ -195,7 +197,7 @@ func (t *toolTurn) invoke(ctx context.Context, key string, call toolCall) (toolA
 	if !t.ask || t.confirm(ctx, call, n) {
 		report := func(bool, int) {}
 		if t.device.Admit != nil {
-			finish, err := t.device.Admit(ctx, call.Name, len(call.Arguments))
+			finish, err := t.device.Admit(ctx, grantName(call.Name), len(call.Arguments))
 			if err != nil {
 				return toolAnswer{}, err
 			}

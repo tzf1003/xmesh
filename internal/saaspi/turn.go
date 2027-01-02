@@ -150,7 +150,7 @@ func (t *liveTurn) tool(ev saaswire.PiToolEvent) {
 		i = len(t.entry.Blocks) - 1
 	}
 	b := &t.entry.Blocks[i]
-	b.State = ev.State
+	b.Name, b.State = ev.Name, ev.State
 	if len(ev.Arguments) > 0 {
 		b.Arguments = slices.Clone(ev.Arguments)
 	}
