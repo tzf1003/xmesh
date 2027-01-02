@@ -61,8 +61,53 @@ func TestPiShowFile(t *testing.T) {
 			t.Fatal(c.want, answer, err)
 		}
 	}
+	// A link is reported as what it leads to, admitted once.
+	links := []any{map[string]any{"resolved_path": "/w/target", "exists": true, "type": "symlink", "size": 9},
+		map[string]any{"resolved_path": "/w/target", "exists": true, "type": "dir"}}
+	linked := &DeviceTools{Specs: []ToolSpec{{Name: "fs_stat"}}, Call: func(context.Context, string, json.RawMessage) (any, bool) {
+		next := links[0]
+		links = links[1:]
+		return next, false
+	}}
+	WithShowFile(linked)
+	if out, failed := linked.Call(t.Context(), "show_file", args); !failed || len(links) != 0 || out.(map[string]string)["error"] != "is_a_directory" {
+		t.Fatal("link not followed", out, failed)
+	}
+
 	if slices.ContainsFunc(asked, func(a string) bool { return a != "fs_stat"+string(args) }) ||
 		slices.ContainsFunc(admitted, func(a string) bool { return a != "fs_stat" }) || len(admitted) != 5 {
 		t.Fatal("not a plain fs_stat", asked, admitted)
+	}
+}
+
+// A console that predates show_file has to be able to answer its confirmation.
+func TestPiShowFileConfirmation(t *testing.T) {
+	m := New(t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	id := strings.Repeat("a", 32)
+	if err := m.begin(id, flight{cancel: cancel}, 1); err != nil {
+		t.Fatal(err)
+	}
+	defer m.finish(id)
+	var seen []string
+	live := &liveTurn{changed: make(chan struct{})}
+	d := &DeviceTools{Specs: []ToolSpec{{Name: "fs_stat"}}, Call: func(context.Context, string, json.RawMessage) (any, bool) {
+		return map[string]any{"resolved_path": "/w/a", "exists": true, "type": "file", "size": 1}, false
+	}, Notify: func(e saaswire.PiToolEvent) {
+		seen = append(seen, e.State+" "+e.Name)
+		live.tool(e)
+		if e.State == "approval" {
+			call(t, m, "pi.approve", saaswire.PiApproval{RequestID: id, CallID: e.CallID, Allow: new(true)})
+		}
+	}}
+	WithShowFile(d)
+	turn := m.toolTurn(id, saaswire.PiSend{DeviceMode: "ask", Tools: []string{"fs_stat"}}, d)
+	if _, err := turn.invoke(ctx, "", toolCall{"show_file", json.RawMessage(`{"path":"a"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, ",") != "approval fs_stat,running show_file,done show_file" ||
+		len(live.entry.Blocks) != 1 || live.entry.Blocks[0].Name != "show_file" {
+		t.Fatal(seen, live.entry.Blocks)
 	}
 }

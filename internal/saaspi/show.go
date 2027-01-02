@@ -45,15 +45,20 @@ func WithShowFile(d *DeviceTools) {
 		if failed {
 			return out, true
 		}
-		var info struct {
-			Path   string `json:"resolved_path"`
-			Exists bool   `json:"exists"`
-			Type   string `json:"type"`
-			Size   int64  `json:"size"`
+		info, ok := readStat(out)
+		// fs_stat describes a link itself; the card is about what it leads to.
+		if ok && info.Exists && info.Type == "symlink" {
+			again, err := json.Marshal(map[string]string{"path": info.Path})
+			if err != nil {
+				return map[string]string{"error": "device_unavailable"}, true
+			}
+			if out, failed = call(ctx, statName, again); failed {
+				return out, true
+			}
+			info, ok = readStat(out)
 		}
-		data, err := json.Marshal(out)
 		switch {
-		case err != nil || json.Unmarshal(data, &info) != nil || info.Path == "":
+		case !ok:
 			return map[string]string{"error": "device_unavailable"}, true
 		case !info.Exists:
 			return map[string]string{"error": "not_found"}, true
@@ -62,4 +67,17 @@ func WithShowFile(d *DeviceTools) {
 		}
 		return map[string]any{"path": info.Path, "size": info.Size, "shown": true}, false
 	}
+}
+
+type statInfo struct {
+	Path   string `json:"resolved_path"`
+	Exists bool   `json:"exists"`
+	Type   string `json:"type"`
+	Size   int64  `json:"size"`
+}
+
+// readStat reads the result of fs_stat as the device's tools return it.
+func readStat(out any) (info statInfo, ok bool) {
+	data, err := json.Marshal(out)
+	return info, err == nil && json.Unmarshal(data, &info) == nil && info.Path != ""
 }

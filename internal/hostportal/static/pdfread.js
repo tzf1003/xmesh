@@ -12,6 +12,9 @@ const SCAN_TOTAL = 12 << 20;
 const MAX_VIEW = 3584 << 10;
 const MAX_THUMB = 48 << 10;
 const MAX_TEXT = 25 << 20;
+// Larger pictures inside a page are left out: a small file can declare one that
+// takes gigabytes to decode. A 600 dpi A3 scan is about 70 million pixels.
+const MAX_IMAGE = 1e8;
 
 // The character maps of CJK fonts travel as one file.
 let maps;
@@ -57,6 +60,15 @@ async function render(page, edge, signal) {
   return canvas;
 }
 
+// A page with nothing on it, which is also what a left-out picture leaves.
+function isBlank(canvas) {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] < 250 || data[i + 1] < 250 || data[i + 2] < 250) return false;
+  }
+  return true;
+}
+
 async function textOf(page) {
   const { items } = await page.getTextContent();
   return items.map(item => item.str === undefined ? '' : item.str + (item.hasEOL ? '\n' : ''))
@@ -94,13 +106,14 @@ export function ranges(pages) {
 }
 
 // readPDF returns the extracted text as a blob, the scanned pages as pictures,
-// the page numbers of scans left out, and a thumbnail of the first page.
+// the page numbers of scans left out and of pictures that came out blank, and a thumbnail of the first page.
 // encode turns a canvas into an image within a size limit.
 export async function readPDF(bytes, { password, signal, progress, encode }) {
   signal.throwIfAborted();
   const task = getDocument({
     data: bytes.slice(), password, BinaryDataFactory: Data, useWorkerFetch: false, cMapUrl: '/portal/pdf/',
     wasmUrl: '/portal/pdf/', disableWorkerRendering: true, isOffscreenCanvasSupported: false, enableXfa: false,
+    maxImageSize: MAX_IMAGE,
   });
   const stop = () => task.destroy();
   signal.addEventListener('abort', stop, { once: true });
@@ -125,12 +138,14 @@ export async function readPDF(bytes, { password, signal, progress, encode }) {
     const shown = scans.slice(0, MAX_SCANS), omitted = scans.slice(MAX_SCANS);
     // Together the scans must stay within what one message may carry.
     const room = Math.min(MAX_VIEW, Math.floor(SCAN_TOTAL / Math.max(1, shown.length)));
-    const pictures = [];
+    const pictures = [], blank = [];
     for (const [i, n] of shown.entries()) {
       signal.throwIfAborted();
       progress?.(i, shown.length, true);
       const page = await doc.getPage(n);
-      pictures.push({ page: n, ...await encode(await render(page, EDGE, signal), EDGE, room, 'image/jpeg', '#fff') });
+      const canvas = await render(page, EDGE, signal);
+      if (isBlank(canvas)) blank.push(n);
+      pictures.push({ page: n, ...await encode(canvas, EDGE, room, 'image/jpeg', '#fff') });
       page.cleanup();
     }
     let thumb;
@@ -149,7 +164,7 @@ export async function readPDF(bytes, { password, signal, progress, encode }) {
       if (new Blob([body]).size > MAX_TEXT) body = body.slice(0, MAX_TEXT / 4) + '\n（后面的文字太长，没有带上）';
       text = new Blob([body], { type: 'text/plain' });
     }
-    return { pages: count, text, scans: pictures, omitted, thumb };
+    return { pages: count, text, scans: pictures, omitted, blank, thumb };
   } catch (err) {
     signal.throwIfAborted();
     if (err?.name === 'PasswordException') throw { code: 'pdf_password', wrong: err.code === 2 };

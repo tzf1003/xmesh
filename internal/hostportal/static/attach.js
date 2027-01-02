@@ -209,7 +209,8 @@ async function prepare(file, name, { password, signal, progress }) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const heic = /\.(heic|heif)$/i.test(name) || /^image\/hei[cf]$/.test(file.type);
   let kind = 'file', parts = [{ role: 'original', type: mimeOf(file.type), blob: file }];
-  let pages, omitted, ranges;
+  let pages;
+  const notices = [];
   const pdf = (file.type === 'application/pdf' || /\.pdf$/i.test(name)) &&
     new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF-');
   if (pdf) {
@@ -218,8 +219,9 @@ async function prepare(file, name, { password, signal, progress }) {
     const out = await reader.readPDF(bytes, { password, signal, progress, encode });
     kind = 'pdf';
     parts[0].type = 'application/pdf';
-    ({ pages, omitted } = out);
-    ranges = reader.ranges(omitted);
+    ({ pages } = out);
+    if (out.omitted.length) notices.push(`扫描页超过 ${out.scans.length} 页，第 ${reader.ranges(out.omitted)} 页没有转成图片`);
+    if (out.blank.length) notices.push(`第 ${reader.ranges(out.blank)} 页转出来是空白，可能是空白页或页内图片太大`);
     if (out.text) parts.push({ role: 'text', type: 'text/plain', blob: out.text });
     for (const { blob, width, height, page } of out.scans) parts.push({ role: 'page', type: blob.type, page, width, height, blob });
     if (out.thumb) parts.push({ role: 'thumb', type: 'image/jpeg', ...out.thumb });
@@ -239,8 +241,7 @@ async function prepare(file, name, { password, signal, progress }) {
     }
   }
   for (const part of parts) part.sha256 = await digest(part.blob);
-  return { name, kind, size: file.size, parts, pages, notice: omitted?.length ?
-    `扫描页超过 ${parts.filter(p => p.role === 'page').length} 页，第 ${ranges} 页没有转成图片` : '' };
+  return { name, kind, size: file.size, parts, pages, notice: notices.join('；') };
 }
 
 // Decoding several large photos at once can run a phone out of memory.

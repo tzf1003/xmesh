@@ -138,7 +138,9 @@ func (t *toolTurn) confirm(ctx context.Context, call toolCall, n int) bool {
 	} else if deadline, ok := ctx.Deadline(); ok {
 		remaining = time.Until(deadline)
 	}
-	t.device.Notify(saaswire.PiToolEvent{Call: n, Name: call.Name, State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
+	// A console older than a tool draws only the names it knows, so the question
+	// is asked under the permission the tool needs.
+	t.device.Notify(saaswire.PiToolEvent{Call: n, Name: grantName(call.Name), State: "approval", CallID: p.id, Arguments: call.Arguments, TimeoutMS: max(1, remaining.Milliseconds()), CWD: t.device.CWD})
 	select {
 	case allowed := <-p.answer:
 		if t.live != nil && !m.unpark(ctx, t.id) {

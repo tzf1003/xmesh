@@ -695,6 +695,9 @@ function twoPagePDF() {
     widget('/FT/Tx/T(owner)/V(MARKERFIELD)'), widget('/FT/Btn/T(approved)/V/Yes/AS/Yes/AP<</N<</Yes 7 0 R/Off 7 0 R>>>>'),
     widget('/FT/Ch/Ff 2097152/T(colors)/Opt[[(r)(Red)][(g)(Green)][(b)(Blue)]]/V[(r)(b)]'), widget('/FT/Tx/T(empty)'),
     '<</Type/Annot/Subtype/FreeText/Rect[20 100 200 130]/Contents(MARKERNOTE)/DA(/F1 12 Tf 0 g)>>'];
+  return assemblePDF(objects);
+}
+function assemblePDF(objects) {
   let out = '%PDF-1.7\n';
   const at = objects.map((body, i) => { const start = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return start; });
   const table = out.length;
@@ -751,6 +754,20 @@ test('Pi takes more files after a PDF is cancelled while its reader never answer
   await choose(page, [{ name: '图.png', mimeType: 'image/png', buffer: await picture(page, 40, 30) }]);
   await expect(tray).toContainText('已就绪');
   await expect(tray).toHaveCount(1);
+});
+
+test('Pi leaves out a picture too large to decode and says the page came out blank', async t => {
+  const store = attachmentStore();
+  const { page } = await setup(t, 'pi/a', { ...store, 'pi.profiles': attachProfiles });
+  // The page is one picture that claims 30000 by 30000 pixels.
+  const draw = 'q 200 0 0 200 0 0 cm /I Do Q';
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</XObject<</I 5 0 R>>>>/Contents 4 0 R>>',
+    `<</Length ${draw.length}>>\nstream\n${draw}\nendstream`,
+    '<</Type/XObject/Subtype/Image/Width 30000/Height 30000/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>\nstream\n0\nendstream'];
+  await choose(page, [{ name: '大图.pdf', mimeType: 'application/pdf', buffer: assemblePDF(objects) }]);
+  await expect(page.locator('.st-tray li')).toContainText('第 1 页转出来是空白，可能是空白页或页内图片太大');
+  await expect(page.locator('.st-tray li')).toContainText('已就绪');
 });
 
 // Stands in for the device's tools behind the owner's workspace connection.

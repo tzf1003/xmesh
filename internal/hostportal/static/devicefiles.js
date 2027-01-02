@@ -144,8 +144,7 @@ export function pickDeviceFile(device, signal, { attach, insert }) {
   const close = button('关闭', null, () => node.close(), 'quiet');
   const node = dialog('设备上的文件', signal, () => live.close(),
     el('div', 'st-bar', el('strong', '', '设备上的文件'), close),
-    el('p', 'st-note', attach ? '图片和 PDF 会作为附件添加，其他文件只把路径写进消息，由 Pi 自己读取。' :
-      '选中的文件只把路径写进消息，由 Pi 自己读取。'),
+    el('p', 'st-note', '图片和 PDF 会作为附件添加，其他文件只把路径写进消息，由 Pi 自己读取。'),
     group('st-row', up, where), filter, note, list);
   let dir, entries = [], connected, busy = false;
   up.disabled = true;
@@ -192,7 +191,7 @@ export function pickDeviceFile(device, signal, { attach, insert }) {
   async function choose(entry) {
     if (busy) return;
     const path = dir.child(entry.name);
-    if (!attach || !attachable.test(entry.name) || entry.size > MAX_FILE || !connected.has('fs_download')) {
+    if (!attachable.test(entry.name) || entry.size > MAX_FILE || !connected.has('fs_download')) {
       insert(path);
       node.close();
       return;

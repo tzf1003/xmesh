@@ -192,6 +192,8 @@ export function reply({ decide, device, model, files } = {}) {
     const key = event.call ?? calls.size + 1;
     let part = calls.get(key);
     if (!part) calls.set(key, part = append({ name: event.name, node: el('details') }));
+    // A confirmation names the permission; what runs after it names the tool.
+    part.name = event.name;
     part.state = event.state;
     part.args = event.arguments ?? part.args;
     part.output = event.output || part.output;
