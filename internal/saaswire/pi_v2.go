@@ -73,6 +73,9 @@ type PiSend struct {
 	Model      string   `json:"model"`
 	SessionID  string   `json:"session_id,omitempty"`
 	Text       string   `json:"text"`
+	// Attachments names files already uploaded to the device. Only pi.start
+	// carries them, and only to an Agent that reports attachments.
+	Attachments []string `json:"attachments,omitempty"`
 }
 type PiTest struct {
 	ProfileID string `json:"profile_id"`
@@ -327,11 +330,21 @@ func ParsePi(cmd Command) any {
 			}
 			seen[name] = true
 		}
+		if len(p.Attachments) > 0 {
+			if cmd.Action != "pi.start" || p.Regenerate || len(p.Attachments) > PiMaxAttachments {
+				return nil
+			}
+			for i, id := range p.Attachments {
+				if !piAttachmentID.MatchString(id) || slices.Contains(p.Attachments[:i], id) {
+					return nil
+				}
+			}
+		}
 		if p.Regenerate {
 			if p.Text != "" || p.SessionID == "" || p.DeviceMode != "" && cmd.Action != "pi.start" {
 				return nil
 			}
-		} else if strings.TrimSpace(p.Text) == "" {
+		} else if strings.TrimSpace(p.Text) == "" && len(p.Attachments) == 0 {
 			return nil
 		}
 		return p
@@ -351,7 +364,7 @@ func ParsePi(cmd Command) any {
 			return p
 		}
 	}
-	return nil
+	return parsePiAttach(cmd)
 }
 
 // PiSealed carries the entire profile under the public key returned by the

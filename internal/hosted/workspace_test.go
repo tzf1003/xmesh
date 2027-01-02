@@ -161,6 +161,13 @@ func setDeveloperAccess(t *testing.T, f *resultFixture, opt saasagent.Options) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The Agent writes runtime.json as soon as its handshake completes, which can
+	// be before the platform has published the channel that carries commands.
+	ten, err := f.p.getTenant(opt.Binding.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitAgentRegistration(t, ten, opt.Binding.DeviceID, nil)
 	input := record{"revision": 1, "access": "developer", "directory": ".", "retention_days": 30}
 	cmd := record{"device_id": opt.Binding.DeviceID, "request_id": newTraceID(), "action": "config.apply", "input": input}
 	r := f.post("/v1/agent", string(asRaw(cmd)))

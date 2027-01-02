@@ -1,6 +1,8 @@
 // The portal owns navigation and authentication. Each mount owns its DOM and requests.
 import { ciFailure, recordFailure, requestID, reselectSource, short, showCIAlerts, takeoverTitle } from './control.js';
 import { agentAtLeast } from './updates.js';
+import { carry, gallery, tray } from './attach.js';
+import { icon, sleep } from './kit.js';
 import { modelShortcuts, presetInput } from './config.js';
 import { copyButton, markdown, operations, operationStates, reply } from './transcript.js';
 
@@ -53,6 +55,12 @@ const errors = new Map(Object.entries({
   ci_failed: '请检查来源授权、目标和运行器状态。', invalid_response: '服务返回的数据不完整，请刷新核对结果。',
   in_use: '此配置仍有设备或任务在使用。', credential_required: '请重新输入凭据。', unknown_device: '设备列表已变更，请刷新。',
   interrupted: '回复已中断，请刷新设备会话核对结果。',
+  pi_attachment_missing: '附件已经不在设备上，正在重新上传，请稍后再发。',
+  pi_attachment_limit: '附件太多或图片太大。一条消息最多 10 个附件，给模型看的图最多 20 张、合计 12 MB。',
+  pi_attachment_invalid: '附件没有通过设备的校验，请重新添加。',
+  pi_attachment_full: '设备上存放附件的空间不够，请删掉一些旧对话，或清理设备磁盘。',
+  pi_image_rejected: '模型服务拒绝了带图片的请求。换一个能看图的模型，或标记这个模型不能看图。',
+  pi_context_small: '这条消息放不进这个模型的上下文。请减少附件，或在模型配置里把上下文大小调大。',
 }));
 class Hint extends Error {}
 function check(condition, message, field) {
@@ -1359,14 +1367,8 @@ function remember(key, value) {
 function recall(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
-const sleep = (ms, signal) => new Promise(resolve => {
-  if (signal.aborted) return resolve();
-  const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
-  const timer = setTimeout(done, ms);
-  signal.addEventListener('abort', done, { once: true });
-});
-const bubble = text => {
-  const node = el('article', 'st-message st-user', el('div', 'st-plain', text));
+const bubble = (text, files) => {
+  const node = el('article', 'st-message st-user', text ? el('div', 'st-plain', text) : null, files);
   node.setAttribute('aria-label', '你');
   return node;
 };
@@ -1378,6 +1380,8 @@ async function conversations(v) {
   const tools = catalog.device_tools?.filter(tool => operations.has(tool)) || [];
   // An Agent with live turns owns each reply; the browser only watches it.
   const live = catalog.live_turns === true;
+  // An Agent without attachments gets none of the new fields or actions.
+  const attachments = live && catalog.attachments === true;
   const validMode = item => ['ask', 'full'].includes(item?.device_mode) && /^[0-9a-f]{32}$/.test(item.mode_revision);
   const persistent = validMode(catalog);
   let savedMode = persistent ? catalog.device_mode : tools.length ? 'ask' : '';
@@ -1444,7 +1448,11 @@ async function conversations(v) {
   let online = true, reconnecting = false;
   const device = select('device', api.devices().map(d => [d.device_id, deviceName(d) + (d.online ? '' : ' · 离线')]), id);
   device.setAttribute('aria-label', '设备');
-  device.onchange = () => api.open('pi', device.value);
+  device.onchange = () => {
+    // Files being written move with the owner and are sent to the new device.
+    carry(id, current ? sessionID(current) : '', device.value);
+    api.open('pi', device.value);
+  };
   const profile = select('profile', profiles.map(p => [p.id, p.name]));
   profile.setAttribute('aria-label', '配置');
   const model = select('model', []);
@@ -1465,7 +1473,90 @@ async function conversations(v) {
   text.setAttribute('aria-label', '消息');
   text.title = 'Enter 发送，Shift + Enter 换行';
   text.rows = 1;
-  const submit = button('发送', () => generate(text.value), 'primary');
+  const submit = button('发送', () => generate(text.value, false, true), 'primary');
+  const media = attachments ? gallery({ device: id, signal, report: v.report }) : null;
+  const outbox = attachments ? tray({ device: id, signal, changed: () => update(), explain: err =>
+    err?.code === 'pi_attachment_missing' ? '设备没有收到完整的附件' : errors.get(err?.code) || '上传失败，请检查连接后重试' }) : null;
+  const ask = (value, list, auto) => bubble(auto ? '' : value, list?.length && media ? media.render(list) : null);
+  const attachNote = el('div', 'st-attach-hint');
+  attachNote.setAttribute('role', 'status');
+  // The profile and model whose provider last refused a picture.
+  let rejected, described;
+  const vision = () => active()?.vision?.[model.value] || 'unknown';
+  const pictured = () => !!outbox?.items.some(item => item.image ?? item.file.type.startsWith('image/'));
+  function correct(value) {
+    const p = active(), target = model.value;
+    run(async () => {
+      await send('pi.vision', { profile_id: p.id, model: target, vision: value });
+      p.vision = { ...p.vision, [target]: value ? 'yes' : 'no' };
+      rejected = null;
+      update();
+    }, '正在保存…');
+  }
+  // Says where files go and whether the model can look at them.
+  function describeFiles() {
+    const p = active(), can = vision(), carrying = !!outbox.items.length;
+    const refused = rejected === `${profile.value}/${model.value}` && can !== 'no';
+    const state = [carrying, pictured(), refused, can, profile.value, model.value].join('\n');
+    if (state === described) return;
+    described = state;
+    const nodes = [];
+    if (carrying && p && model.value) {
+      let host = p.base_url;
+      try { host = new URL(p.base_url).host; } catch {}
+      nodes.push(note(`发送后内容会交给 ${modelName(p, model.value)}（${host}）。`));
+    }
+    if (pictured() && can === 'no') {
+      const warning = note('这个模型不能看图，现在发不出图片。');
+      warning.classList.add('st-bad');
+      nodes.push(warning, row(button('换模型', () => model.focus(), 'quiet'), button('这个模型能看图', () => correct(true), 'quiet')));
+    } else if (refused) nodes.push(row(button('标记这个模型不能看图', () => correct(false), 'quiet')));
+    else if (pictured() && can === 'unknown') {
+      nodes.push(row(note('不确定这个模型能不能看图，被拒绝时会提示。'),
+        button('能看图', () => correct(true), 'quiet'), button('不能看图', () => correct(false), 'quiet')));
+    }
+    attachNote.replaceChildren(...nodes);
+    attachNote.hidden = !nodes.length;
+  }
+  // The send button says what it is waiting for.
+  function holdForFiles() {
+    const items = outbox.items;
+    const ready = items.filter(item => item.state === 'ready').length;
+    const blind = pictured() && vision() === 'no';
+    submit.textContent = items.some(item => item.state === 'error') ? '附件失败' :
+      ready < items.length ? `上传中 ${ready}/${items.length}` : blind ? '模型不能看图' : '发送';
+    if (ready < items.length || blind) submit.disabled = true;
+  }
+  let adding;
+  if (outbox) {
+    const chooser = (label, glyph, cls, camera) => {
+      const source = input('', '', 'file');
+      source.hidden = true;
+      if (camera) {
+        source.accept = 'image/*';
+        source.setAttribute('capture', 'environment');
+      } else source.multiple = true;
+      source.onchange = () => {
+        outbox.add([...source.files]);
+        source.value = '';
+      };
+      const b = button('', () => source.click(), `quiet ${cls}`);
+      b.append(icon(glyph));
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      return [b, source];
+    };
+    adding = el('div', 'st-add', ...chooser('添加附件', 'plus', 'st-add-file'), ...chooser('拍照', 'camera', 'st-add-camera', true));
+    text.onpaste = event => {
+      const list = [...event.clipboardData.files];
+      if (text.disabled || !list.length) return;
+      // Text copied with a rendering of itself stays text.
+      const pasted = event.clipboardData.getData('text/plain');
+      if (pasted && !list.every(file => pasted.includes(file.name))) return;
+      event.preventDefault();
+      outbox.add(list);
+    };
+  }
   const stop = button('停止生成', () => stopTurn(), 'st-danger');
   stop.hidden = true;
   const earlier = act('加载更早消息', () => loadHistory(current, before), 'quiet');
@@ -1579,6 +1670,11 @@ async function conversations(v) {
     unavailable.hidden = !current || ready();
     text.disabled = !ready() || blocked();
     submit.disabled = text.disabled || !!watching || sending || !online;
+    if (outbox) {
+      adding.querySelectorAll('button').forEach(b => { b.disabled = text.disabled; });
+      holdForFiles();
+      describeFiles();
+    }
     if (live) {
       stop.hidden = !watching;
       stop.textContent = savedMode === 'full' ? '停止任务' : '停止生成';
@@ -1592,6 +1688,7 @@ async function conversations(v) {
   function lock(value) {
     sending = value;
     side.inert = pickers.inert = permissions.inert = thread.inert = value;
+    if (outbox) outbox.node.inert = adding.inert = value;
     rename.inert = remove.inert = value;
   }
   function detach() {
@@ -1622,10 +1719,11 @@ async function conversations(v) {
     turn.copy.hidden = !turn.body.value;
     turn.note.classList.toggle('st-bad', state === 'failed');
     turn.node.turn = { state };
+    if (error === 'pi_image_rejected') rejected = `${profile.value}/${model.value}`;
   }
   function saved(message) {
     check(typeof message.text === 'string');
-    if (message.role === 'user') return bubble(message.text);
+    if (message.role === 'user') return ask(message.text, message.attachments, message.auto_text);
     const turn = answer();
     if (message.blocks?.length) turn.body.load(message.blocks);
     else turn.body.text(message.text);
@@ -1656,6 +1754,7 @@ async function conversations(v) {
       const found = sessions.find(s => s.turn_id === turnID);
       if (!found || watching !== watch) return;
       current = { ...found };
+      outbox?.promote(sessionID(current));
       update();
     };
     // The turn may have run and already left the device's memory.
@@ -1735,7 +1834,10 @@ async function conversations(v) {
     if (watching === watch && !current && done.session) {
       const found = sessions.find(s => sessionID(s) === done.session) ||
         (await send('pi.history', { session_id: done.session, limit: 1 }).catch(() => null))?.session;
-      if (found && watching === watch) current = { ...found };
+      if (found && watching === watch) {
+        current = { ...found };
+        outbox?.promote(sessionID(current));
+      }
     }
     const stick = atEnd();
     end(turn, done.state, done.error);
@@ -1777,6 +1879,8 @@ async function conversations(v) {
     parent = origin;
     current = before = last = null;
     text.value = '';
+    media?.release();
+    outbox?.show('');
     if (!active() && profiles.length) profile.selectedIndex = 0;
     if (!model.value || !active()?.models.includes(model.value)) setModels();
     const hint = parent ? empty('关联新对话', `关联「${parent.title}」，只向新模型发送新消息。`) :
@@ -1799,13 +1903,18 @@ async function conversations(v) {
     if (cursor) request.before = cursor;
     const data = await send('pi.history', request);
     const messages = arrayField(data, 'messages');
+    const same = !!current && sessionID(current) === sessionID(s);
+    if (!cursor && !same) media?.release();
     const rows = messages.map(saved);
     const oldHeight = history.scrollHeight;
     if (cursor) thread.prepend(...rows);
     else {
       detach();
       history.querySelector('.st-import')?.remove();
+      // A first message that was found again keeps the files written since.
+      if (keepDraft && !current) outbox?.promote(sessionID(s));
       current = { ...s };
+      outbox?.show(sessionID(s));
       parent = null;
       profile.value = s.profile_id;
       setModels(s.model);
@@ -1820,23 +1929,29 @@ async function conversations(v) {
       check(data.turn.turn_id && typeof data.turn.user === 'string');
       last = data.turn.user;
       const turn = answer();
-      thread.append(bubble(last), turn.node);
+      thread.append(ask(last, data.turn.attachments, data.turn.auto_text), turn.node);
       toEnd();
       void follow(data.turn.turn_id, turn);
     }
   }
 
-  async function generate(value, retry = false) {
+  // Only what is sent from the message box takes the files with it.
+  async function generate(value, retry = false, composing = false) {
     if (sending || watching) return;
     v.clearError();
+    const attached = composing && outbox ? [...outbox.items] : [];
     try {
-      check(value?.trim() && bytes(value) <= 16384 && !value.includes('\0'), '请输入消息，最多 16384 字节。');
+      check((value?.trim() || attached.length) && bytes(value) <= 16384 && !value.includes('\0'), '请输入消息，最多 16384 字节。');
+      check(attached.every(item => item.state === 'ready'), '请等待附件上传完成。');
+      check(!attached.some(item => item.image) || vision() !== 'no', '这个模型不能看图，请换一个模型。');
       check(ready() && !blocked(), '请先选择有效的配置和模型。');
       check(online, '请等待设备上线后重试。');
       // Redoing a turn that acted on the device repeats those actions unasked.
-      if (retry && live && savedMode === 'full' && thread.lastElementChild?.querySelector('.st-tool, .st-receipts') &&
+      if (retry && live && savedMode === 'full' && thread.lastElementChild?.querySelector('.st-tool:not([data-tool^=attachment_]), .st-receipts') &&
         !confirm('这一轮在设备上执行过操作。当前是完整访问，重新生成会直接再执行一遍。继续吗？')) return;
+      if (attached.length && !value.trim()) value = '';
       const request = { profile_id: profile.value, model: model.value, text: value };
+      if (attached.length) request.attachments = attached.map(item => item.id);
       if (retry) Object.assign(request, { regenerate: true, text: '' });
       // A reply without its own turn regenerates text only.
       if ((live || !retry) && savedMode && tools.length) {
@@ -1844,9 +1959,14 @@ async function conversations(v) {
         if (savedMode === 'full') request.mode_revision = revision;
       }
       if (current || parent) request.session_id = sessionID(current || parent);
-      await (live ? startTurn : sendOnce)(request, value, retry);
+      await (live ? startTurn : sendOnce)(request, value, retry, attached);
     } catch (error) {
       if (error?.code === 'pi_mode_changed') requireModeRefresh();
+      if (error?.code === 'pi_attachment_missing') outbox?.again();
+      const pictures = attached.filter(item => item.image).length;
+      if (error?.code === 'pi_context_small' && pictures) {
+        error = new Hint(`${pictures} 张图片超出了这个模型的上下文。请少带几张，或在模型配置里把上下文大小调大。`);
+      }
       v.report(live && error?.code === 'agent_busy' ? await explainBusy() : error);
       update();
     }
@@ -1861,11 +1981,15 @@ async function conversations(v) {
     return new Hint('这个对话正在回复，请等它结束后再发送。');
   }
   // Shows the question and a placeholder reply, and returns how to take them back.
-  function place(value, retry) {
+  function place(value, retry, attached = []) {
     const typed = !retry && value === text.value;
     const replaced = retry && live && thread.lastElementChild?.turn ? thread.lastElementChild : null;
     const previous = current ? null : [...thread.children];
-    const question = retry ? null : bubble(value);
+    const draft = attached.length ? outbox.take() : null;
+    // The device titles a message of files alone the same way.
+    const shown = value || `附件：${attached.map(item => item.name).join('、')}`;
+    const sent = draft ? media.adopt(draft.files) : null;
+    const question = retry ? null : ask(value, sent, false);
     const turn = answer();
     history.querySelector('.st-import')?.remove();
     replaced?.remove();
@@ -1875,16 +1999,17 @@ async function conversations(v) {
     turn.body.wait();
     if (typed) text.value = '';
     toEnd();
-    return { question, turn, undo() {
+    return { question, turn, shown, again: () => question || ask(value, sent, false), done() { if (draft) outbox.sent(draft.files); }, undo() {
       question?.remove();
       turn.node.remove();
       if (replaced) thread.append(replaced);
       if (previous) thread.replaceChildren(...previous);
       if (typed) text.value = value;
+      draft?.restore();
     } };
   }
-  async function startTurn(request, value, retry) {
-    const { question, turn, undo } = place(value, retry);
+  async function startTurn(request, value, retry, attached) {
+    const { turn, shown, again, done, undo } = place(value, retry, attached);
     const request_id = requestID();
     let data;
     lock(true);
@@ -1901,21 +2026,23 @@ async function conversations(v) {
         throw error;
       }
       lock(false);
-      Object.assign(turn, { question: value, retry, known: new Set(sessions.map(sessionID)) });
+      Object.assign(turn, { question: shown, retry, known: new Set(sessions.map(sessionID)) });
       return void follow(request_id, turn, () => {
         undo();
         v.report(error);
       });
     }
     lock(false);
+    done();
     const session = data.session;
     if (current && sessionID(current) !== session.id) {
-      thread.replaceChildren(question || bubble(value), turn.node);
+      thread.replaceChildren(again(), turn.node);
       before = null;
     }
     current = { ...session };
+    outbox?.promote(session.id);
     parent = null;
-    last = value;
+    last = shown;
     const filtered = prepend({ ...session, turn_id: data.turn_id, state: 'running' });
     void follow(data.turn_id, turn);
     if (filtered) await fetchList(0);
@@ -1984,7 +2111,7 @@ async function conversations(v) {
   text.onkeydown = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
-      if (!submit.disabled) generate(text.value);
+      if (!submit.disabled) generate(text.value, false, true);
     }
   };
 
@@ -1999,9 +2126,27 @@ async function conversations(v) {
     row(rename, remove, button('模型与配置', () => api.open('pi'), 'quiet')));
   const pickers = row(device, profile, model);
   pickers.classList.add('st-pickers');
-  const dock = el('div', 'st-dock', el('div', 'st-box', text, el('div', 'st-box-bar', pickers, row(stop, submit))), permissions);
+  const box = el('div', outbox ? 'st-box st-has-add' : 'st-box', text, el('div', 'st-box-bar', adding, pickers, row(stop, submit)));
+  const dock = el('div', 'st-dock', attachNote, outbox?.node, box, permissions);
+  attachNote.hidden = true;
   const talk = el('section', 'st-talk', head, unavailable, history, dock);
   const view = el('div', 'st-conv', side, talk);
+  if (outbox) {
+    const dragging = event => event.dataTransfer?.types.includes('Files');
+    talk.addEventListener('dragover', event => {
+      if (!dragging(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = text.disabled ? 'none' : 'copy';
+      talk.classList.toggle('st-drop', !text.disabled);
+    });
+    talk.addEventListener('dragleave', event => { if (!talk.contains(event.relatedTarget)) talk.classList.remove('st-drop'); });
+    talk.addEventListener('drop', event => {
+      if (!dragging(event)) return;
+      event.preventDefault();
+      talk.classList.remove('st-drop');
+      if (!text.disabled) outbox.add([...event.dataTransfer.files]);
+    });
+  }
   // On a narrow screen the list is a drawer over the conversation.
   talk.addEventListener('click', event => { if (!toggleList.contains(event.target)) closeList(); });
   await fetchList(0);
@@ -2013,6 +2158,8 @@ async function conversations(v) {
   const previous = recall(lastKey);
   start();
   const running = sessions.find(s => s.turn_id);
+  // Files written for a new conversation, perhaps on another device, stay in view.
+  if (outbox?.items.length) return;
   if (running) return loadHistory(running);
   if (!previous) return;
   let found = sessions.find(s => sessionID(s) === previous);

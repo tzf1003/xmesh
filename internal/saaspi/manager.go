@@ -30,7 +30,7 @@ func (c codeError) Error() string { return string(c) }
 
 var workerFailures = map[string]bool{
 	"pi_auth": true, "pi_rate_limited": true, "pi_model_missing": true, "pi_request_rejected": true,
-	"pi_provider_unavailable": true, "pi_timeout": true, "pi_tool_limit": true, "pi_failed": true,
+	"pi_provider_unavailable": true, "pi_timeout": true, "pi_tool_limit": true, "pi_failed": true, "pi_image_rejected": true,
 }
 
 // Return only fixed errors across the device boundary. In particular, SDK
@@ -54,6 +54,7 @@ type Manager struct {
 	running sync.WaitGroup
 	base    context.Context
 	close   context.CancelCauseFunc
+	files   store
 }
 
 // New takes the device's private per-account directory, never a remote path.
@@ -118,9 +119,13 @@ func (m *Manager) Chat(ctx context.Context, text string) (string, error) {
 		if strings.Contains(text, key) {
 			return ErrInvalid
 		}
+		var history []wireTurn
+		for _, v := range s.History {
+			history = append(history, wireTurn{User: v.User, Assistant: v.Assistant})
+		}
 		reply, err = m.run(ctx, request{
 			Provider: s.Provider, Model: s.Model, BaseURL: base, APIKey: key,
-			History: s.History, Text: text,
+			History: history, Text: text,
 		})
 		if err != nil {
 			return err

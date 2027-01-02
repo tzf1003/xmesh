@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -31,19 +32,30 @@ type request struct {
 	MaxCalls    int        `json:"maxCalls,omitzero"`
 	Stream      *bool      `json:"stream,omitzero"`
 	// Live streams text and tool calls as they happen and keeps partial output.
-	Live          bool     `json:"live,omitzero"`
-	Protocol      string   `json:"protocol,omitzero"`
-	Temperature   *float64 `json:"temperature,omitzero"`
-	MaxTokens     int      `json:"maxTokens,omitzero"`
-	ContextWindow int      `json:"contextWindow,omitzero"`
-	Reasoning     string   `json:"reasoning,omitzero"`
-	TimeoutMS     int      `json:"timeoutMs,omitzero"`
-	Provider      string   `json:"provider"`
-	Model         string   `json:"model"`
-	BaseURL       string   `json:"baseUrl"`
-	APIKey        string   `json:"apiKey"`
-	History       []turn   `json:"history"`
-	Text          string   `json:"text"`
+	Live          bool       `json:"live,omitzero"`
+	Protocol      string     `json:"protocol,omitzero"`
+	Temperature   *float64   `json:"temperature,omitzero"`
+	MaxTokens     int        `json:"maxTokens,omitzero"`
+	ContextWindow int        `json:"contextWindow,omitzero"`
+	Reasoning     string     `json:"reasoning,omitzero"`
+	TimeoutMS     int        `json:"timeoutMs,omitzero"`
+	Provider      string     `json:"provider"`
+	Model         string     `json:"model"`
+	BaseURL       string     `json:"baseUrl"`
+	APIKey        string     `json:"apiKey"`
+	History       []wireTurn `json:"history"`
+	Text          string     `json:"text"`
+	// Parts replaces Text when the message carries images.
+	Parts  []wirePart `json:"parts,omitzero"`
+	Vision bool       `json:"vision,omitzero"`
+	Files  []wireFile `json:"files,omitzero"`
+}
+
+// hasImages reports a request that sends pictures to the provider.
+func (r request) hasImages() bool {
+	image := func(p wirePart) bool { return p.Type == "image" }
+	return slices.ContainsFunc(r.Parts, image) ||
+		slices.ContainsFunc(r.History, func(t wireTurn) bool { return slices.ContainsFunc(t.Parts, image) })
 }
 
 func nodePath() (string, error) {
@@ -109,8 +121,12 @@ func (m *Manager) spawn(ctx context.Context, req request, interactive bool, serv
 	if err != nil {
 		return ErrInvalid
 	}
+	heap := "--max-old-space-size=128"
+	if req.hasImages() {
+		heap = "--max-old-space-size=256"
+	}
 	cmd := exec.CommandContext(ctx, node, "--no-addons", "--no-global-search-paths",
-		"--disallow-code-generation-from-strings", "--max-old-space-size=128", script)
+		"--disallow-code-generation-from-strings", heap, script)
 	cmd.Dir = m.dir
 	cmd.Env = []string{} // No inherited NODE_OPTIONS, proxy settings or other credentials.
 	hideWindow(cmd)

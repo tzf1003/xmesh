@@ -146,6 +146,31 @@ NDJSON 流中的 `tool` 事件包含 `name`、`state`。等待确认时，`appro
 - 每轮最长 30 分钟，等待确认时暂停计时，单次确认最长等 24 小时。配置里的超时约束单次模型请求无响应的时长。同一配置默认同时进行 3 轮，等待确认的轮次不占名额，确认后要等到有空位才继续，每台设备最多 16 个进行中的轮次。
 - 工具调用由设备通过管理通道逐次请求放行，检查项与上文相同，与浏览器是否在线无关。平台按许可 ID 计量一次。对话内容、参数和输出不写入平台数据库和日志。
 
+#### 图片和文本附件
+
+`pi.profiles` 返回 `attachments: true` 时，控制台才显示附件入口，才发送下面的新字段和动作。配置里每个模型另带 `vision: "yes"|"no"|"unknown"`。
+
+上传走 `POST /v1/pi/attach`，提交 `device_id`、`action`、`input`，不带 `request_id`。请求体上限 192 KiB，其他接口不变。认证、同源和设备归属检查与 `/v1/agent` 相同，`/v1/agent` 拒绝这些动作。所有动作按浏览器生成的 32 位十六进制 `attachment_id` 幂等。
+
+| 动作 | 输入 | 结果 |
+| --- | --- | --- |
+| `pi.attach.begin` | `attachment_id`、`name`、`kind`（`image`、`text`、`pdf`、`file`）、`size`、`parts[]`（`role`、`type`、`size`、`sha256`，可带 `page`、`width`、`height`） | `{chunk, received, ready}`。同一 id 内容不同返回 `revision_conflict` |
+| `pi.attach.chunk` | `attachment_id`、`part`、`index`、`data`（base64） | `{ready}`。除末块外每块 131072 字节，可乱序和重复。末块到齐后校验全部 part，不通过则整个丢弃并返回 `pi_attachment_invalid` |
+| `pi.attach.discard` | `attachment_id` | 只能删除还没发送的附件 |
+| `pi.attach.read` | `attachment_id`、`part`、`index` | `{data, size, type}` |
+
+`role` 为 `original`（最大 25 MiB）、`view`（给模型的 PNG、JPEG 或 WebP，长边 2000 px、3.5 MiB 以内）、`thumb`（JPEG，320 px、48 KiB 以内）、`text`（UTF-8，25 MiB 以内）、`page`（PDF 扫描页，规格同 `view`）。原件本身合格时兼作 `view` 或 `text`，不重复上传。每台设备同时最多 4 个上传请求，超出返回 `agent_busy`。字节数计入中转用量，不占 Pi 请求次数。审计只记 `begin`、`discard` 和每个附件第一次 `read`，平台不记录文件名和内容。
+
+`pi.start` 的 `input.attachments` 是附件 id 列表，最多 10 个，带附件时 `text` 可以为空，`regenerate` 沿用原轮次的附件。附件必须上传完整且没有被别的对话用过，否则返回 `pi_attachment_missing`。给模型的图超过 20 张或合计 12 MiB 返回 `pi_attachment_limit`。模型不能看图时返回 `pi_image_rejected`，厂商对带图请求答 400、415、422 时本轮以同一代码失败。本条消息放不进上下文返回 `pi_context_small`。上下文大小按配置里填的值、型号表（最多按 131072）、32768 的顺序取。
+
+`pi.history` 的用户消息和进行中的 `turn` 带 `attachments: [{id, name, kind, size, parts, width?, height?, pages?}]`。只发附件不写字时保存的文字是「附件：文件名」，并带 `auto_text: true`。
+
+`pi.vision` 走 `/v1/agent`，输入 `profile_id`、`model`、`vision`（`true`、`false` 或 `null`），记下用户对看图能力的更正。
+
+附件存在设备的 Pi 私有目录，会话文件的格式不变，旧版 Agent 打开对话时只看到文字。总量上限 2 GiB，磁盘剩余不足 1 GiB 时返回 `pi_attachment_full`。删除对话时删除其附件，没发送的 24 小时后删除。
+
+图片在浏览器里按拍摄方向摆正并缩小，转码出的图和缩略图不带位置信息。原件按原样保存在设备上，下载原件时位置信息仍在。文本附件放得下时整段交给模型（单个 32 KiB、本条合计 64 KiB），更大的只放开头，模型用 `attachment_read`、`attachment_search` 读取其余部分。这两个工具只读本对话的附件，不需要确认，计入每轮工具次数。本轮可以运行命令时，模型还会拿到原件在设备上的路径。
+
 ### 发现经典版运行器
 
 `ci.list` 和 `ci.discover` 只读检查当前系统用户的经典版配置目录。Windows 使用 `%APPDATA%\xmesh`，Linux 使用 `$XDG_CONFIG_HOME/xmesh`（默认 `~/.config/xmesh`），macOS 使用 `~/Library/Application Support/xmesh`。每次发现都会重新查找 `<节点>/ci/<绑定>/<实例编号>/.runner`，保留已有的直接安装目录及 macOS 登录项发现。设备端可用 `XMESH_SAAS_CI_RUNNER_DIRS` 指定本机绝对目录列表，替代默认发现范围。Windows 用分号分隔，其他系统用冒号。更改后请重启 Agent。

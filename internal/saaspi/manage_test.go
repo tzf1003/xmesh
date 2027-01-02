@@ -229,14 +229,14 @@ func TestInterruptedCredentialUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = New(dir)
-	profiles := call(t, m, "pi.profiles", struct{}{})["profiles"].([]profileView)
+	profiles := call(t, m, "pi.profiles", struct{}{})["profiles"].([]profileOut)
 	if len(profiles) != 1 || profiles[0].Revision != p.Revision {
 		t.Fatal("interrupted deployment activated")
 	}
 	if _, err := keyring.Get(keyService, m.chunkAccount(keyID(next), 0)); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatal("staged credential retained")
 	}
-	if key, err := m.secret(profiles[0]); err != nil || key != p.Secret {
+	if key, err := m.secret(profiles[0].profileView); err != nil || key != p.Secret {
 		t.Fatal("lost original credential")
 	}
 	deployProfile(t, m, next)

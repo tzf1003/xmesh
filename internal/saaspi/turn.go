@@ -332,7 +332,7 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		}
 		live.session = thread{summary: t.source.summary, Destination: destination(t.PiProfile)}
 		if t.source.ID == "" || t.branch {
-			live.session.summary = summary{ID: rand.Text(), Title: titleOf(t.request.Text), ProfileID: in.ProfileID, ParentID: t.source.ID}
+			live.session.summary = summary{ID: rand.Text(), Title: titleOf(t.saved), ProfileID: in.ProfileID, ParentID: t.source.ID}
 		} else {
 			live.index = t.source.Turns
 			if in.Regenerate {
@@ -357,7 +357,7 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		cancel(err)
 		return nil, err
 	}
-	live.entry = turn{ID: id, User: t.request.Text, State: saaswire.PiTurnInterrupted}
+	live.entry = turn{ID: id, User: t.saved, State: saaswire.PiTurnInterrupted}
 	var tools *toolTurn
 	if in.DeviceMode != "" {
 		if device != nil {
@@ -373,6 +373,26 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		t.request.Platform = device.Platform
 		t.request.DeviceFiles = device.DeviceFiles
 		t.request.MaxCalls = maxTurnCalls
+		if slices.ContainsFunc(device.Specs, func(s ToolSpec) bool { return s.Name == "exec_run" }) {
+			t.request.Files = t.originals()
+		}
+	}
+	if t.reader != nil {
+		// Reading an attachment needs no device tools and asks nobody.
+		if tools == nil {
+			tools = &toolTurn{manager: m, id: id, receipts: []toolReceipt{}, live: live}
+		}
+		tools.reader = t.reader
+		t.request.Tools = append(slices.Clone(t.request.Tools), t.reader.specs()...)
+		t.request.MaxCalls = maxTurnCalls
+	}
+	if len(t.files) > 0 {
+		// Written before the turn runs, so an interrupted one keeps its files.
+		if err := m.locked(ctx, func() error { return m.bind(ctx, live.session.ID, id, t.files, t.auto) }); err != nil {
+			m.finish(id)
+			cancel(err)
+			return nil, err
+		}
 	}
 	// The profile's limit bounds one silent model request here, not the turn.
 	live.clock = newClock(turnBudget, func() { cancel(errTimeLimit) })
@@ -394,7 +414,11 @@ func (m *Manager) start(ctx context.Context, id string, in saaswire.PiSend, devi
 		}
 		m.runTurn(turnCtx, live, t, tools, in)
 	}()
-	return result{"turn_id": id, "session": live.snapshot().summary}, nil
+	out := result{"turn_id": id, "session": live.snapshot().summary}
+	if len(t.files) > 0 {
+		out["attachments"], out["auto_text"] = views(t.files), t.auto
+	}
+	return out, nil
 }
 
 func (m *Manager) runTurn(ctx context.Context, live *liveTurn, t task, tools *toolTurn, in saaswire.PiSend) {

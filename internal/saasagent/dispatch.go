@@ -51,6 +51,10 @@ func (s *Service) dispatchStream(ctx context.Context, cmd saaswire.Command, emit
 	if ctx.Err() != nil {
 		return nil, "agent_unavailable"
 	}
+	// Chunks of an upload and repeated downloads are not logged one by one.
+	if saaswire.PiAttachAction(cmd.Action) && s.pi != nil && s.pi.Quiet(cmd) {
+		return s.managePi(ctx, cmd, in, emit)
+	}
 	started := time.Now()
 	// Record intent before side effects. Neither side logs arguments, credentials,
 	// repository names, conversation contents or response bodies.

@@ -92,6 +92,32 @@
 .st-box-bar > .st-row:last-child { flex: none; margin-left: auto; }
 .st-root .st-box-bar button { border-radius: 18px; }
 .st-list-toggle { display: none; }
+.st-add { display: flex; align-items: flex-end; gap: 2px; }
+.st-root .st-add button { justify-content: center; width: 36px; min-height: 36px; padding: 0; }
+.st-add .icon { width: 18px; height: 18px; }
+.st-root .st-add-camera { display: none; }
+@media (pointer: coarse) { .st-root .st-add-camera { display: inline-flex; } }
+.st-talk.st-drop .st-box { border-color: #1e63c4; border-style: dashed; background: #f5f9ff; }
+.st-attach, .st-attach-hint { display: grid; gap: 4px; padding-inline: 8px; }
+.st-attach-hint .st-row { gap: 4px 10px; }
+.st-root .st-note.st-bad, .st-file small.st-bad { color: var(--danger); }
+.st-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.st-tray { max-height: 28vh; overflow-y: auto; }
+.st-file { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 12px; background: white; text-align: left; }
+.st-art { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: 8px; background: #f2f2f3; }
+.st-art .icon { width: 18px; height: 18px; }
+.st-thumb-img { width: 100%; height: 100%; object-fit: cover; }
+.st-file-text { display: grid; flex: 1 1 auto; max-width: 230px; font-size: 13px; line-height: 1.4; }
+.st-file-text strong { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.st-file-text small { color: var(--muted); font-size: 12px; }
+.st-file-text progress { height: 4px; margin-top: 3px; }
+.st-user .st-files { justify-content: flex-end; }
+.st-user .st-plain + .st-files { margin-top: 8px; }
+.st-thumb { width: 96px; height: 96px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #e9e9ec; }
+.st-root .st-thumb, .st-thumb { padding: 0; }
+.st-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+dialog.st-viewer { width: min(900px, calc(100% - 24px)); padding: 16px; }
+.st-viewer img { display: block; max-width: 100%; max-height: 66vh; margin: 12px auto; }
 .st-thread { gap: 20px; }
 .st-message, .st-reply { display: grid; gap: 10px; align-content: start; }
 .st-reply:empty { display: none; }
@@ -166,6 +192,14 @@ dialog.st-approval { width: min(600px, 100%); }
   .st-pickers { grid-area: 2 / 1 / auto / -1; flex-wrap: nowrap; min-width: 0; }
   .st-root .st-pickers select { flex: 1 1 0; width: 0; min-width: 0; max-width: none; padding-inline: 2px; }
   .st-box-bar > .st-row:last-child { grid-area: 1 / 2; flex-wrap: nowrap; gap: 4px; }
+  .st-box.st-has-add { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .st-has-add .st-add { grid-area: 1 / 1; }
+  .st-has-add textarea { grid-area: 1 / 2; }
+  .st-has-add .st-box-bar > .st-row:last-child { grid-area: 1 / 3; }
+  /* One row that scrolls leaves the conversation its height. */
+  .st-tray { flex-wrap: nowrap; overflow-x: auto; }
+  .st-tray .st-file { flex: none; max-width: 86%; }
+  .st-file-text { max-width: 170px; }
   /* Sending waits for the reply anyway, so stopping takes its place. */
   .st-box-bar > .st-row:has(> .st-danger:not([hidden])) > .primary { display: none; }
   .st-root .st-permissions .st-explain-toggle { display: inline-flex; min-height: 30px; margin-left: auto; font-size: 13px; }
