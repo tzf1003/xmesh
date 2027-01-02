@@ -101,7 +101,7 @@
 .st-root .st-add .st-menu button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; white-space: nowrap; }
 .st-file small.st-cut { color: #9a6200; white-space: normal; }
 .st-file-actions { gap: 4px; }
-.st-tool > .st-file-actions { padding: 6px 10px; border-top: 1px solid var(--line); }
+details.st-tool > .st-file-actions { padding: 6px 10px; border-top: 1px solid var(--line); }
 .st-tool.st-shown { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; background: white; }
 .st-shown .st-file-text { max-width: none; min-width: 0; }
 .st-shown .st-file-text small { overflow-wrap: anywhere; }
@@ -126,7 +126,7 @@ dialog.st-viewer > input { width: 100%; margin: 8px 0; }
 .st-thumb-img { width: 100%; height: 100%; object-fit: cover; }
 .st-file-text { display: grid; flex: 1 1 auto; max-width: 230px; font-size: 13px; line-height: 1.4; }
 .st-file-text strong { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-.st-file-text small { color: var(--muted); font-size: 12px; }
+.st-file-text small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .st-file-text progress { height: 4px; margin-top: 3px; }
 .st-user .st-files { justify-content: flex-end; }
 .st-user .st-plain + .st-files { margin-top: 8px; }

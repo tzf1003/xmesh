@@ -684,13 +684,17 @@ test('Pi retries and removes uploads and keeps them with their conversation', as
   await expect(page.locator('.st-attach [role=alert]')).toContainText('是空文件');
 });
 
-// A two-page PDF: one with text, one that is only a drawing.
+// A two-page PDF: one with text and a filled form, one that is only a drawing and a note.
 function twoPagePDF() {
   const draw = 'BT /F1 14 Tf 20 150 Td (MARKERPDF quarterly report, revenue grew.) Tj ET', box = '20 20 160 160 re f';
-  const page = n => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Resources<</Font<</F1 5 0 R>>>>/Contents ${n} 0 R>>`;
+  const page = (n, annots) => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Resources<</Font<</F1 5 0 R>>>>/Contents ${n} 0 R/Annots[${annots}]>>`;
+  const widget = body => `<</Type/Annot/Subtype/Widget/Rect[20 40 200 60]/P 3 0 R${body}>>`;
   const stream = body => `<</Length ${body.length}>>\nstream\n${body}\nendstream`;
-  const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>', page(6), page(7),
-    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', stream(draw), stream(box)];
+  const objects = ['<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[8 0 R 9 0 R 10 0 R 11 0 R]>>>>', '<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>',
+    page(6, '8 0 R 9 0 R 10 0 R 11 0 R'), page(7, '12 0 R'), '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', stream(draw), stream(box),
+    widget('/FT/Tx/T(owner)/V(MARKERFIELD)'), widget('/FT/Btn/T(approved)/V/Yes/AS/Yes/AP<</N<</Yes 7 0 R/Off 7 0 R>>>>'),
+    widget('/FT/Ch/Ff 2097152/T(colors)/Opt[[(r)(Red)][(g)(Green)][(b)(Blue)]]/V[(r)(b)]'), widget('/FT/Tx/T(empty)'),
+    '<</Type/Annot/Subtype/FreeText/Rect[20 100 200 130]/Contents(MARKERNOTE)/DA(/F1 12 Tf 0 g)>>'];
   let out = '%PDF-1.7\n';
   const at = objects.map((body, i) => { const start = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return start; });
   const table = out.length;
@@ -703,7 +707,9 @@ test('Pi reads a PDF in the browser and sends its text and the pages without tex
   let sent;
   const { page, click, field } = await setup(t, 'pi/a', { ...store, 'pi.profiles': attachProfiles,
     'pi.start': (r, body) => { sent = body.input; return started(r, body); },
-    'pi.watch': r => finished(r, [{ seq: 1, text: '读完了。' }]) });
+    'pi.watch': r => finished(r, [{ seq: 1, text: '读完了。' }]),
+    'pi.history': r => r.fulfill({ json: { result: { session, messages: [{ role: 'user', text: '总结一下', attachments: [...store.uploads].slice(0, 1).map(([id, f]) =>
+      ({ id, name: f.name, kind: f.kind, size: f.size, parts: f.parts.map(({ role, type, size }) => ({ role, type, size })) })) }] } } }) });
   await choose(page, [{ name: '季报.pdf', mimeType: 'application/pdf', buffer: twoPagePDF() }]);
   const tray = page.locator('.st-tray li');
   await expect(tray).toContainText('2 页');
@@ -714,6 +720,7 @@ test('Pi reads a PDF in the browser and sends its text and the pages without tex
   assert.equal(file.parts[2].page, 2);
   assert.ok(file.data[0].equals(twoPagePDF()));
   assert.match(file.data[1].toString(), /--- 第 1 页 ---\nMARKERPDF quarterly report/);
+  assert.ok(file.data[1].toString().includes('【本页表单里填写的内容】\nowner：MARKERFIELD\napproved：已勾选\ncolors：Red、Blue\n\n--- 第 2 页 ---\n【本页的文字批注】\nMARKERNOTE\n（扫描页，图片另附）'), file.data[1].toString());
   // A file that only claims to be a PDF stays out of the message and says why.
   await choose(page, [{ name: '坏的.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\nnothing') }]);
   await expect(tray.last()).toContainText('这个 PDF 打不开，可能已经损坏');
@@ -723,6 +730,11 @@ test('Pi reads a PDF in the browser and sends its text and the pages without tex
   await click('发送');
   await expect(page.locator('.st-reply')).toContainText('读完了。');
   assert.equal(sent.attachments.length, 1);
+  // Another visit shows the first page the device kept.
+  await page.reload();
+  await page.waitForFunction(() => typeof window.reportVersion === 'function');
+  await page.getByText('原会话').or(page.locator('.st-session').first()).first().click();
+  await expect(page.locator('.st-user .st-file .st-art img')).toHaveAttribute('src', /^blob:/);
   assert.deepEqual(store.problems, []);
 });
 

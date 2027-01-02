@@ -590,9 +590,21 @@ export function gallery({ device, signal, report }) {
         seen.observe(item);
         list.append(item);
       } else {
-        list.append(el('li', 'st-file', el('span', 'st-art', icon('file')),
+        const art = el('span', 'st-art', icon('file'));
+        const item = el('li', 'st-file', art,
           el('span', 'st-file-text', el('strong', '', name), el('small', '', sizeText(file.size))),
-          downloader(file, '下载')));
+          downloader(file, '下载'));
+        const small = part(file, 'thumb');
+        if (small >= 0) {
+          item.load = () => url(file.id, small).then(src => {
+            const image = el('img', 'st-thumb-img');
+            image.alt = '';
+            image.src = src;
+            art.replaceChildren(image);
+          }, () => {});
+          seen.observe(item);
+        }
+        list.append(item);
       }
     }
     return list;

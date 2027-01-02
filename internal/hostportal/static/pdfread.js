@@ -63,6 +63,26 @@ async function textOf(page) {
     .join('').replaceAll('\0', '').trim();
 }
 
+// Filled form fields and text boxes are not part of the page text.
+async function filledOf(page) {
+  const fields = new Map(), notes = [];
+  for (const a of await page.getAnnotations()) {
+    if (a.subtype === 'FreeText') {
+      const note = a.contentsObj?.str || a.textContent?.join('\n');
+      if (note?.trim()) notes.push(note.trim());
+    } else if (a.subtype === 'Widget' && !a.pushButton) {
+      // Buttons say Off when nothing is chosen; choices name export values.
+      const shown = v => a.options?.find(o => o.exportValue === v)?.displayValue ?? v;
+      const values = [a.fieldValue].flat().filter(v => typeof v === 'string' && v.trim() && !((a.checkBox || a.radioButton) && v === 'Off'));
+      if (values.length) fields.set(a.fieldName, `${a.alternativeText || a.fieldName || '未命名'}：${a.checkBox ? '已勾选' : values.map(shown).join('、')}`);
+    }
+  }
+  return [
+    fields.size ? `【本页表单里填写的内容】\n${[...fields.values()].join('\n')}` : '',
+    notes.length ? `【本页的文字批注】\n${notes.join('\n')}` : '',
+  ].filter(Boolean).join('\n').replaceAll('\0', '');
+}
+
 // ranges writes page numbers as 3、5–8.
 export function ranges(pages) {
   const out = [];
@@ -89,13 +109,17 @@ export async function readPDF(bytes, { password, signal, progress, encode }) {
     const count = doc.numPages;
     if (count > MAX_PAGES) throw { code: 'pdf_long' };
     const texts = [], scans = [];
+    let filled = false;
     for (let n = 1; n <= count; n++) {
       signal.throwIfAborted();
       progress?.(n - 1, count);
       const page = await doc.getPage(n);
       const text = await textOf(page);
+      // What was typed into a scan does not make it readable without its picture.
       if (text.replace(/\s/g, '').length < MIN_TEXT) scans.push(n);
-      texts.push(text);
+      const added = await filledOf(page);
+      filled ||= Boolean(added);
+      texts.push([text, added].filter(Boolean).join('\n'));
       page.cleanup();
     }
     const shown = scans.slice(0, MAX_SCANS), omitted = scans.slice(MAX_SCANS);
@@ -116,7 +140,7 @@ export async function readPDF(bytes, { password, signal, progress, encode }) {
     } catch { signal.throwIfAborted(); }
     let text = null;
     // A file of scans alone says nothing beyond its pictures.
-    if (omitted.length || texts.some((t, i) => t && !scans.includes(i + 1))) {
+    if (filled || omitted.length || texts.some((t, i) => t && !scans.includes(i + 1))) {
       let body = texts.map((t, i) => {
         const note = omitted.includes(i + 1) ? '（扫描页，没有附上图片）' : shown.includes(i + 1) ? '（扫描页，图片另附）' : '';
         return `--- 第 ${i + 1} 页 ---\n${[t, note].filter(Boolean).join('\n')}`;
