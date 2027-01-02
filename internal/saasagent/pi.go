@@ -36,6 +36,8 @@ func (s *Service) managePi(ctx context.Context, cmd saaswire.Command, in any, em
 			return nil, "pi_tools_unavailable"
 		}
 		device.Admit, device.Close = s.gate.admit(cmd.ID, send.DeviceMode, send.ModeRevision), closeSession
+		// Only a watched turn: older platforms check every call of pi.send by name.
+		saaspi.WithShowFile(device)
 		out, code := s.pi.ManageWithTools(ctx, cmd, nil, device)
 		if code != "" {
 			closeSession()

@@ -95,6 +95,23 @@
 .st-add { display: flex; align-items: flex-end; gap: 2px; }
 .st-root .st-add button { justify-content: center; width: 36px; min-height: 36px; padding: 0; }
 .st-add .icon { width: 18px; height: 18px; }
+.st-add { position: relative; }
+.st-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 5; display: grid; gap: 2px; min-width: 168px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
+.st-menu[hidden] { display: none; }
+.st-root .st-add .st-menu button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; white-space: nowrap; }
+.st-file small.st-cut { color: #9a6200; white-space: normal; }
+.st-file-actions { gap: 4px; }
+.st-tool > .st-file-actions { padding: 6px 10px; border-top: 1px solid var(--line); }
+.st-tool.st-shown { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; background: white; }
+.st-shown .st-file-text { max-width: none; min-width: 0; }
+.st-shown .st-file-text small { overflow-wrap: anywhere; }
+.st-viewer pre { max-height: 66vh; margin: 12px 0; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fafafb; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; direction: ltr; }
+.st-where { min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+dialog.st-viewer > input { width: 100%; margin: 8px 0; }
+.st-browse { display: grid; max-height: 50vh; overflow: auto; }
+.st-root .st-browse .st-entry, .st-browse .st-entry { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 36px; text-align: left; }
+.st-entry span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-entry small { color: var(--muted); }
 .st-root .st-add-camera { display: none; }
 @media (pointer: coarse) { .st-root .st-add-camera { display: inline-flex; } }
 .st-talk.st-drop .st-box { border-color: #1e63c4; border-style: dashed; background: #f5f9ff; }

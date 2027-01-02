@@ -1,12 +1,12 @@
 // Renders conversation text and tool activity. Model and device output only ever
 // becomes text nodes inside known elements, including partial streamed Markdown.
-import { el, icon } from './kit.js';
+import { el, icon, size as sizeText } from './kit.js';
 
 export const operations = new Map(Object.entries({
   sys_info: '查询系统信息', fs_list: '列出目录', fs_stat: '查询文件信息', fs_read: '读取文件',
   fs_glob: '查找文件', fs_grep: '搜索内容', fs_sha256: '计算文件摘要', fs_write: '写入文件',
   fs_edit: '编辑文件', fs_mkdir: '创建目录', fs_move: '移动文件', fs_delete: '删除文件', exec_run: '运行命令',
-  attachment_read: '读取附件', attachment_search: '搜索附件',
+  attachment_read: '读取附件', attachment_search: '搜索附件', show_file: '展示文件',
 }));
 export const operationStates = new Map(Object.entries({
   approval: '等待确认', running: '正在执行', done: '已完成', error: '执行失败', denied: '已拒绝', unknown: '结果待核对',
@@ -102,10 +102,38 @@ const subject = args => {
   return visible(Array.isArray(value) ? value.join(' ') : String(value)).split('\n')[0];
 };
 
+const openable = new Set(['fs_read', 'fs_write', 'fs_edit']);
+function fileActions(files, path, cwd) {
+  const act = (label, run) => {
+    const b = el('button', 'quiet', label);
+    b.type = 'button';
+    b.setAttribute('aria-label', `${label} ${visible(path)}`);
+    b.addEventListener('click', () => run(b));
+    return b;
+  };
+  return el('div', 'st-row st-file-actions', act('预览', () => files.preview(path, cwd)),
+    act('下载', button => files.download(path, cwd, button)));
+}
+// The device answers show_file with where the file is and how large it is.
+function shownFile(files, part) {
+  let found = {};
+  try { found = JSON.parse(part.output) ?? {}; } catch {}
+  const path = typeof found.path === 'string' ? found.path : part.args?.path;
+  if (typeof path !== 'string' || !path) return null;
+  const name = visible(path.split(/[\\/]/).filter(Boolean).at(-1) || path);
+  const box = el('div', 'st-tool st-shown', el('span', 'st-art', icon('file')),
+    el('span', 'st-file-text', el('strong', '', name),
+      el('small', '', [Number.isFinite(found.size) ? sizeText(found.size) : '', visible(path)].filter(Boolean).join(' · '))),
+    fileActions(files, path, typeof found.path === 'string' ? undefined : part.args?.cwd));
+  box.dataset.state = part.state;
+  box.dataset.tool = part.name;
+  return box;
+}
+
 // One assistant turn: text and tool calls in the order they happened. A live
 // turn feeds it events, history feeds it the saved blocks. decide answers a
-// pending confirmation and returns a promise.
-export function reply({ decide, device, model } = {}) {
+// pending confirmation and returns a promise. files opens what a call named.
+export function reply({ decide, device, model, files } = {}) {
   const node = el('div', 'st-reply');
   const waiting = el('p', 'st-note', '正在等待设备回复…');
   const parts = [], calls = new Map();
@@ -143,13 +171,17 @@ export function reply({ decide, device, model } = {}) {
     return box;
   }
   function row(part) {
+    const card = files && part.name === 'show_file' && part.state === 'done' && shownFile(files, part);
+    if (card) return card;
     const state = operationStates.get(part.state);
     const mark = el('span', 'st-mark', marks.has(part.state) ? icon(marks.get(part.state)) : null);
     const summary = el('summary', '', mark, el('span', 'st-op', operations.get(part.name)),
       el('code', '', subject(part.args)), el('span', 'st-state', state));
     const box = el('details', 'st-tool', summary,
       part.args !== undefined ? el('pre', '', visible(part.args)) : null,
-      part.output ? el('pre', '', visible(part.output)) : null);
+      part.output ? el('pre', '', visible(part.output)) : null,
+      files && openable.has(part.name) && part.state === 'done' && typeof part.args?.path === 'string' ?
+        fileActions(files, part.args.path, part.args.cwd) : null);
     box.dataset.state = part.state;
     box.dataset.tool = part.name;
     box.open = !!part.node.open;

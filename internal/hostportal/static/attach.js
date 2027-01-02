@@ -3,11 +3,11 @@
 // Only PNG, JPEG, WebP and GIF are ever shown as pictures, from blob addresses
 // with a type chosen here; everything else is offered as a download.
 import { requestID } from './control.js';
-import { el, icon, size as sizeText, sleep } from './kit.js';
+import { el, icon, promptAction, size as sizeText, sleep } from './kit.js';
 import { visible } from './transcript.js';
 
 const CHUNK = 128 << 10;
-const MAX_FILE = 25 << 20;
+export const MAX_FILE = 25 << 20;
 const MAX_VIEW = 3584 << 10;
 const MAX_THUMB = 48 << 10;
 const MAX_EDGE = 2000;
@@ -205,11 +205,25 @@ export function decodeText(bytes) {
 // Formats whose bytes may happen to decode but are not something to read.
 const opaque = /\.(zip|7z|rar|gz|xz|bz2|tar|docx?|xlsx?|pptx?|pdf|exe|dll|so|dylib|bin|iso|dmg|apk|jar|class|wasm|mp[34]|mov|avi|wav|flac|sqlite|db)$/i;
 
-async function prepare(file, name) {
+async function prepare(file, name, { password, signal, progress }) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const heic = /\.(heic|heif)$/i.test(name) || /^image\/hei[cf]$/.test(file.type);
   let kind = 'file', parts = [{ role: 'original', type: mimeOf(file.type), blob: file }];
-  if (heic || /^image\/(?!svg)/.test(file.type)) {
+  let pages, omitted, ranges;
+  const pdf = (file.type === 'application/pdf' || /\.pdf$/i.test(name)) &&
+    new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF-');
+  if (pdf) {
+    // The reader is large, so it arrives with the first PDF.
+    const reader = await import('./pdfread.js');
+    const out = await reader.readPDF(bytes, { password, signal, progress, encode });
+    kind = 'pdf';
+    parts[0].type = 'application/pdf';
+    ({ pages, omitted } = out);
+    ranges = reader.ranges(omitted);
+    if (out.text) parts.push({ role: 'text', type: 'text/plain', blob: out.text });
+    for (const { blob, width, height, page } of out.scans) parts.push({ role: 'page', type: blob.type, page, width, height, blob });
+    if (out.thumb) parts.push({ role: 'thumb', type: 'image/jpeg', ...out.thumb });
+  } else if (heic || /^image\/(?!svg)/.test(file.type)) {
     try { parts = await picture(file, bytes); kind = 'image'; }
     catch {
       if (heic) throw { code: 'heic' };
@@ -225,7 +239,8 @@ async function prepare(file, name) {
     }
   }
   for (const part of parts) part.sha256 = await digest(part.blob);
-  return { name, kind, size: file.size, parts };
+  return { name, kind, size: file.size, parts, pages, notice: omitted?.length ?
+    `扫描页超过 ${parts.filter(p => p.role === 'page').length} 页，第 ${ranges} 页没有转成图片` : '' };
 }
 
 // Decoding several large photos at once can run a phone out of memory.
@@ -281,7 +296,7 @@ export function tray({ device, signal, changed, explain }) {
     render();
   }
   function label(item) {
-    if (item.state === 'preparing') return '处理中…';
+    if (item.state === 'preparing') return item.reading || '处理中…';
     if (item.state === 'uploading') return `上传中 ${Math.floor(item.progress * 100)}%`;
     if (item.state === 'ready') return '已就绪';
     return item.error;
@@ -304,10 +319,26 @@ export function tray({ device, signal, changed, explain }) {
     };
     const busy = ['preparing', 'uploading'].includes(item.state);
     item.parts = { state, bar };
+    const { pages, notice } = item.prepared || {};
     return el('li', 'st-file', el('span', 'st-art', art),
-      el('span', 'st-file-text', el('strong', '', visible(item.name)), el('small', '', sizeText(item.file.size)), state, bar),
-      item.state === 'error' ? act('重试', () => start(item)) : null,
+      el('span', 'st-file-text', el('strong', '', visible(item.name)),
+        el('small', '', [sizeText(item.file.size), pages ? `${pages} 页` : ''].filter(Boolean).join(' · ')), state,
+        notice ? el('small', 'st-cut', notice) : null, bar),
+      item.state === 'error' && item.locked ? act('输入密码', () => unlock(item)) : null,
+      item.state === 'error' && !item.locked && !item.broken ? act('重试', () => start(item)) : null,
       act(busy ? '取消' : '移除', () => remove(item)));
+  }
+  // The password stays in this browser; the device gets what was read with it.
+  async function unlock(item) {
+    const password = await promptAction({ title: '输入 PDF 密码', body: `「${visible(item.name)}」有密码。密码只在这个浏览器里使用。`,
+      field: '密码', secret: true, label: '打开', signal });
+    if (!password || !items().includes(item)) return;
+    item.password = password;
+    void start(item);
+  }
+  function reading(item, done, total, rendering) {
+    item.reading = rendering ? `扫描页转图片 ${done + 1}/${total}` : `读取第 ${done + 1}/${total} 页`;
+    if (item.parts) item.parts.state.textContent = label(item);
   }
   function progress(item, value) {
     item.progress = value;
@@ -324,13 +355,20 @@ export function tray({ device, signal, changed, explain }) {
     try {
       if (!item.prepared) {
         item.state = 'preparing';
+        item.reading = '';
+        item.locked = item.broken = false;
         render();
         item.prepared = await queued(() => {
           stop.throwIfAborted();
-          return prepare(item.file, item.name);
+          return prepare(item.file, item.name, { password: item.password, signal: stop,
+            progress: (...at) => { if (mine()) reading(item, ...at); } });
         });
         stop.throwIfAborted();
-        item.image = item.prepared.kind === 'image';
+        // pictures is what a model would have to see; image says there is
+        // nothing else it could be given.
+        const { kind, parts } = item.prepared;
+        item.pictures = kind === 'image' ? 1 : parts.filter(p => p.role === 'page').length;
+        item.image = kind === 'image' || item.pictures > 0 && !parts.some(p => p.role === 'text');
         const thumb = item.prepared.parts.find(p => p.role === 'thumb');
         if (thumb) item.thumbURL = URL.createObjectURL(thumb.blob);
       }
@@ -346,7 +384,12 @@ export function tray({ device, signal, changed, explain }) {
       if (!mine()) return;
       if (stop.aborted) { item.state = 'paused'; return; }
       item.state = 'error';
-      item.error = err?.code === 'heic' ? '这张 HEIC 图片浏览器打不开，请改用 JPEG' : explain(err);
+      item.locked = err?.code === 'pdf_password';
+      item.broken = ['pdf_invalid', 'pdf_long'].includes(err?.code);
+      item.error = err?.code === 'heic' ? '这张 HEIC 图片浏览器打不开，请改用 JPEG' :
+        item.locked ? (err.wrong ? '密码不对' : '这个 PDF 有密码') :
+        err?.code === 'pdf_long' ? '这个 PDF 超过 500 页，请拆分后再发' :
+        err?.code === 'pdf_invalid' ? '这个 PDF 打不开，可能已经损坏' : explain(err);
       status.textContent = `${item.name}：${item.error}`;
     }
     if (!signal.aborted) render();

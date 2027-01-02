@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
@@ -60,9 +61,13 @@ async function setup(t, route, overrides = {}, agentVersion) {
     if (pathname === '/') return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:" },
       body: shell });
     if (pathname === '/portal/boot.js') return r.fulfill({ contentType: 'text/javascript', body: boot(agentVersion) });
-    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor|transcript|attach)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
+    if (/^\/portal\/(?:studio|portal|control|updates|launch|config|agent|mark|mesh|icons|workspace|kit|files|tools|terminal|charts|dashboard|history|monitor|transcript|attach|pdfread|devicefiles|socket)\.(?:js|css|svg)$/.test(pathname)) return r.fulfill({
       body: await readFile(new URL(`./static/${pathname.slice(8)}`, import.meta.url)),
       contentType: pathname.endsWith('svg') ? 'image/svg+xml' : pathname.endsWith('js') ? 'text/javascript' : 'text/css' });
+    if (pathname.startsWith('/portal/pdf/')) return r.fulfill({
+      headers: { 'Content-Encoding': 'identity' },
+      contentType: pathname.endsWith('bin') ? 'application/octet-stream' : 'text/javascript',
+      body: gunzipSync(await readFile(new URL(`./static/${pathname.slice(8)}.gz`, import.meta.url))) });
     // The CI page also lists recorded runs below the runners.
     if (pathname === '/v1/ci/runs' && req.method() === 'GET') return r.fulfill({ json: { range: '14d', items: [], hours: [],
       summary: { ok: 0, failed: 0, cancelled: 0, running: 0, total: 0, avg_ms: 0, previous_avg_ms: 0 } } });
@@ -677,6 +682,112 @@ test('Pi retries and removes uploads and keeps them with their conversation', as
   await expect(send).toHaveText('发送');
   await choose(page, [{ name: 'empty', mimeType: '', buffer: Buffer.alloc(0) }]);
   await expect(page.locator('.st-attach [role=alert]')).toContainText('是空文件');
+});
+
+// A two-page PDF: one with text, one that is only a drawing.
+function twoPagePDF() {
+  const draw = 'BT /F1 14 Tf 20 150 Td (MARKERPDF quarterly report, revenue grew.) Tj ET', box = '20 20 160 160 re f';
+  const page = n => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Resources<</Font<</F1 5 0 R>>>>/Contents ${n} 0 R>>`;
+  const stream = body => `<</Length ${body.length}>>\nstream\n${body}\nendstream`;
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>', page(6), page(7),
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', stream(draw), stream(box)];
+  let out = '%PDF-1.7\n';
+  const at = objects.map((body, i) => { const start = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return start; });
+  const table = out.length;
+  out += `xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`;
+  return Buffer.from(`${out}trailer\n<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${table}\n%%EOF\n`, 'latin1');
+}
+
+test('Pi reads a PDF in the browser and sends its text and the pages without text', async t => {
+  const store = attachmentStore();
+  let sent;
+  const { page, click, field } = await setup(t, 'pi/a', { ...store, 'pi.profiles': attachProfiles,
+    'pi.start': (r, body) => { sent = body.input; return started(r, body); },
+    'pi.watch': r => finished(r, [{ seq: 1, text: '读完了。' }]) });
+  await choose(page, [{ name: '季报.pdf', mimeType: 'application/pdf', buffer: twoPagePDF() }]);
+  const tray = page.locator('.st-tray li');
+  await expect(tray).toContainText('2 页');
+  await expect(tray).toContainText('已就绪');
+  const [file] = [...store.uploads.values()];
+  assert.equal(file.kind, 'pdf');
+  assert.deepEqual(file.parts.map(p => p.role), ['original', 'text', 'page', 'thumb']);
+  assert.equal(file.parts[2].page, 2);
+  assert.ok(file.data[0].equals(twoPagePDF()));
+  assert.match(file.data[1].toString(), /--- 第 1 页 ---\nMARKERPDF quarterly report/);
+  // A file that only claims to be a PDF stays out of the message and says why.
+  await choose(page, [{ name: '坏的.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\nnothing') }]);
+  await expect(tray.last()).toContainText('这个 PDF 打不开，可能已经损坏');
+  await expect(tray.last().getByRole('button', { name: /重试/ })).toHaveCount(0);
+  await tray.last().getByRole('button', { name: /移除/ }).click();
+  await field('text').fill('总结一下');
+  await click('发送');
+  await expect(page.locator('.st-reply')).toContainText('读完了。');
+  assert.equal(sent.attachments.length, 1);
+  assert.deepEqual(store.problems, []);
+});
+
+// Stands in for the device's tools behind the owner's workspace connection.
+async function workspaceDevice(page, files, tools = ['fs_list', 'fs_download']) {
+  const calls = [];
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  await page.routeWebSocket(/\/v1\/workspace$/, ws => ws.onMessage(raw => {
+    const message = JSON.parse(raw);
+    if (message.device_id) return ws.send(JSON.stringify({ device_id: message.device_id, tools: tools.map(name => ({ name })) }));
+    if (!message.tool) return;
+    calls.push(message);
+    const { path } = message.arguments;
+    const answer = (value, isError) => ws.send(JSON.stringify({ id: message.id, result: { isError, structuredContent: value } }));
+    if (message.tool === 'fs_list') return answer({ resolved_path: '/work', entries: Object.entries(files).map(([name, data]) => ({ name, type: 'file', size: data.length })) });
+    const data = files[path.split('/').at(-1)];
+    if (!data) return answer({ error: 'not_found' }, true);
+    answer({ file_bytes: data.length, encoding: 'base64', data: data.toString('base64'), bytes: data.length, next_offset: data.length, eof: true, sha256: sha(data), file_sha256: sha(data) });
+  }));
+  await page.reload();
+  await page.waitForFunction(() => typeof window.reportVersion === 'function');
+  return calls;
+}
+const fileHistory = r => r.fulfill({ json: { result: { messages: [{ role: 'user', text: '给我看' }, { role: 'assistant', text: '好了', blocks: [
+  { type: 'tool', call: 1, name: 'show_file', state: 'done', arguments: { path: 'out/page.html', cwd: '/work' } },
+  { type: 'tool', call: 2, name: 'fs_read', state: 'done', arguments: { path: 'gone.txt' } }, { type: 'text', text: '好了' }] }] } } });
+
+test('Pi shows files of the device as text or pictures, and picks them for a message', async t => {
+  const store = attachmentStore();
+  const html = Buffer.from('<img src="https://evil.invalid/x" onerror="window.pwned=1"><script>window.pwned=2</script>');
+  const { page, click, field } = await setup(t, 'pi/a', { ...store, 'pi.profiles': attachProfiles, 'pi.history': fileHistory });
+  const device = await workspaceDevice(page, { 'page.html': html, '代码.go': Buffer.from('package main\n'), '记录.png': await picture(page, 40, 30) });
+  await page.getByText('原会话').click();
+  const card = page.locator('.st-shown');
+  await expect(card).toContainText('page.html');
+  await card.getByRole('button', { name: '预览 out/page.html' }).click();
+  const viewer = page.locator('dialog.st-viewer');
+  await expect(viewer.locator('pre')).toHaveText(html.toString());
+  assert.equal(await page.evaluate(() => window.pwned), undefined);
+  assert.equal(device.at(-1).arguments.cwd, '/work');
+  await viewer.getByRole('button', { name: '关闭' }).click();
+  const download = page.waitForEvent('download');
+  await card.getByRole('button', { name: '下载 out/page.html' }).click();
+  assert.ok((await readFile(await (await download).path())).equals(html));
+  const read = page.locator('.st-tool[data-tool=fs_read]');
+  await read.locator('summary').click();
+  await read.getByRole('button', { name: '预览 gone.txt' }).click();
+  await expect(viewer).toContainText('文件不存在，或不在设备允许访问的范围内。');
+  await viewer.getByRole('button', { name: '关闭' }).click();
+
+  // Pictures become attachments; other files only leave their path in the message.
+  const pick = async name => { await click('添加附件'); await click('设备上的文件'); await viewer.getByRole('button', { name }).click(); };
+  await pick(/记录\.png/);
+  await expect(page.locator('.st-tray li')).toContainText('已就绪');
+  await pick(/代码\.go/);
+  await expect(field('text')).toHaveValue('/work/代码.go');
+  await expect(page.locator('.st-tray li')).toHaveCount(1);
+});
+
+test('Pi says when the device offers no file access', async t => {
+  const { page, click } = await setup(t, 'pi/a', { 'pi.profiles': attachProfiles });
+  await workspaceDevice(page, {}, []);
+  await click('添加附件');
+  await click('设备上的文件');
+  await expect(page.locator('dialog.st-viewer')).toContainText('这台设备没有开放列目录');
 });
 
 test('Pi keeps a device-owned reply across a dropped stream and confirms inside the conversation', async t => {
