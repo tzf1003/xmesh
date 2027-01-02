@@ -245,8 +245,15 @@ async function prepare(file, name, { password, signal, progress }) {
 
 // Decoding several large photos at once can run a phone out of memory.
 let decoding = Promise.resolve();
-function queued(work) {
-  const turn = decoding.then(work, work);
+// A cancelled file gives up its turn at once: a PDF reader torn down halfway
+// may never answer what it was asked.
+function queued(work, signal) {
+  const turn = decoding.then(() => new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    work().then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  }));
   decoding = turn.catch(() => {});
   return turn;
 }
@@ -358,11 +365,8 @@ export function tray({ device, signal, changed, explain }) {
         item.reading = '';
         item.locked = item.broken = false;
         render();
-        item.prepared = await queued(() => {
-          stop.throwIfAborted();
-          return prepare(item.file, item.name, { password: item.password, signal: stop,
-            progress: (...at) => { if (mine()) reading(item, ...at); } });
-        });
+        item.prepared = await queued(() => prepare(item.file, item.name, { password: item.password, signal: stop,
+          progress: (...at) => { if (mine()) reading(item, ...at); } }), stop);
         stop.throwIfAborted();
         // pictures is what a model would have to see; image says there is
         // nothing else it could be given.

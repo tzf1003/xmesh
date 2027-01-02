@@ -738,6 +738,21 @@ test('Pi reads a PDF in the browser and sends its text and the pages without tex
   assert.deepEqual(store.problems, []);
 });
 
+test('Pi takes more files after a PDF is cancelled while its reader never answers', async t => {
+  const store = attachmentStore();
+  const { page } = await setup(t, 'pi/a', { ...store, 'pi.profiles': attachProfiles });
+  // A reader torn down halfway may leave what it was asked unanswered.
+  await page.route('**/portal/pdf/pdf.mjs', r => r.fulfill({ contentType: 'text/javascript', body: `export const GlobalWorkerOptions = {};
+    export const getDocument = () => ({ promise: Promise.resolve({ numPages: 3, getPage: () => new Promise(() => {}) }), destroy: () => new Promise(() => {}) });` }));
+  await choose(page, [{ name: '大.pdf', mimeType: 'application/pdf', buffer: twoPagePDF() }]);
+  const tray = page.locator('.st-tray li');
+  await expect(tray).toContainText('读取第 1/3 页');
+  await tray.getByRole('button', { name: '取消 大.pdf' }).click();
+  await choose(page, [{ name: '图.png', mimeType: 'image/png', buffer: await picture(page, 40, 30) }]);
+  await expect(tray).toContainText('已就绪');
+  await expect(tray).toHaveCount(1);
+});
+
 // Stands in for the device's tools behind the owner's workspace connection.
 async function workspaceDevice(page, files, tools = ['fs_list', 'fs_download']) {
   const calls = [];
